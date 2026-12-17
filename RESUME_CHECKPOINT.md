@@ -1,3 +1,13 @@
+# Active checkpoint · 2026-12-18
+
+The assignment remains active on `main`. The remote includes `0972045` and local commits include `de0153a` and `bd3f718`. The user requested continuous completion and hosted verification. Preserve the unrelated untracked `square-image.jpg`.
+
+Current work covers bounded causal archive plans, TypeScript re-export chains, observed recovery attribution, causal and manual-task storage maintenance, and garbage-collection path safety. The causal and semantic changes have scoped review. Manual maintenance and GC corrections are being reviewed and tested. Do not stage unrelated files.
+
+After the agents freeze their changes, run focused tests, build, lint and type checks. Package and inspect a new VSIX, scan it for credential patterns, commit and push the reviewed changes, then verify Windows, Linux and audit jobs for the exact source revision. Update release evidence and record remaining gates accurately. See `FINAL_STATUS.md` and `docs/REQUIREMENT_MATRIX.md` for the preceding verified scope.
+
+The preceding hosted Linux failure was an outdated multi-hop re-export test. It has been corrected and the focused test passed. The reviewed storage-safety candidate has passed local build, lint, type checks and package inspection. Installed Windows validation is running. A native Windows garbage-collection safety primitive is under feasibility review.
+
 # Final execution state - 2026-12-17
 
 The local candidate is `artifacts/final-acceptance/continuation-20261217/acceptance-final/parallax-chronicle-final.vsix`, SHA-256 `3d28a4b12ea347a862e1116f096d6cbd5c6a1335fc0893a7f9508c7c7ebb8ff7`. Windows passed 608 tests with 7 pending and clean WSL passed 603 with 12 pending. Installed hosts, Remote WSL, native UI, real hook, isolation, AI and MCP fixtures passed within their documented scope. The candidate remains release-blocked for the full directive.

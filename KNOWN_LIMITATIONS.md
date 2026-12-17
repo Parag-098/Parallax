@@ -4,12 +4,13 @@
 
 - Windows, Linux and WSL2 are supported within the verified scopes. macOS is outside this release scope.
 - Causal execution requires a local Linux x86-64 host with Bubblewrap, usable namespaces and a delegated cgroup v2. It covers configured Python unittest and single-node pytest profiles and bounded change sets. Pytest must be installed for the system interpreter; parameterized nodes and third-party plugin autoload are unsupported. Tests can falsify their own outcomes.
-- Semantic continuity uses bounded TypeScript checker witnesses, including root project selectors, named defaults, unique local alias changes and explicit one-hop re-exports. Nested projects, inherited configurations, wildcard and multi-hop re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
+- Semantic continuity uses bounded TypeScript checker witnesses, including root project selectors, named defaults, unique local alias changes and up to four explicit named re-export edges. Nested projects, inherited configurations, wildcard and longer re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
 - Attribution separates recorded events, explicit unverified reports and time overlap. It cannot establish the author of every edit.
 - Copilot CLI, Cline and Cursor adapters have fixture coverage. Real delivery remains unverified. Roo Code and Aider use explicit generic reports.
 - Portable archives support selected causal reports with verified endpoint links and bounded file or text-hunk plans. Plans exceeding the shared validation budget are omitted. Other sidecars remain outside the archive scope.
 - Maintenance validates supported sidecars and refuses unknown or active writers. Older Parallax hosts must be closed before maintenance. Hook authorization and machine paths are excluded from copies.
 - Windows filesystem operations retain concurrent pathname race limitations. Screen-reader assessment and professional legal review remain open.
+- Confirmed garbage collection, restoration of quarantined blobs and purge require Linux directory handles through `/proc/self/fd`. Other platforms support previews and refuse mutations. Interrupted private staging can require manual inspection as documented in [storage maintenance](docs/features/content-storage-audit.md).
 
 See [the requirement matrix](docs/REQUIREMENT_MATRIX.md) and [final status](FINAL_STATUS.md) for release gates.
 

@@ -68,7 +68,8 @@ describe('Cline task boundary hooks',()=>{
   const preview=await compactStorage(policy,output);await compactStorage(policy,output,preview.confirmation);
   assert.deepEqual(await fs.readFile(path.join(output,'cline-task-boundaries-v1',name)),bytes);
   const q=path.join(root,'q'),gc=await manageStorageGarbageCollection(policy,q,'quarantine');
-  await manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation);
+  if(process.platform==='linux')await manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation);
+  else await assert.rejects(manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.deepEqual(await fs.readFile(path.join(dir,name)),bytes);
   await fs.mkdir(path.join(dir,'.write-lock'));
   await assert.rejects(manageStorageGarbageCollection(policy,path.join(root,'q2'),'quarantine'),/Cline boundary writer/);

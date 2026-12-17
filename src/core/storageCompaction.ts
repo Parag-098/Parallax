@@ -16,6 +16,16 @@ import { validateClaudeSessionBoundary } from './claudeSessionBoundaries';
 import { validateClineTaskBoundary } from './clineTaskBoundaries';
 import { validateCopilotSessionBoundary } from './copilotSessionBoundaries';
 import { validateCursorSessionBoundary } from './cursorSessionBoundaries';
+import { MAX_CAUSAL_REPORT_BYTES, validateStoredCausalResult } from './causalResults';
+import { canonicalManifestFingerprint, summarizeVerificationEntries, VerificationEntry, VerificationHistoryLink } from './verification';
+import { containsLikelySecret } from './secretDetection';
+import { inspectHistoryArchive } from './historyArchive';
+import { replayContentReferences } from './reconstruct';
+import { compareRegressionReferences, regressionReferenceFingerprint } from './regressionInvestigation';
+import { createCausalArchiveWorkBudget, validateArchivedCausalPlan } from './causalArchivePlan';
+import type { RegressionInvestigation } from './regressionInvestigation';
+import { assertManualTaskHistory, inspectManualTaskRecords, ManualTaskMaintenanceRow } from './manualTaskMaintenance';
+import type { Checkpoint, HistoryEvent } from './model';
 import type { HistoryStore } from './store';
 
 const HASH = /^[a-f0-9]{64}$/;
@@ -140,6 +150,8 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
  const ranges = new Map<string, {first:number; last:number; firstKind:string; lastKind:string}>();
  const snapshotPositions = new Map<string, Set<number>>();
  const checkpointPositions: {session:string; sequence:number}[] = [];
+ const manualCheckpoints=new Map<string,Checkpoint>(),manualCheckpointEvents=new Map<string,HistoryEvent>();
+ let manualTasks:ManualTaskMaintenanceRow[]=[];
  const sessionTimes = new Map<string, number>(), checkpointTimes = new Map<string, number>();
  let catalog: Record<string, unknown> | undefined;
  const visible = createHistoricalPathVisibility(config.patterns, config.rootPrefixes);
@@ -290,6 +302,77 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   if(!after.isDirectory()||after.isSymbolicLink()||!sameStableStorageIdentity(after,info))
    throw new Error('Agent boundary directory changed');
  }
+ // Causal results are advisory records. Preserve only complete, canonical
+ // reports whose verification endpoints remain linked to retained history.
+ if(copySidecars&&names.includes('causal-results-v1')){
+  const name='causal-results-v1',dir=path.join(root,name),info=await fs.lstat(dir,{bigint:true});
+  assertStableStorageIdentity(info);
+  if(!info.isDirectory()||info.isSymbolicLink()||!same(await fs.realpath(dir),dir))throw new Error('Unsafe causal result directory');
+  const children=(await boundedNames(dir,33)).sort().filter(child=>{
+   if(child==='.write-lock'&&sidecarWriter){return false;}return true;
+  });
+  if(sidecarWriter)await maintenanceCheck?.();
+  if(children.length>32)throw new Error('Causal result limit exceeded');
+  if(children.length){
+   if(!names.includes('verification'))throw new Error('Causal results require linked verification');
+   const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:false},cancelled,!sidecarWriter,sidecarWriter);
+   inspectHistorySidecarArchive(prepared.bytes,config,config.workspaceId);
+   const envelope=JSON.parse(prepared.bytes.toString('utf8')) as {history:unknown;verification:{entries:VerificationEntry[];links:VerificationHistoryLink[]};omitted:{verification:number}};
+   if(envelope.omitted.verification)throw new Error('Causal verification cannot be retained completely');
+   const archive=inspectHistoryArchive(Buffer.from(JSON.stringify(envelope.history)),config,config.workspaceId).archive;
+   const sessions=new Map(archive.sessions.map(session=>[session.session.id,session]));
+   const planBudget=createCausalArchiveWorkBudget();
+   const runs=new Map(summarizeVerificationEntries(envelope.verification.entries).map(run=>[run.runId,run]));
+   const links=envelope.verification.links,ids=new Set<string>();
+   for(const child of children){
+    const match=/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.json$/.exec(child);
+    if(!match)throw new Error('Unsupported causal result entry or active writer');
+    const bytes=await add(name+'/'+child,false,MAX_CAUSAL_REPORT_BYTES),text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+    const report=validateStoredCausalResult(JSON.parse(text) as unknown,config.workspaceId,match[1]!);
+    if(JSON.stringify(report)!==text||ids.has(report.id))throw new Error('Invalid or duplicate causal result');
+    ids.add(report.id);
+    const good=runs.get(report.passingRunId),bad=runs.get(report.failingRunId);
+    const linked=(run:typeof good)=>{
+     if(!run||run.sessionId!==report.sessionId||run.stateRelation!=='exact'||!run.before.complete||!run.after?.complete||
+      run.before.omitted||run.after.omitted||run.before.fingerprint!==run.after.fingerprint)return undefined;
+     const before=links.find(link=>link.runId===run.runId&&link.phase==='before');
+     const after=links.find(link=>link.runId===run.runId&&link.phase==='after');
+     return before&&after&&before.rootCount===1&&after.rootCount===1&&before.sessionId===report.sessionId&&
+      after.sessionId===report.sessionId&&before.fingerprint===run.before.fingerprint&&after.fingerprint===run.after.fingerprint&&
+      before.sequence<=after.sequence?after:undefined;
+    };
+    const a=linked(good),b=linked(bad);
+    if(!good||!bad||!a||!b||good.runId===bad.runId||good.status!=='passed-same-endpoints'||
+     bad.status!=='failed'||good.profileId!==bad.profileId||!good.profileFingerprint||good.profileFingerprint!==bad.profileFingerprint||
+     good.endedAt===undefined||good.endedAt>bad.startedAt||a.sequence>b.sequence||
+     report.unitPlan?.units.some(unit=>!visible(unit.path)||containsLikelySecret(unit.path)||containsLikelySecret(unit.label)))
+      throw new Error('Unlinked or excluded causal result');
+    const session=sessions.get(report.sessionId);
+    if(!session||a.sequence<session.baseline.sequence||b.sequence<session.baseline.sequence)throw new Error('Causal history is unavailable');
+    const replay=(sequence:number)=>replayContentReferences(session.events,sequence,session.baseline.files,session.baseline.sequence);
+    for(const link of [links.find(l=>l.runId===good.runId&&l.phase==='before'),links.find(l=>l.runId===bad.runId&&l.phase==='before')]){
+     if(!link||link.sequence<session.baseline.sequence||canonicalManifestFingerprint(Object.fromEntries(replay(link.sequence)))!==link.fingerprint)
+      throw new Error('Causal verification does not match history');
+    }
+    const before=replay(a.sequence),after=replay(b.sequence);
+    if(before.size!==good.after!.files||after.size!==bad.after!.files||
+     canonicalManifestFingerprint(Object.fromEntries(before))!==a.fingerprint||canonicalManifestFingerprint(Object.fromEntries(after))!==b.fingerprint||
+     [...before.keys(),...after.keys()].some(file=>/^@[a-f0-9]{12}\//i.test(file)))throw new Error('Causal endpoints do not match history');
+    const {changes,excludedChanges}=compareRegressionReferences(config.workspaceId,report.sessionId,a.sequence,b.sequence,before,after,config.patterns);
+    if(excludedChanges||!changes.length||regressionReferenceFingerprint(good.runId,bad.runId,a.fingerprint,b.fingerprint,changes,excludedChanges)!==report.fingerprint)
+     throw new Error('Causal investigation does not match history');
+    const investigation:RegressionInvestigation={schemaVersion:1,fingerprint:report.fingerprint,sessionId:report.sessionId,profileId:good.profileId,
+     passingRunId:good.runId,failingRunId:bad.runId,passingSequence:a.sequence,failingSequence:b.sequence,profileMatch:'same',changes,excludedChanges};
+    if(report.unitPlan&&!validateArchivedCausalPlan(report.unitPlan,investigation,archive.contents,planBudget))
+     throw new Error('Causal plan cannot be verified within the maintenance budget');
+    if(!report.unitPlan&&[...report.result.units,...report.result.observations.flatMap(row=>row.units)].some(id=>!changes.some(change=>change.id===id)))
+     throw new Error('Unknown causal result change');
+    inspect(report);
+   }
+  }
+  const after=await fs.lstat(dir,{bigint:true});
+  if(!after.isDirectory()||after.isSymbolicLink()||!sameStableStorageIdentity(after,info))throw new Error('Causal result directory changed');
+ }
  if(copySidecars&&names.includes('black-box')){
   const directory=path.join(root,'black-box'),identity=await fs.lstat(directory,{bigint:true});
   assertStableStorageIdentity(identity);
@@ -363,10 +446,20 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   const after=await fs.lstat(directory,{bigint:true});
   if(!after.isDirectory()||after.isSymbolicLink()||!sameStableStorageIdentity(after,identity))throw new Error('Black Box directory changed');
  }
+ if(copySidecars&&names.includes('manual-agent-tasks-v1')){
+  const name='manual-agent-tasks-v1';
+  if(sidecarWriter)await maintenanceCheck?.();
+  manualTasks=await inspectManualTaskRecords(path.join(root,name),config.workspaceId,
+   child=>add(name+'/'+child,false,4096),!!sidecarWriter);
+  for(const {task,end} of manualTasks){inspect(task);if(end)inspect(end);}
+  if(sidecarWriter)await maintenanceCheck?.();
+ }
  for (const name of names.sort()) {
   check();
   if(copySidecars&&sidecarNames.includes(name))continue;
   if(copySidecars&&name==='generic-agent-reports-v1')continue;
+  if(copySidecars&&name==='causal-results-v1')continue;
+  if(copySidecars&&name==='manual-agent-tasks-v1')continue;
   if(copySidecars&&name==='black-box')continue;
   if(copySidecars&&['cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1'].includes(name))continue;
   if(name==='recorder.lock'&&maintenanceCheck){await maintenanceCheck();continue;}
@@ -410,6 +503,10 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
     sequence = Number(record.sequence);
     if (!first) { first = sequence; firstKind = record.kind; }
     lastKind = record.kind;
+    if(manualTasks.length&&record.kind==='checkpoint'&&object(record.metadata)&&typeof record.metadata.checkpointId==='string'){
+     if(manualCheckpointEvents.has(record.metadata.checkpointId))throw new Error('Duplicate checkpoint event');
+     manualCheckpointEvents.set(record.metadata.checkpointId,record as unknown as HistoryEvent);
+    }
     checkPath(record.path); checkPath(record.oldPath);
     inspect(record);
    }
@@ -437,6 +534,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
         Object.keys(value).some(k => !['id','workspaceId','sessionId','timestamp','sequence','name'].includes(k)))
      throw new Error('Invalid checkpoint');
     checkpointSessions.push(value.sessionId);
+    if(manualTasks.length)manualCheckpoints.set(checkpoint[1]!,value as unknown as Checkpoint);
     checkpointPositions.push({session:value.sessionId, sequence:Number(value.sequence)});
     checkpointTimes.set(checkpoint[1]!, value.timestamp);
    }
@@ -454,6 +552,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    inspect(value);
   }
  }
+ assertManualTaskHistory(manualTasks,manualCheckpoints,manualCheckpointEvents);
  for (const entry of entries) {
   const match = /^events-([\w-]+)\.(?:jsonl|idx)$/.exec(entry.name) ??
    /^snapshot-([\w-]+)-\d+\.json$/.exec(entry.name);
@@ -597,7 +696,7 @@ export async function compactStorage(config: InspectionConfig, output: string, c
  await makeDirectory('content');
  if (prepared.entries.some(entry => entry.name === 'catalog-v1/state.json'))
   await makeDirectory('catalog-v1');
- for(const directory of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1'])if(prepared.entries.some(entry=>entry.name.startsWith(directory+'/')))
+ for(const directory of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1'])if(prepared.entries.some(entry=>entry.name.startsWith(directory+'/')))
   await makeDirectory(directory);
  if(prepared.entries.some(entry=>entry.name.startsWith('black-box/')))await makeDirectory('black-box');
  if(prepared.entries.some(entry=>entry.name.startsWith('black-box/claude-session-boundaries-v1/')))

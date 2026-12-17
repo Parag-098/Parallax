@@ -8,7 +8,7 @@ The CLI accepts `causal` with `verification` in the sidecar selection. A new ver
 
 Reports with missing or foreign links, private path-like text, invalid plans, or excessive size are omitted and counted. Text-hunk plans are recomputed from verified archived content under a shared work budget. Plans that exceed the budget are omitted. Invalid imported reports and duplicate IDs are rejected. Import writes reports only into the newly staged store, validates them through the normal result reader, and retains the existing confirmation and incomplete-import marker. The archive contains report paths and hashes and should be reviewed before sharing.
 
-In-place collection and compaction continue to refuse unsupported causal storage. Export does not coordinate an atomic snapshot of independent writers. Any changed bytes require a new preview.
+Closed-store maintenance coordinates the causal result writer and retains reports only when their linked verification and history evidence can be validated. Unsupported or changed records stop maintenance. Export does not coordinate an atomic snapshot of independent writers. Any changed bytes require a new preview.
 
 ## Acceptance
 

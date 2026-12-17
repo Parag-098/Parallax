@@ -42,7 +42,8 @@ describe('generic reports in storage maintenance',()=>{
   const quarantine=path.join(temp,'quarantine');
   const gc=await manageStorageGarbageCollection(config,quarantine,'quarantine');
   assert.equal(gc.files,1);
-  await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  if(process.platform==='linux')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.deepEqual(await fs.readFile(path.join(dir,name)),bytes);
   assert.deepEqual(await fs.readFile(path.join(root,'content',hash)),Buffer.from('recorded'));
   await assert.rejects(compactStorage({...config,patterns:['src/**']},path.join(temp,'excluded')),/excluded|unavailable/);

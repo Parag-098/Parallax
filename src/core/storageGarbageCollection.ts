@@ -1,7 +1,7 @@
 import * as fs from 'fs/promises';
 import { constants } from 'fs';
 import * as path from 'path';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import type { InspectionConfig } from './localInspection';
 import { withExclusiveHistoryMaintenance } from './historyMaintenanceLease';
 import { inspectClosedStorage, readCompactionFile } from './storageCompaction';
@@ -22,6 +22,7 @@ type Operation = 'quarantine'|'restore'|'purge';
 const digest = (value:Buffer|string) => createHash('sha256').update(value).digest('hex');
 const same = (a:string,b:string) => process.platform==='win32' ? a.toLowerCase()===b.toLowerCase() : a===b;
 const object = (v:unknown):v is Record<string,unknown> => !!v && typeof v==='object' && !Array.isArray(v);
+type DirectoryIdentity={dev:string;ino:string};
 async function listNames(directory:string,limit:number):Promise<string[]>{
  const names:string[]=[];
  for await(const entry of await fs.opendir(directory)){
@@ -40,19 +41,7 @@ async function syncDirectory(directory:string):Promise<void>{
   if(process.platform!=='win32'||!['EACCES','EPERM','EISDIR','EINVAL','ENOTSUP'].includes(code??''))throw error;
  }finally{await handle?.close();}
 }
-async function writeNew(directory:string,name:string,bytes:Buffer):Promise<void>{
- const file=path.join(directory,name),temporary=path.join(directory,PENDING+name);
- if(!same(await fs.realpath(directory),directory))throw new Error('Unsafe maintenance directory');
- const handle=await fs.open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|
-  (process.platform==='win32'?0:constants.O_NOFOLLOW??0),0o600);
- try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
- try{await fs.lstat(file);throw new Error('Maintenance destination already exists');}
- catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
- if(!same(await fs.realpath(directory),directory))throw new Error('Unsafe maintenance directory');
- await fs.rename(temporary,file);
- await syncDirectory(directory);
-}
-async function directoryIdentity(directory:string):Promise<{dev:string;ino:string}>{
+async function directoryIdentity(directory:string):Promise<DirectoryIdentity>{
  if(!path.isAbsolute(directory)||!same(path.resolve(directory),directory)||
   !same(await fs.realpath(directory),directory))throw new Error('Unsafe maintenance directory');
  const info=await fs.lstat(directory,{bigint:true});
@@ -60,6 +49,122 @@ async function directoryIdentity(directory:string):Promise<{dev:string;ino:strin
  if(!info.isDirectory()||info.isSymbolicLink())
   throw new Error('Unsafe maintenance directory');
  return {dev:info.dev.toString(),ino:info.ino.toString()};
+}
+const sameDirectory=(a:DirectoryIdentity,b:DirectoryIdentity)=>a.dev===b.dev&&a.ino===b.ino;
+
+/** Pin the directory so a replaced path cannot redirect a mutation. */
+export async function withVerifiedMaintenanceDirectory<T>(directory:string,identity:DirectoryIdentity,
+ action:(base:string)=>Promise<T>,allowStickyParent=false):Promise<T>{
+ const check=async()=>{if(!sameDirectory(await directoryIdentity(directory),identity))
+  throw new Error('Maintenance directory changed');};
+ await check();
+ if(process.platform!=='linux')throw new Error('Safe maintenance mutations require Linux directory handles');
+ const assertPrivate=(info:{uid:bigint;mode:bigint})=>{
+  const uid=BigInt(process.getuid!()),writable=(info.mode&0o022n)!==0n;
+  const stickyParent=allowStickyParent&&(info.mode&0o1000n)!==0n&&(info.uid===0n||info.uid===uid);
+  if((info.uid!==uid||writable)&&!stickyParent)
+   throw new Error('Maintenance directory must be owned by the current user and protected from other writers');
+ };
+ const checkAncestors=async()=>{
+  const uid=BigInt(process.getuid!());let parent=path.dirname(directory),count=0;
+  while(true){
+   if(++count>128)throw new Error('Maintenance directory ancestry exceeds its limit');
+   const info=await fs.lstat(parent,{bigint:true}),trusted=info.uid===0n||info.uid===uid;
+   const writable=(info.mode&0o022n)!==0n,sticky=(info.mode&0o1000n)!==0n;
+   if(!info.isDirectory()||info.isSymbolicLink()||!trusted||writable&&!sticky)
+    throw new Error('Maintenance directory ancestry must be protected from other writers');
+   const next=path.dirname(parent);if(next===parent)break;parent=next;
+  }
+ };
+ const handle=await fs.open(directory,constants.O_RDONLY|(constants.O_DIRECTORY??0)|(constants.O_NOFOLLOW??0));
+ try{
+  const stat=await handle.stat({bigint:true}),base='/proc/self/fd/'+handle.fd;
+  if(!stat.isDirectory()||stat.dev.toString()!==identity.dev||stat.ino.toString()!==identity.ino||
+   !same(await fs.realpath(base),directory))throw new Error('Maintenance directory changed');
+  assertPrivate(stat);
+  const checkPrivate=async()=>{await check();assertPrivate(await fs.lstat(directory,{bigint:true}));await checkAncestors();};
+  await checkPrivate();const result=await action(base);await checkPrivate();return result;
+ }finally{await handle.close();}
+}
+async function writeNew(directory:string,identity:DirectoryIdentity,name:string,bytes:Buffer):Promise<void>{
+ await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
+  const file=path.join(base,name),temporary=path.join(base,PENDING+name);
+  const handle=await fs.open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|
+   (process.platform==='win32'?0:constants.O_NOFOLLOW??0),0o600);
+  try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
+  try{await fs.lstat(file);throw new Error('Maintenance destination already exists');}
+  catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  // Publish without replacing a destination created after the existence check.
+  await fs.link(temporary,file);
+  await syncDirectory(base);
+ });
+ await unlinkVerified(directory,identity,PENDING+name,digest(bytes),bytes.length,name);
+}
+async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,linkedName?:string):Promise<void>{
+ await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
+  const file=path.join(base,name);
+  const handle=await fs.open(file,constants.O_RDONLY|(process.platform==='win32'?0:constants.O_NOFOLLOW??0));
+  const stageName='.gc-removing-'+randomUUID(),stagePath=path.join(base,stageName);
+  let stage:Awaited<ReturnType<typeof fs.open>>|undefined;
+  try{
+   const before=await handle.stat({bigint:true});
+   const expectedLinks=linkedName?2n:1n;
+   if(linkedName){
+    const linked=await fs.lstat(path.join(base,linkedName),{bigint:true});
+    if(!linked.isFile()||linked.isSymbolicLink()||linked.dev!==before.dev||linked.ino!==before.ino)
+     throw new Error('Maintenance publication changed');
+   }
+   if(!before.isFile()||before.nlink!==expectedLinks||before.size>32n*1024n*1024n||
+    size!==undefined&&before.size!==BigInt(size))throw new Error('Unsafe maintenance content');
+   const bytes=Buffer.alloc(Number(before.size));let offset=0;
+   while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);
+    if(!read.bytesRead)throw new Error('Maintenance content changed');offset+=read.bytesRead;}
+   const after=await handle.stat({bigint:true}),located=await fs.lstat(file,{bigint:true});
+   if(digest(bytes)!==expectedHash||after.size!==before.size||after.mtimeNs!==before.mtimeNs||after.ctimeNs!==before.ctimeNs||
+    !located.isFile()||located.isSymbolicLink()||located.dev!==before.dev||located.ino!==before.ino)
+    throw new Error('Maintenance content changed');
+   // Move into a fresh private directory before deleting. A replacement at
+   // the original name is never unlinked after the identity check.
+   await fs.mkdir(stagePath,{mode:0o700});
+   stage=await fs.open(stagePath,constants.O_RDONLY|(constants.O_DIRECTORY??0)|(constants.O_NOFOLLOW??0));
+   const stageInfo=await stage.stat({bigint:true}),stageBase='/proc/self/fd/'+stage.fd;
+   if(!stageInfo.isDirectory()||stageInfo.uid!==BigInt(process.getuid!())||
+    (stageInfo.mode&0o077n)!==0n||!same(await fs.realpath(stageBase),path.join(await fs.realpath(base),stageName)))
+    throw new Error('Unsafe maintenance staging directory');
+   const intent=await fs.open(path.join(stageBase,'intent.json'),'wx',0o600);
+   try{await intent.writeFile(JSON.stringify({name,expectedHash,size}));await intent.sync();}finally{await intent.close();}
+   await syncDirectory(stageBase);await syncDirectory(base);
+   await fs.rename(file,path.join(stageBase,'content'));
+   await syncDirectory(stageBase);await syncDirectory(base);
+   const staged=await fs.lstat(path.join(stageBase,'content'),{bigint:true}),current=await handle.stat({bigint:true});
+   if(!staged.isFile()||staged.isSymbolicLink()||staged.nlink!==expectedLinks||
+    staged.dev!==before.dev||staged.ino!==before.ino||current.size!==before.size||current.mtimeNs!==before.mtimeNs)
+    throw new Error('Maintenance content changed; inspect the retained staging directory');
+   // Re-read the pinned file after the rename, since its contents may have
+   // changed between the first read and publication into the private stage.
+   offset=0;
+   while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);
+    if(!read.bytesRead)throw new Error('Maintenance content changed; inspect the retained staging directory');offset+=read.bytesRead;}
+   const final=await handle.stat({bigint:true}),atStage=await fs.lstat(path.join(stageBase,'content'),{bigint:true});
+   if(linkedName){
+    const linked=await fs.lstat(path.join(base,linkedName),{bigint:true});
+    if(!linked.isFile()||linked.isSymbolicLink()||linked.dev!==before.dev||linked.ino!==before.ino)
+     throw new Error('Maintenance publication changed; inspect the retained staging directory');
+   }
+   if(digest(bytes)!==expectedHash||final.size!==before.size||final.mtimeNs!==current.mtimeNs||
+    !atStage.isFile()||atStage.dev!==before.dev||atStage.ino!==before.ino)
+    throw new Error('Maintenance content changed; inspect the retained staging directory');
+   await fs.unlink(path.join(stageBase,'content'));
+   await fs.unlink(path.join(stageBase,'intent.json'));await syncDirectory(stageBase);
+   const atPath=await fs.lstat(stagePath,{bigint:true});
+   if(!atPath.isDirectory()||atPath.isSymbolicLink()||atPath.dev!==stageInfo.dev||atPath.ino!==stageInfo.ino)
+    throw new Error('Maintenance staging directory changed');
+   await fs.rmdir(stagePath);await syncDirectory(base);
+  }finally{
+   await stage?.close();await handle.close();
+   // Leave any interrupted stage for inspection. Never remove it here.
+  }
+ });
 }
 async function maybeBlob(directory:string,hash:string,size:number):Promise<Buffer|undefined>{
  try{
@@ -111,8 +216,8 @@ async function loadJournal(config:InspectionConfig,quarantine:string){
  if(blobNames.some(name=>!seen.has(name)&&!pendingNames.has(name)))throw new Error('Unknown quarantined blob');
  return {items,checksum:wrapper.sha256,markers,q,rootPending,blobPending};
 }
-async function marker(quarantine:string,name:Marker,checksum:string){
- await writeNew(quarantine,name,Buffer.from(checksum));
+async function marker(quarantine:string,identity:DirectoryIdentity,name:Marker,checksum:string){
+ await writeNew(quarantine,identity,name,Buffer.from(checksum));
 }
 
 /**
@@ -124,7 +229,7 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
  if(!HASH.test(config.workspaceId)||!path.isAbsolute(quarantine)||!same(path.resolve(quarantine),quarantine)||
   confirmation!==undefined&&!HASH.test(confirmation))throw new Error('Invalid maintenance arguments');
  const parent=path.dirname(quarantine);
- await directoryIdentity(parent);
+ const parentIdentity=await directoryIdentity(parent);
  const relative=path.relative(config.directory,quarantine);
  if(!relative||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative)))
   throw new Error('Quarantine must be outside the store');
@@ -132,6 +237,7 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
  return withExclusiveHistoryMaintenance(config.directory,config.workspaceId,async (historyCheck,store)=>
   withExclusiveSidecarMaintenance(config.directory,historyCheck,async check=>{
   await policy();await check();
+  const content=path.join(config.directory,'content'),contentIdentity=await directoryIdentity(content);
   if(operation==='quarantine'){
    const inventory=await inspectClosedStorage(config,quarantine,false,check,cancelled,store);
    const items=inventory.omitted.map(entry=>({hash:entry.name.slice(8),size:entry.size}));
@@ -141,31 +247,36 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
    if(confirmation!==token)throw new Error('Maintenance preview changed');
    const root=await directoryIdentity(config.directory);
    await check();await policy();
-   await fs.mkdir(quarantine,{mode:0o700});await syncDirectory(parent);
+   await withVerifiedMaintenanceDirectory(parent,parentIdentity,async base=>{
+    await fs.mkdir(path.join(base,path.basename(quarantine)),{mode:0o700});await syncDirectory(base);
+   },true);
    const q=await directoryIdentity(quarantine);
    if(q.dev!==root.dev)throw new Error('Quarantine must be on the same filesystem');
-   await fs.mkdir(path.join(quarantine,'blobs'),{mode:0o700});await syncDirectory(quarantine);
+   await withVerifiedMaintenanceDirectory(quarantine,q,async base=>{
+    await fs.mkdir(path.join(base,'blobs'),{mode:0o700});await syncDirectory(base);
+   });
+   const blobs=path.join(quarantine,'blobs'),blobsIdentity=await directoryIdentity(blobs);
    const data:JournalData={version:1,workspaceId:config.workspaceId,root:config.directory,rootDev:root.dev,rootIno:root.ino,
     quarantine,quarantineDev:q.dev,quarantineIno:q.ino,inventory:inventory.confirmation,items};
    const checksum=digest(JSON.stringify(data));
-   await writeNew(quarantine,JOURNAL,Buffer.from(JSON.stringify({data,sha256:checksum})));
-   const content=path.join(config.directory,'content'),blobs=path.join(quarantine,'blobs');
+   await writeNew(quarantine,q,JOURNAL,Buffer.from(JSON.stringify({data,sha256:checksum})));
    for(const item of items){
     await check();await policy();
     await directoryIdentity(content);await directoryIdentity(blobs);
     const bytes=await maybeBlob(content,item.hash,item.size);
     if(!bytes)throw new Error('Source content disappeared');
-    await writeNew(blobs,item.hash,bytes);
+    await writeNew(blobs,blobsIdentity,item.hash,bytes);
     if(!await maybeBlob(blobs,item.hash,item.size))throw new Error('Quarantine copy missing');
     await check();await policy();
     if(!await maybeBlob(content,item.hash,item.size))throw new Error('Source content disappeared');
-    await fs.unlink(path.join(content,item.hash));await syncDirectory(content);
+    await unlinkVerified(content,contentIdentity,item.hash,item.hash,item.size);
    }
-   await check();await marker(quarantine,'quarantined',checksum);
+   await check();await marker(quarantine,q,'quarantined',checksum);
    return {...result,changed:true};
   }
   const journal=await loadJournal(config,quarantine);
   const {items,markers,checksum}=journal;
+  const blobs=path.join(quarantine,'blobs'),blobsIdentity=await directoryIdentity(blobs);
   if(operation==='restore'&&(markers.has('restored')||markers.has('purged')))
    throw new Error('Quarantine is already finished');
   if(operation==='purge'&&(!markers.has('quarantined')||markers.has('restoring')||markers.has('purged')))
@@ -176,7 +287,6 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
    if(items.some(item=>inventory.references.has(item.hash)))throw new Error('A quarantined blob is now referenced');
    inventoryToken=inventory.confirmation;
   }
-  const content=path.join(config.directory,'content'),blobs=path.join(quarantine,'blobs');
   await directoryIdentity(content);await directoryIdentity(blobs);
   const pending:Array<{directory:string;name:string;hash:string}>=[];
   const inspectPending=async(directory:string,name:string)=>{
@@ -213,28 +323,29 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
     await check();await policy();await directoryIdentity(entry.directory);
     if(digest(await readCompactionFile(entry.directory,entry.name))!==entry.hash)
      throw new Error('Interrupted write changed');
-    await fs.unlink(path.join(entry.directory,entry.name));await syncDirectory(entry.directory);
+    const identity=entry.directory===quarantine?journal.q:entry.directory===blobs?blobsIdentity:contentIdentity;
+    await unlinkVerified(entry.directory,identity,entry.name,entry.hash);
    }
-   if(!markers.has('restoring'))await marker(quarantine,'restoring',checksum);
+   if(!markers.has('restoring'))await marker(quarantine,journal.q,'restoring',checksum);
    for(const item of items){
     await check();await policy();await directoryIdentity(content);await directoryIdentity(blobs);
     const source=await maybeBlob(content,item.hash,item.size),copy=await maybeBlob(blobs,item.hash,item.size);
-    if(!source&&copy)await writeNew(content,item.hash,copy);
+    if(!source&&copy)await writeNew(content,contentIdentity,item.hash,copy);
     if(copy){
      if(!await maybeBlob(content,item.hash,item.size))throw new Error('Restored content missing');
-     await check();await fs.unlink(path.join(blobs,item.hash));await syncDirectory(blobs);
+     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size);
     }
    }
-   await marker(quarantine,'restored',checksum);
+   await marker(quarantine,journal.q,'restored',checksum);
   }else{
-   if(!markers.has('purging'))await marker(quarantine,'purging',checksum);
+   if(!markers.has('purging'))await marker(quarantine,journal.q,'purging',checksum);
    for(const item of items){
     await check();await policy();await directoryIdentity(blobs);
     if(await maybeBlob(blobs,item.hash,item.size)){
-     await check();await fs.unlink(path.join(blobs,item.hash));await syncDirectory(blobs);
+     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size);
     }
    }
-   await marker(quarantine,'purged',checksum);
+   await marker(quarantine,journal.q,'purged',checksum);
   }
   return {...result,changed:true};
  }),cancelled);

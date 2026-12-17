@@ -52,7 +52,9 @@ describe('Black Box storage maintenance',()=>{
    await assert.rejects(fs.stat(path.join(output,'black-box',file)),{code:'ENOENT'});
   assert.equal((await new ClaudeSessionBoundaryStore(path.join(output,'black-box'),workspaceId).entries()).length,1);
   const quarantine=path.join(temp,'q'),gc=await manageStorageGarbageCollection(config,quarantine,'quarantine');
-  assert.equal(gc.files,1);await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  assert.equal(gc.files,1);
+  if(process.platform==='linux')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.equal((await new ClaudeSessionBoundaryStore(blackBox,workspaceId).entries()).length,1);
   assert.ok(await fs.readFile(path.join(blackBox,'agent-hook-control-v1.json')));
  });
