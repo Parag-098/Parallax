@@ -34,7 +34,7 @@ function label(value:unknown):value is string{
 function safeName(value:unknown):value is string{
  return label(value)&&value.length<=256&&!/[\\/:]/.test(value);
 }
-function visibility(policy:Policy):(name:string)=>boolean{
+export function createHistoryArchivePathVisibility(policy:Policy):(name:string)=>boolean{
  const win=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes,'win32');
  const mac=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes,'darwin');
  return name=>{
@@ -83,7 +83,7 @@ export function inspectHistoryArchive(bytes:Buffer,policy:Policy,workspaceId:str
   const tokens=[value,...parts,...parts.map(part=>part.replace(/\.+$/,''))];
   return tokens.every(token=>!token||labelWin(token)&&labelMac(token));
  };
- const visible=visibility(policy),refs=new Set<string>(),sessionIds=new Set<string>(),eventIds=new Set<string>(),checkpointIds=new Set<string>();
+ const visible=createHistoryArchivePathVisibility(policy),refs=new Set<string>(),sessionIds=new Set<string>(),eventIds=new Set<string>(),checkpointIds=new Set<string>();
  const previewPaths=new Set<string>(),previewNames=new Set<string>(),previewMetadata=new Set<string>();
  const remember=(set:Set<string>,value:string,max:number)=>{set.add(value);if(set.size>max)throw new Error('Archive preview limit exceeded');};
  const validPath=(name:unknown):name is string=>typeof name==='string'&&name.length<=4096&&visible(name);
@@ -239,7 +239,7 @@ export async function prepareHistoryArchive(config:InspectionConfig,isCancelled:
   for(const item of items)validateLineage(item);
   if(hashes.size>5000)throw new Error('History content limit exceeded');
   // Validate path visibility before reading any content.
-  const visible=visibility(config);
+  const visible=createHistoryArchivePathVisibility(config);
   for(const item of items){
    const names=[...Object.keys(item.baseline.files),...(item.baseline.omittedPaths??[]),
     ...item.events.flatMap(e=>[e.path,e.oldPath].filter((v):v is string=>typeof v==='string'))];

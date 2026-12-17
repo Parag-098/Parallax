@@ -1,5 +1,9 @@
 # Current release assessment
 
+## Causal archive candidate - 2026-12-18
+
+Explicitly selected causal reports can be exported and imported with replayed verification links, change identities and whole-file plans. Hunk plans remain local. Build, lint, type checking, targeted tests and package inspection passed. The candidate SHA-256 is `f35fb82a719709620f4855e88ffd06ea24f4dc846e259c2fa92739bf8b3967a2`. Independent review approved. The preceding hosted run passed all platform and audit jobs. Full directive acceptance remains open.
+
 ## Pytest candidate - 2026-12-18
 
 The Linux causal provider now supports bounded single-node pytest profiles. Real delegated sandbox tests passed for success, assertion and error failures, skips, xfail, fixture errors and collection errors. Missing pytest fails closed. Build, lint, type checking, targeted tests, Windows source-host and installed-VSIX integration and package inspection passed. The candidate contains 197 entries and 190 matching runtime files. Its SHA-256 is `89661c8ee8f1077c59287b9d400e686334f782bcff0425ee6d244b5757a36175`. Independent review approved. Full directive acceptance remains open.

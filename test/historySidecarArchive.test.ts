@@ -11,6 +11,9 @@ import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { hashContent } from '../src/core/content';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
 import { TaskActivityStore } from '../src/core/taskActivity';
+import { CausalResultStore } from '../src/core/causalResults';
+import { createFileCausalChangePlan } from '../src/core/causalChangePlan';
+import { buildRegressionInvestigation } from '../src/core/regressionInvestigation';
 import { importHistorySidecarArchive, inspectHistorySidecarArchive, prepareHistorySidecarArchive,
  previewHistorySidecarImport } from '../src/core/historySidecarArchive';
 import { inspectHistoryArchive } from '../src/core/historyArchive';
@@ -117,6 +120,54 @@ describe('opt-in history sidecar archives',()=>{
   await importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,preview.confirmation);
   assert.deepStrictEqual(await new VerificationStore(path.join(output,'verification'),workspaceId).evidence(runId),evidence);
  });
+ it('round trips explicitly selected causal reports with linked verification endpoints',async()=>{
+  const verification=new VerificationStore(path.join(source,'verification'),workspaceId);
+  const passed=randomUUID(),failed=randomUUID(),otherFailed=randomUUID(),profileFingerprint=hashContent('profile');
+  const before=createVerificationState({'src/a.ts':hashContent('initial\n')},true,0);
+  const after=createVerificationState({'src/a.ts':hashContent('initial\n'),'src/b.ts':hashContent('changed\n')},true,0);
+  for(const [id,result,start] of [[passed,'passed',30],[failed,'failed',50],[otherFailed,'failed',70]] as const){
+   const state=result==='passed'?before:after;
+   await verification.append({schemaVersion:1,kind:'started',runId:id,workspaceId,sessionId,profileId:'unit',profileFingerprint,startedAt:start,before:state});
+   await verification.append({schemaVersion:1,kind:'completed',runId:id,workspaceId,profileId:'unit',
+    endedAt:start+10,durationMs:10,result,exitCode:result==='passed'?0:1,after:state,stateRelation:'exact'});
+   for(const phase of ['before','after'] as const)await verification.appendHistoryLink({schemaVersion:1,kind:'endpoint-link',
+    workspaceId,runId:id,phase,sessionId,sequence:result==='passed'?2:3,rootCount:1,fingerprint:state.fingerprint,linkedAt:start});
+  }
+  const investigation=await buildRegressionInvestigation(new HistoryStore(source,workspaceId),verification,failed,[]);
+  assert.equal(investigation.passingRunId,passed);
+  const causal=new CausalResultStore(source,workspaceId);
+  const result={status:'inconclusive' as const,units:[],observations:[],cleanup:'complete' as const};
+  const filePlan=createFileCausalChangePlan(investigation);
+  await causal.add(investigation,result,filePlan);
+  await causal.add({...investigation,failingRunId:otherFailed},result,filePlan);
+  const hunkPlan={...filePlan,mode:'hunk' as const,fingerprint:hashContent(JSON.stringify([1,'hunk',filePlan.investigationFingerprint,filePlan.units]))};
+  await causal.add(investigation,result,hunkPlan);
+  const privateInvestigation={...investigation,changes:[{...investigation.changes[0]!,path:'Private/hidden.ts'}]};
+  await causal.add(privateInvestigation,result,createFileCausalChangePlan(privateInvestigation));
+  config.patterns=['private/**'];
+  const old=await prepareHistorySidecarArchive(config,{verification:true,memory:false});
+  assert.equal(old.summary.schemaVersion,2);assert.equal(old.summary.causal,undefined);
+  await assert.rejects(prepareHistorySidecarArchive(config,{verification:false,memory:true,causal:true}),/Select/);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:false,causal:true,verificationEvidence:true});
+  assert.equal(prepared.summary.schemaVersion,4);assert.equal(prepared.summary.causal?.length,1);
+  assert.equal(prepared.summary.omitted.causal,3);
+  const data=JSON.parse(prepared.bytes.toString()) as {causal:{id:string;failingRunId:string;fingerprint:string}[]};
+  data.causal.push({...data.causal[0]!});
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(data)),config,workspaceId),/Duplicate/);
+  data.causal.pop();data.causal[0]!.failingRunId=randomUUID();
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(data)),config,workspaceId),/unlinked/);
+  data.causal[0]!.failingRunId=otherFailed;
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(data)),config,workspaceId),/unlinked/);
+  const badLink=JSON.parse(prepared.bytes.toString()) as {verification:{links:{runId:string;phase:string;sequence:number}[]}};
+  badLink.verification.links.find(link=>link.runId===failed&&link.phase==='before')!.sequence=2;
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(badLink)),config,workspaceId),/unlinked/);
+  const output=path.join(root,'causal-staged'),preview=await previewHistorySidecarImport(prepared.bytes,config,workspaceId,output,source);
+  await assert.rejects(importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,'0'.repeat(64)),/confirmation/);
+  await importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,preview.confirmation);
+  assert.deepStrictEqual((await new CausalResultStore(output,workspaceId).list()).reports,prepared.summary.causal);
+  const withoutEvidence=await prepareHistorySidecarArchive(config,{verification:true,memory:false,causal:true});
+  assert.equal(withoutEvidence.summary.schemaVersion,4);assert.equal(withoutEvidence.summary.verification?.evidence,undefined);
+ });
  it('omits task-linked notes because task sidecars are not selected for archives',async()=>{
   const taskStore=new TaskActivityStore(path.join(source,'black-box'),workspaceId),taskId=randomUUID();
   await taskStore.append({schemaVersion:1,kind:'started',workspaceId,runId:taskId,sessionId,taskCategory:'npm',startedAt:10});
@@ -140,6 +191,9 @@ describe('opt-in history sidecar archives',()=>{
   const policy=path.join(root,'policy.json');await fs.writeFile(policy,JSON.stringify({excludePatterns:[],rootPrefixes:[]}));
   const cli=path.join(__dirname,'../src/historyArchive.js'),common=['--store',source,'--workspace',workspaceId,'--policy',policy];
   const preview=JSON.parse((await exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','verification,memory'])).stdout) as {digest:string};
+  const causalPreview=JSON.parse((await exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','verification,causal'])).stdout) as {schemaVersion:number};
+  assert.equal(causalPreview.schemaVersion,4);
+  await assert.rejects(exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','causal']));
   const archive=path.join(root,'archive.json');
   await exec(process.execPath,[cli,'sidecar-export',...common,'--include','verification,memory','--output',archive,'--confirm',preview.digest]);
   const inspected=JSON.parse((await exec(process.execPath,[cli,'sidecar-inspect',...common,'--archive',archive])).stdout) as {digest:string};

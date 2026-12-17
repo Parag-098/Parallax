@@ -33,9 +33,10 @@ async function main():Promise<void>{
  let result:unknown;
  if(operation==='sidecar-export-preview'||operation==='sidecar-export'){
   const include=flags.get('include')!.split(',');
-  if(include.some(item=>!['verification','verification-evidence','memory'].includes(item))||new Set(include).size!==include.length||
-   include.includes('verification-evidence')&&!include.includes('verification'))throw new Error('Invalid sidecar selection');
-  const prepared=await prepareHistorySidecarArchive(config,{verification:include.includes('verification'),memory:include.includes('memory'),verificationEvidence:include.includes('verification-evidence')});
+  if(include.some(item=>!['verification','verification-evidence','memory','causal'].includes(item))||new Set(include).size!==include.length||
+   (include.includes('verification-evidence')||include.includes('causal'))&&!include.includes('verification'))throw new Error('Invalid sidecar selection');
+  const prepared=await prepareHistorySidecarArchive(config,{verification:include.includes('verification'),memory:include.includes('memory'),
+   verificationEvidence:include.includes('verification-evidence'),causal:include.includes('causal')});
   result=prepared.summary;
   if(operation==='sidecar-export'){await unchanged();await writeNewBundle(flags.get('output')!,prepared.bytes,flags.get('confirm')!,config.directory);}
  }else if(operation.startsWith('sidecar-')){

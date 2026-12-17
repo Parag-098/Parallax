@@ -7,6 +7,25 @@ import { canonicalManifestFingerprint, VerificationHistoryLink, VerificationRunS
 import type { RegressionChange, RegressionInvestigation } from './workflowViewTypes';
 export type { RegressionChange, RegressionInvestigation } from './workflowViewTypes';
 
+/** Derive the same stable change identities for live and archived endpoint evidence. */
+export function compareRegressionReferences(workspaceId:string,sessionId:string,passingSequence:number,failingSequence:number,
+  before:ReadonlyMap<string,string>,after:ReadonlyMap<string,string>,patterns:string[]):{changes:RegressionChange[];excludedChanges:number}{
+  const changes:RegressionChange[]=[];let excludedChanges=0;
+  for(const name of [...new Set([...before.keys(),...after.keys()])].sort()){
+    const a=before.get(name),b=after.get(name);if(a===b)continue;
+    if(isRestorePathExcluded(name,patterns)){excludedChanges++;continue;}
+    if(changes.length>=500)throw new Error('Regression investigation exceeds the 500-change limit');
+    const id=hashContent(JSON.stringify([workspaceId,sessionId,passingSequence,failingSequence,name,a??null,b??null]));
+    changes.push({id,path:name,kind:a===undefined?'added':b===undefined?'removed':'modified',
+      ...(a?{beforeHash:a}:{}),...(b?{afterHash:b}:{})});
+  }
+  return {changes,excludedChanges};
+}
+export function regressionReferenceFingerprint(passingRunId:string,failingRunId:string,before:string,after:string,
+  changes:RegressionChange[],excludedChanges:number):string{
+  return hashContent(JSON.stringify([passingRunId,failingRunId,before,after,changes,excludedChanges]));
+}
+
 /** Compare two linked verification endpoints. Differences are observations, not causes. */
 export async function buildRegressionInvestigation(history:HistoryStore,verification:VerificationStore,
   failingRunId:string,patterns:string[]):Promise<RegressionInvestigation>{
@@ -51,16 +70,8 @@ export async function buildRegressionInvestigation(history:HistoryStore,verifica
   };
   const before=await read(passing.link.sequence,passing.link.fingerprint,passing.run.after!.files);
   const after=await read(failed.sequence,failed.fingerprint,failure.after!.files);
-  const changes:RegressionChange[]=[];let excludedChanges=0;
-  for(const name of [...new Set([...before.keys(),...after.keys()])].sort()){
-    const a=before.get(name),b=after.get(name);if(a===b)continue;
-    if(isRestorePathExcluded(name,patterns)){excludedChanges++;continue;}
-    if(changes.length>=500)throw new Error('Regression investigation exceeds the 500-change limit');
-    const id=hashContent(JSON.stringify([history.workspaceId,failed.sessionId,passing.link.sequence,failed.sequence,name,a??null,b??null]));
-    changes.push({id,path:name,kind:a===undefined?'added':b===undefined?'removed':'modified',
-      ...(a?{beforeHash:a}:{}),...(b?{afterHash:b}:{})});
-  }
-  const fingerprint=hashContent(JSON.stringify([passing.run.runId,failure.runId,passing.link.fingerprint,failed.fingerprint,changes,excludedChanges]));
+  const {changes,excludedChanges}=compareRegressionReferences(history.workspaceId,failed.sessionId,passing.link.sequence,failed.sequence,before,after,patterns);
+  const fingerprint=regressionReferenceFingerprint(passing.run.runId,failure.runId,passing.link.fingerprint,failed.fingerprint,changes,excludedChanges);
   const profileMatch=!failure.profileFingerprint||!passing.run.profileFingerprint?'unknown':failure.profileFingerprint===passing.run.profileFingerprint?'same':'different';
   return {schemaVersion:1,fingerprint,sessionId:failed.sessionId,profileId:failure.profileId,profileMatch,passingRunId:passing.run.runId,
     failingRunId:failure.runId,passingSequence:passing.link.sequence,failingSequence:failed.sequence,changes,excludedChanges};

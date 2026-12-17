@@ -4,15 +4,15 @@
 | --- | --- |
 | Windows | Clean install, build, lint and type checking passed. Full instrumented Mocha suite passed 649 with 8 pending. |
 | WSL2 | Clean Node 22 install, build, lint and type checking passed. Full suite passed 644 with 13 pending. |
-| Installed host | Windows VS Code 1.150 installed the exact candidate and passed activation and feature checks. Earlier Linux 1.108 and Windows 1.85 checks are historical. |
+| Installed host | Windows VS Code 1.150 installed the preceding pytest candidate and passed activation and feature checks. Earlier Linux 1.108 and Windows 1.85 checks are historical. |
 | Native UI | Five installed VS Code states reported zero axe violations. Manual screen-reader, contrast and accessible-name review remain open. |
 | Integrations | Real Claude, Codex, MCP and offline Ollama fixtures passed within their documented scopes. Copilot delivery remains unverified after an offline attempt. |
 | Security | Audit reported zero vulnerabilities. The VSIX scan had no matches. Three synthetic test markers were detected in source. |
-| Package | Current pytest candidate contains 197 entries, 190 matching runtime files and no forbidden entries. SHA-256 is recorded in FINAL_STATUS.md. |
+| Package | Current causal archive candidate contains 197 entries, 190 matching runtime files and no forbidden entries. SHA-256 is recorded in FINAL_STATUS.md. |
 | Coverage | Core-only c8 measured 95.98% lines and statements, 95.09% functions and 80.52% branches. |
 | Hosted CI | [Windows, Linux and dependency audit passed](https://github.com/Parag-098/Parallax/actions/runs/50148553200) for `62d0b7108901d80a64569bb41896c24bacf8c64f`. Windows 651 passing, 6 pending. Linux 644 passing, 13 pending. Both installed VSIX hosts passed and artifacts were uploaded. |
 
-The semantic expansion passed build, lint, type checking, 662 full-suite tests with 8 pending, and installed Windows VSIX acceptance. Its hosted Linux integration timed out on a newly created nested-directory watcher fixture. The path-exclusion test now delivers its notification deterministically. The current pytest adapter passed targeted tests and real delegated Linux sandbox checks.
+The preceding [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50170293105) passed Windows and Linux builds, full tests, source and installed hosts, package checks and audit. Windows had 667 passing and 6 pending, and Linux had 660 passing and 13 pending. The current causal archive changes passed targeted tests, build, lint, type checking and package inspection.
 
 The full Windows suite uses c8 with the compiled Mocha tests and a 30-second timeout. The normal test command uses 10 seconds. Platform skips and optional provider checks are explained in [pending tests](docs/PENDING_TESTS.md). macOS is outside this release scope.
 

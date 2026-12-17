@@ -7,6 +7,7 @@
 - Semantic continuity uses bounded TypeScript checker witnesses, including root project selectors, named defaults, unique local alias changes and explicit one-hop re-exports. Nested projects, inherited configurations, wildcard and multi-hop re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
 - Attribution separates recorded events, explicit unverified reports and time overlap. It cannot establish the author of every edit.
 - Copilot CLI, Cline and Cursor adapters have fixture coverage. Real delivery remains unverified. Roo Code and Aider use explicit generic reports.
+- Portable archives support selected whole-file causal reports with verified endpoint links. Hunk plans and other sidecars remain outside the archive scope.
 - Maintenance validates supported sidecars and refuses unknown or active writers. Older Parallax hosts must be closed before maintenance. Hook authorization and machine paths are excluded from copies.
 - Windows filesystem operations retain concurrent pathname race limitations. Screen-reader assessment and professional legal review remain open.
 

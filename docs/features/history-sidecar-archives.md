@@ -1,6 +1,6 @@
 # Optional history sidecar archives
 
-The file-history archive remains version 1. The optional version 2 envelope contains that unchanged archive and explicitly selected verification and development-memory sidecars. Version 3 adds separately selected verification evidence. Both versions remain readable. The file-only commands and readers continue to use version 1.
+The file-history archive remains version 1. The optional version 2 envelope contains that unchanged archive and explicitly selected verification and development-memory sidecars. Version 3 adds separately selected verification evidence. Version 4 adds [portable causal reports](causal-report-archives.md). Earlier versions remain readable. The file-only commands and readers continue to use version 1.
 
 ## Scope and privacy
 
@@ -19,12 +19,13 @@ Use the history archive CLI with the same absolute store, workspace and policy a
 ~~~text
 sidecar-export-preview --store STORE --workspace ID --policy POLICY --include verification,memory
 sidecar-export-preview --store STORE --workspace ID --policy POLICY --include verification,verification-evidence
+sidecar-export-preview --store STORE --workspace ID --policy POLICY --include verification,causal
 sidecar-export --store STORE --workspace ID --policy POLICY --include verification,memory --output NEW_FILE --confirm PREVIEW_DIGEST
 sidecar-inspect --store STORE --workspace ID --policy POLICY --archive FILE
 sidecar-import-preview --store STORE --workspace ID --policy POLICY --archive FILE --output NEW_DIRECTORY
 sidecar-import --store STORE --workspace ID --policy POLICY --archive FILE --output NEW_DIRECTORY --confirm PREVIEW_CONFIRMATION
 ~~~
 
-The include list may contain verification or memory alone. Verification evidence requires verification. The preview lists the selected verification records, links, optional evidence and memory text. Export recomputes the archive and requires the matching digest. A changed source can require a new preview. Import writes only to a new isolated directory. The existing incomplete-import marker remains until the history and sidecars pass validation. Cancellation or failure can leave a marked directory for inspection. Use a private parent directory because pathname operations can race with other local processes.
+The include list may contain verification or memory alone. Verification evidence and causal reports require verification. The preview lists the selected verification records, links, optional evidence and memory text. Export recomputes the archive and requires the matching digest. A changed source can require a new preview. Import writes only to a new isolated directory. The existing incomplete-import marker remains until the history and sidecars pass validation. Cancellation or failure can leave a marked directory for inspection. Use a private parent directory because pathname operations can race with other local processes.
 
 Sidecar reads are individually bounded and validated. They do not form one atomic snapshot across independent sidecar writers. References must resolve against the exported history, and a changed source requires another preview if it changes the exported bytes. The digest identifies reviewed bytes and does not authenticate their origin. No data is uploaded.

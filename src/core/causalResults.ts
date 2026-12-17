@@ -7,7 +7,8 @@ import type { RegressionInvestigation } from './regressionInvestigation';
 import { assertCausalPlanInvestigation, CausalChangePlan, validateCausalChangePlan } from './causalChangePlan';
 
 const HASH=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,SESSION=/^[\w-]{1,128}$/;
-const MAX_REPORTS=32,MAX_BYTES=2*1024*1024;
+const MAX_REPORTS=32;
+export const MAX_CAUSAL_REPORT_BYTES=2*1024*1024;
 const REASONS=new Set(['cancelled','deadline','budget','baseline','reproduction','unstable','unknown-removal']);
 const OUTCOMES=new Set(['pass','target-failure','other-failure','inconclusive']);
 class InvalidCausalReportError extends Error {}
@@ -16,7 +17,7 @@ export interface StoredCausalResult {
   unitPlan?:CausalChangePlan;
   passingRunId:string;failingRunId:string;createdAt:number;result:CausalExperimentResult;
 }
-function validate(value:unknown,workspaceId:string,id:string):StoredCausalResult{
+export function validateStoredCausalResult(value:unknown,workspaceId:string,id:string):StoredCausalResult{
   if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid causal result');
   const r=value as StoredCausalResult;
   if(Object.keys(r).some(k=>!['schemaVersion','id','workspaceId','sessionId','fingerprint','passingRunId','failingRunId','createdAt','result','unitPlan'].includes(k))||
@@ -71,15 +72,15 @@ export class CausalResultStore {
     if(!UUID.test(id))throw new Error('Invalid causal result ID');
     const file=path.join(this.directory,id+'.json'),prior=await fs.lstat(file);
     if(!prior.isFile()||prior.isSymbolicLink()||prior.nlink!==1)throw new Error('Invalid causal result file');
-    if(prior.size>MAX_BYTES)throw new InvalidCausalReportError('Causal result exceeds its size limit');
+    if(prior.size>MAX_CAUSAL_REPORT_BYTES)throw new InvalidCausalReportError('Causal result exceeds its size limit');
     const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
     try{
       const stat=await handle.stat();
-      if(!stat.isFile()||stat.nlink!==1||stat.dev!==prior.dev||stat.ino!==prior.ino||stat.size>MAX_BYTES)throw new Error('Causal result changed');
+      if(!stat.isFile()||stat.nlink!==1||stat.dev!==prior.dev||stat.ino!==prior.ino||stat.size>MAX_CAUSAL_REPORT_BYTES)throw new Error('Causal result changed');
       const bytes=Buffer.alloc(stat.size);let offset=0;
       while(offset<bytes.length){const n=await handle.read(bytes,offset,bytes.length-offset,offset);if(!n.bytesRead)throw new Error('Causal result changed');offset+=n.bytesRead;}
       if((await handle.read(Buffer.alloc(1),0,1,offset)).bytesRead)throw new Error('Causal result changed');
-      try{return validate(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as unknown,this.workspaceId,id);}
+      try{return validateStoredCausalResult(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)) as unknown,this.workspaceId,id);}
       catch{throw new InvalidCausalReportError('Invalid causal result content');}
     }finally{await handle.close();}
   }
@@ -127,11 +128,11 @@ export class CausalResultStore {
         throw new Error('Causal result references an unknown change');
       // Cleanup paths can contain private host paths and are shown only to the current user.
       const {cleanupPath:_path,...safeResult}=result;
-      const report=validate({schemaVersion:unitPlan?2:1,...(unitPlan?{unitPlan}:{}),id,workspaceId:this.workspaceId,sessionId:investigation.sessionId,
+      const report=validateStoredCausalResult({schemaVersion:unitPlan?2:1,...(unitPlan?{unitPlan}:{}),id,workspaceId:this.workspaceId,sessionId:investigation.sessionId,
         fingerprint:investigation.fingerprint,passingRunId:investigation.passingRunId,failingRunId:investigation.failingRunId,
         createdAt:Date.now(),result:safeResult},this.workspaceId,id);
       const bytes=Buffer.from(JSON.stringify(report),'utf8');
-      if(bytes.length>MAX_BYTES)throw new Error('Causal result exceeds its storage limit');
+      if(bytes.length>MAX_CAUSAL_REPORT_BYTES)throw new Error('Causal result exceeds its storage limit');
       const temp=path.join(this.directory,id+'.tmp'),file=path.join(this.directory,id+'.json');
       const handle=await fs.open(temp,'wx',0o600);
       try{await handle.writeFile(bytes);await handle.sync();await handle.close();await fs.rename(temp,file);}
