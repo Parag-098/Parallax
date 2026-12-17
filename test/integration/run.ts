@@ -5,6 +5,13 @@ import { runHostTests as runTests } from './run-host-tests';
 import { extensionIdentifier } from '../../src/core/extensionSettings';
 import { assertInterruptedRestorePending, assertShutdownCapture } from './shutdownProbe';
 
+async function removeOwnedTestDirectory(directory:string):Promise<void>{
+ // VS Code can briefly retain its own log files after its test process exits.
+ // Keep cleanup bounded so those handles cannot stall the validation run.
+ try{await fs.rm(directory,{recursive:true,force:true,maxRetries:1,retryDelay:100});}
+ catch(error){console.warn('Could not remove an isolated VS Code test directory:',directory,String(error));}
+}
+
 async function main():Promise<void>{
  const fixture=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-vscode-')),userData=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-vscode-user-')),previewWorkspace=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-preview-host-')),previewUserData=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-vscode-preview-user-'));
  try{
@@ -26,6 +33,6 @@ async function main():Promise<void>{
   const restartStatus=await launch(true);if(restartStatus!==0)throw new Error(`VS Code restart-persistence probe exited with status ${restartStatus}`);
   await assertShutdownCapture(globalStorage);
   const marker={schemaVersion:1,kind:'last-known-working-state-preview',workspaceId:'a'.repeat(64),runId:'00000000-0000-4000-8000-000000000001',fingerprint:'b'.repeat(64),token:'00000000-0000-4000-8000-000000000002'};await fs.writeFile(path.join(previewWorkspace,'.parallax-lkw-preview.json'),JSON.stringify(marker));await fs.writeFile(path.join(previewWorkspace,'preview-fixture.ts'),'export const previewFixture = true;\n');await fs.mkdir(path.join(previewUserData,'User'),{recursive:true});await fs.writeFile(path.join(previewUserData,'User','settings.json'),JSON.stringify({'parallax.blackBoxTaskCaptureEnabled':true}));const previewStorage=path.join(previewUserData,'User','globalStorage',extensionId),previewOptions={extensionDevelopmentPath:path.resolve(__dirname,'..','..','..'),extensionTestsPath:path.resolve(__dirname,'suite','index.js'),extensionTestsEnv:{PARALLAX_EXTENSION_ID:extensionId,PARALLAX_TEST_STORAGE:previewStorage,PARALLAX_TEST_NODE_EXECUTABLE:process.execPath,PARALLAX_TEST_HOOKS:'true',PARALLAX_PREVIEW_PROBE:'true'},launchArgs:[previewWorkspace,'--user-data-dir',previewUserData,'--disable-workspace-trust','--disable-gpu']};let previewExecutable=installedCode;if(previewExecutable)try{await fs.access(previewExecutable);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')previewExecutable=undefined;else throw error;}const previewStatus=requestedVersion?await runTests({...previewOptions,version:requestedVersion}):requestedExecutable?await runTests({...previewOptions,vscodeExecutablePath:requestedExecutable}):previewExecutable?await runTests({...previewOptions,vscodeExecutablePath:previewExecutable}):await runTests(previewOptions);if(previewStatus!==0)throw new Error(`VS Code marked-preview activation probe exited with status ${previewStatus}`);
- }finally{await fs.rm(fixture,{recursive:true,force:true,maxRetries:10,retryDelay:250});await fs.rm(userData,{recursive:true,force:true,maxRetries:10,retryDelay:250});await fs.rm(previewWorkspace,{recursive:true,force:true,maxRetries:10,retryDelay:250});await fs.rm(previewUserData,{recursive:true,force:true,maxRetries:10,retryDelay:250});}
+ }finally{for(const directory of [fixture,userData,previewWorkspace,previewUserData])await removeOwnedTestDirectory(directory);}
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});

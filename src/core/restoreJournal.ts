@@ -3,7 +3,7 @@ import { constants as fsConstants } from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { hashContent } from './content';
-import { restoreTemporaryPath } from './restore';
+import { restoreBackupDirectoryPath, restoreTemporaryPath } from './restore';
 import { assertSafeRestorePath, restorePathKey } from './pathSafety';
 
 export const restoreJournalMaxBytes=16*1024*1024;
@@ -36,7 +36,7 @@ function validateDraft(value:unknown):RestoreJournalDraft{
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Restore journal is malformed');
  const row=value as Partial<RestoreJournal>;
  if(row.schemaVersion!==1||typeof row.transactionId!=='string'||!/^[0-9a-f-]{36}$/.test(row.transactionId)||typeof row.workspaceId!=='string'||row.workspaceId.length<1||row.workspaceId.length>256||/[\u0000-\u001f]/.test(row.workspaceId)||typeof row.sessionId!=='string'||!/^[\w-]{1,128}$/.test(row.sessionId)||!Number.isFinite(row.createdAt)||row.createdAt!<0||row.createdAt!>8_640_000_000_000_000||!Array.isArray(row.entries)||row.entries.length<1||row.entries.length>restoreJournalMaxEntries||typeof row.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(row.fingerprint))throw new Error('Restore journal header is invalid');
- const unique=new Set<string>(),targetKeys=new Set<string>(),temporaryKeys=new Set<string>(),entries:RestoreJournalEntry[]=[];
+ const unique=new Set<string>(),targetKeys=new Set<string>(),temporaryKeys=new Set<string>(),directoryKeys=new Set<string>(),entries:RestoreJournalEntry[]=[];
  for(const item of row.entries){
   if(!item||typeof item!=='object'||Array.isArray(item))throw new Error('Restore journal entry is invalid');
   const entry=item as RestoreJournalEntry;
@@ -44,14 +44,33 @@ function validateDraft(value:unknown):RestoreJournalDraft{
   let parsed:URL;try{parsed=new URL(entry.folderUri);}catch{throw new Error('Restore journal contains an invalid workspace folder URI');}
   if(parsed.protocol!=='file:')throw new Error('Restore journal contains a non-local workspace folder');
   assertSafeRestorePath(entry.path);assertSafeRestorePath(entry.temporaryPath);if(entry.temporaryPath!==restoreTemporaryPath(entry.path,row.transactionId))throw new Error(`Restore journal contains an invalid temporary path: ${entry.path}`);
-  const rootKey=entry.folderUri+'\n',key=rootKey+restorePathKey(entry.path),temporaryKey=rootKey+restorePathKey(entry.temporaryPath);if(unique.has(key))throw new Error(`Restore journal contains a duplicate path: ${entry.path}`);unique.add(key);targetKeys.add(key);if(temporaryKeys.has(temporaryKey))throw new Error(`Restore journal contains duplicate temporary paths: ${entry.temporaryPath}`);temporaryKeys.add(temporaryKey);
+  const rootKey=entry.folderUri+'\n',key=rootKey+restorePathKey(entry.path),temporaryKey=rootKey+restorePathKey(entry.temporaryPath),backupKey=rootKey+restorePathKey(restoreBackupDirectoryPath(entry.path,row.transactionId)),cleanupKey=temporaryKey+'.cleanup';if(unique.has(key))throw new Error(`Restore journal contains a duplicate path: ${entry.path}`);unique.add(key);targetKeys.add(key);if(temporaryKeys.has(temporaryKey)||directoryKeys.has(backupKey)||directoryKeys.has(cleanupKey)||backupKey===cleanupKey)throw new Error(`Restore journal contains duplicate staging paths: ${entry.temporaryPath}`);temporaryKeys.add(temporaryKey);directoryKeys.add(backupKey);directoryKeys.add(cleanupKey);
   entries.push({folderUri:entry.folderUri,path:entry.path,temporaryPath:entry.temporaryPath,beforeHash:entry.beforeHash,targetHash:entry.targetHash});
  }
  for(const key of temporaryKeys)if(targetKeys.has(key))throw new Error('Restore journal temporary path collides with a restore target');
+ // Staging directories must not overlap any planned target, file, or other directory.
+ for(const entry of entries){
+  const rootKey=entry.folderUri+'\n',directories=[restorePathKey(restoreBackupDirectoryPath(entry.path,row.transactionId)),restorePathKey(entry.temporaryPath)+'.cleanup'];
+  for(const name of [entry.path,entry.temporaryPath]){
+   let part=restorePathKey(name);
+   for(;;){if(directoryKeys.has(rootKey+part))throw new Error('Restore journal staging directory collides with a planned path');
+    const slash=part.lastIndexOf('/');if(slash<0)break;part=part.slice(0,slash);}
+  }
+  for(const directory of directories){let part=directory;
+   for(;;){if(targetKeys.has(rootKey+part)||temporaryKeys.has(rootKey+part)||(part!==directory&&directoryKeys.has(rootKey+part)))throw new Error('Restore journal staging directory collides with a planned path');
+    const slash=part.lastIndexOf('/');if(slash<0)break;part=part.slice(0,slash);}}
+ }
  return{transactionId:row.transactionId,workspaceId:row.workspaceId,sessionId:row.sessionId,createdAt:row.createdAt!,entries};
 }
 
 function makeRecord(draft:RestoreJournalDraft):RestoreJournal{return{schemaVersion:1,...draft,fingerprint:hashContent(fingerprintPayload(draft))};}
+
+async function syncJournalDirectory(root:string):Promise<void>{
+ // Windows does not expose a portable directory fsync through Node.
+ if(process.platform!=='linux')return;
+ const directory=await fs.open(root,fsConstants.O_RDONLY|fsConstants.O_DIRECTORY);
+ try{await directory.sync();}finally{await directory.close();}
+}
 
 export class RestoreJournalStore {
  private readonly journalPath:string;
@@ -66,7 +85,7 @@ export class RestoreJournalStore {
   if(await fs.access(this.journalPath).then(()=>true,()=>false))throw new Error('An interrupted workspace restore already needs attention');
   const temporary=`${this.journalPath}.${randomUUID()}.tmp`,handle=await fs.open(temporary,'wx',0o600);
   try{await handle.writeFile(serialized,'utf8');await handle.sync();}finally{await handle.close();}
-  try{if(await fs.access(this.journalPath).then(()=>true,()=>false))throw new Error('An interrupted workspace restore already needs attention');await fs.rename(temporary,this.journalPath);}catch(error){await fs.unlink(temporary).catch(()=>undefined);throw error;}
+  try{await fs.link(temporary,this.journalPath);await fs.unlink(temporary);await syncJournalDirectory(this.root);}catch(error){await fs.unlink(temporary).catch(()=>undefined);if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('An interrupted workspace restore already needs attention');throw error;}
   return record;
  }
 
@@ -79,5 +98,5 @@ export class RestoreJournalStore {
   const draft=validateDraft(value),record=value as RestoreJournal;if(draft.workspaceId!==this.workspaceId||record.fingerprint!==hashContent(fingerprintPayload(draft)))throw new Error('Restore journal integrity or workspace identity check failed');return{schemaVersion:1,...draft,fingerprint:record.fingerprint};
  }
 
- async clear(transactionId:string):Promise<boolean>{const record=await this.read();if(!record)return false;if(record.transactionId!==transactionId)throw new Error('Refusing to clear a different restore transaction');await fs.unlink(this.journalPath);return true;}
+ async clear(transactionId:string):Promise<boolean>{const record=await this.read();if(!record)return false;if(record.transactionId!==transactionId)throw new Error('Refusing to clear a different restore transaction');await fs.unlink(this.journalPath);await syncJournalDirectory(this.root);return true;}
 }

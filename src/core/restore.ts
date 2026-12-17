@@ -1,72 +1,95 @@
 import * as fs from 'fs/promises';
-import { constants as fsConstants } from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { decodeUtf8Text, hashContent, isSupportedText } from './content';
+import { hashContent } from './content';
 import { assertSafeRestorePath, restorePathKey } from './pathSafety';
+import { inspectLinuxRestoreArtifactCleanup, LinuxRestoreRecoveryError, readLinuxRestoreBackup, readRestoreFileLinuxAnchored, removeLinuxRestoreArtifact, removeLinuxRestoreBackup, restoreFileLinuxAnchored } from './restoreLinuxAnchored';
+import { withWindowsWorkspaceRestore } from './windowsWorkspaceRestorePool';
 
-const MAX_RESTORE_BYTES=10*1024*1024;
-/** Read a regular file without allocating beyond the supported text limit. */
-async function readBoundedRestoreBytes(target:string):Promise<Buffer>{
- const prior=await fs.lstat(target);
- if(!prior.isFile()||prior.isSymbolicLink()||prior.size>MAX_RESTORE_BYTES)throw new Error('Restore file is unsupported or exceeds its size limit');
- const handle=await fs.open(target,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW??0));
- try{
-  const stat=await handle.stat();
-  if(!stat.isFile()||stat.dev!==prior.dev||stat.ino!==prior.ino||stat.size>MAX_RESTORE_BYTES)throw new Error('Restore file changed');
-  const bytes=Buffer.alloc(stat.size);let offset=0;
-  while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw new Error('Restore file changed');offset+=read.bytesRead;}
-  const after=await handle.stat();
-  if((await handle.read(Buffer.alloc(1),0,1,offset)).bytesRead||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs||after.ctimeMs!==stat.ctimeMs)
-   throw new Error('Restore file changed');
-  return bytes;
- }finally{await handle.close();}
+export function restoreTemporaryPath(relativePath:string,transactionId:string):string{
+ assertSafeRestorePath(relativePath);if(!/^[0-9a-f-]{36}$/.test(transactionId))throw new Error('Invalid restore transaction ID');
+ const parent=path.posix.dirname(relativePath),name=`.${hashContent(relativePath).slice(0,20)}.${transactionId}.parallax-tmp`;
+ return parent==='.'?name:`${parent}/${name}`;
+}
+/** The backup directory is derived from the journaled staging path. */
+export function restoreBackupDirectoryPath(relativePath:string,transactionId:string):string{
+ return restoreTemporaryPath(relativePath,transactionId)+'.original';
+}
+export function restoreBackupPath(relativePath:string,transactionId:string):string{
+ return restoreBackupDirectoryPath(relativePath,transactionId)+'/file';
 }
 
-async function readRestoreTargetHash(target:string):Promise<string|undefined>{
- let stat;
- try{stat=await fs.lstat(target);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
- if(stat.isSymbolicLink()||!stat.isFile())throw new Error('Refusing to replace a symlink or non-file');
- const bytes=await readBoundedRestoreBytes(target);
- if(!isSupportedText(bytes))throw new Error('Refusing to replace an unsupported or binary file');
- return hashContent(decodeUtf8Text(bytes));
-}
-
-function inside(root:string,target:string):boolean{const relative=path.relative(root,target);return relative===''||(!relative.startsWith(`..${path.sep}`)&&relative!=='..'&&!path.isAbsolute(relative));}
-async function assertSafeExistingAncestor(root:string,parent:string):Promise<void>{let cursor=parent;while(true){try{const real=await fs.realpath(cursor);if(!inside(root,real))throw new Error('Restore path resolves outside the workspace');const stat=await fs.stat(real);if(!stat.isDirectory())throw new Error('Restore parent is not a directory');return;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;const next=path.dirname(cursor);if(next===cursor)throw new Error('Could not find a safe restore parent');cursor=next;}}}
-export function restoreTemporaryPath(relativePath:string,transactionId:string):string{assertSafeRestorePath(relativePath);if(!/^[0-9a-f-]{36}$/.test(transactionId))throw new Error('Invalid restore transaction ID');const parent=path.posix.dirname(relativePath),name=`.${hashContent(relativePath).slice(0,20)}.${transactionId}.parallax-tmp`;return parent==='.'?name:`${parent}/${name}`;}
-export async function restoreFile(rootPath:string,relativePath:string,expectedCurrentHash:string|undefined,historicalContent:string|undefined,transactionId?:string):Promise<void>{
+/** Apply only through a pinned local directory and a no-clobber publication. */
+export async function restoreFile(rootPath:string,relativePath:string,expectedCurrentHash:string|undefined,
+ historicalContent:string|undefined,transactionId:string=randomUUID(),allowedBackupHashes?:readonly (string|undefined)[]):Promise<void>{
  assertSafeRestorePath(relativePath);
- const root=await fs.realpath(rootPath);const target=path.resolve(root,...relativePath.split('/'));if(!inside(root,target))throw new Error('Restore path escapes the workspace');
- const currentHash=await readRestoreTargetHash(target);
- if(currentHash!==expectedCurrentHash)throw new Error('Workspace file changed after the restore preview; refresh and try again');
- await assertSafeExistingAncestor(root,path.dirname(target));await fs.mkdir(path.dirname(target),{recursive:true});const parent=await fs.realpath(path.dirname(target));if(!inside(root,parent))throw new Error('Restore parent resolves outside the workspace');
- try{const stat=await fs.lstat(target);if(stat.isSymbolicLink()||!stat.isFile())throw new Error('Refusing to replace a symlink or non-file');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
- if(historicalContent===undefined){if(currentHash===undefined)return;if(await readRestoreTargetHash(target)!==expectedCurrentHash)throw new Error('Workspace file changed during restore');const parentNow=await fs.realpath(path.dirname(target));if(parentNow!==parent||!inside(root,parentNow))throw new Error('Restore directory changed during operation');if(transactionId){await fs.unlink(target);return;}const backup=`${target}.${randomUUID()}.parallax-backup`;await fs.rename(target,backup);try{await fs.unlink(backup);}catch(error){try{await fs.rename(backup,target);}catch(rollbackError){throw new RestoreRollbackIncompleteError([relativePath],`Restore deletion failed; the original file remains at recovery path ${backup}: ${String(rollbackError)}; original error: ${String(error)}`);}throw error;}return;}
- const temporary=transactionId?path.resolve(root,...restoreTemporaryPath(relativePath,transactionId).split('/')):path.join(parent,`.${path.basename(target)}.${randomUUID()}.parallax-tmp`);if(path.dirname(temporary)!==parent)throw new Error('Restore temporary path is outside its target directory');const temporaryHandle=await fs.open(temporary,'wx',0o600);try{await temporaryHandle.writeFile(historicalContent,'utf8');await temporaryHandle.sync();await temporaryHandle.close();}catch(error){await temporaryHandle.close().catch(()=>undefined);await fs.unlink(temporary).catch(()=>undefined);throw error;}try{const parentNow=await fs.realpath(path.dirname(target));if(parentNow!==parent||!inside(root,parentNow))throw new Error('Restore directory changed during operation');const latest=await readRestoreTargetHash(target);if(latest!==expectedCurrentHash)throw new Error('Workspace file changed during restore');const parentAtCommit=await fs.realpath(path.dirname(target));if(parentAtCommit!==parent||!inside(root,parentAtCommit))throw new Error('Restore directory changed during operation');if(expectedCurrentHash===undefined){await fs.link(temporary,target);try{await fs.unlink(temporary);}catch(error){throw new RestoreRollbackIncompleteError([relativePath],`Restore published the file but staging cleanup failed: ${String(error)}`);}}else await fs.rename(temporary,target);}catch(error){await fs.unlink(temporary).catch(()=>undefined);throw error;}
+ try{
+  if(process.platform==='linux')return await restoreFileLinuxAnchored(rootPath,relativePath,expectedCurrentHash,
+   historicalContent,transactionId,allowedBackupHashes?{allowedBackupHashes}:undefined);
+  if(process.platform==='win32')return await withWindowsWorkspaceRestore(rootPath,controller=>controller.apply(
+   relativePath,restoreTemporaryPath(relativePath,transactionId),expectedCurrentHash,historicalContent,
+   allowedBackupHashes?{allowedBackupHashes}:undefined));
+  throw new Error('Safe workspace restore requires Linux or local Windows NTFS');
+ }catch(error){
+  if(error instanceof LinuxRestoreRecoveryError||error instanceof Error&&/recovery required|controller stopped/i.test(error.message))
+   throw new RestoreRollbackIncompleteError([relativePath],String(error));
+  throw error;
+ }
 }
 
+/** Read a bounded text file through the same no-follow workspace traversal used for writes. */
 export async function readRestoreCurrentFile(rootPath:string,relativePath:string):Promise<string|undefined>{
- assertSafeRestorePath(relativePath);const root=await fs.realpath(rootPath),target=path.resolve(root,...relativePath.split('/'));if(!inside(root,target))throw new Error('Restore path escapes the workspace');await assertSafeExistingAncestor(root,path.dirname(target));
- try{const stat=await fs.lstat(target);if(stat.isSymbolicLink()||!stat.isFile())throw new Error('Refusing to inspect a restore symlink or non-file');const bytes=await readBoundedRestoreBytes(target);if(!isSupportedText(bytes))throw new Error('Refusing to inspect an unsupported or binary restore file');return decodeUtf8Text(bytes);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
+ assertSafeRestorePath(relativePath);
+ if(process.platform==='linux')return readRestoreFileLinuxAnchored(rootPath,relativePath);
+ if(process.platform==='win32')return withWindowsWorkspaceRestore(rootPath,controller=>controller.read(relativePath));
+ throw new Error('Safe workspace restore requires Linux or local Windows NTFS');
 }
 
-/** Remove a deterministic transaction staging file only when it still contains an endpoint value. */
-export async function removeRestoreTemporaryFile(rootPath:string,relativePath:string,transactionId:string,allowedHashes:readonly (string|undefined)[]):Promise<void>{
- const temporaryPath=restoreTemporaryPath(relativePath,transactionId),root=await fs.realpath(rootPath),target=path.resolve(root,...temporaryPath.split('/'));if(!inside(root,target))throw new Error('Restore temporary path escapes the workspace');await assertSafeExistingAncestor(root,path.dirname(target));
- let bytes:Buffer;try{const stat=await fs.lstat(target);if(stat.isSymbolicLink()||!stat.isFile())throw new Error('Refusing to remove a restore temporary symlink or non-file');bytes=await readBoundedRestoreBytes(target);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
- if(!isSupportedText(bytes))throw new Error('Refusing to remove an unsupported restore temporary file');const content=decodeUtf8Text(bytes),actualHash=hashContent(content);if(!allowedHashes.includes(actualHash))throw new Error('Restore temporary file changed after recovery preview');
- const parent=await fs.realpath(path.dirname(target));if(!inside(root,parent)||parent!==path.dirname(target))throw new Error('Restore temporary directory changed during recovery');
- const current=await fs.lstat(target);if(current.isSymbolicLink()||!current.isFile())throw new Error('Restore temporary file changed after recovery preview');const latest=await readBoundedRestoreBytes(target);if(!isSupportedText(latest)||hashContent(decodeUtf8Text(latest))!==actualHash)throw new Error('Restore temporary file changed after recovery preview');await fs.unlink(target);
+export interface RestoreArtifacts {
+ temporaryContent?:string;backupExists?:boolean;backupContent?:string;backupNewContent?:string;
+ cleanupExists?:boolean;cleanupContent?:string;
+}
+/** Inspect all journal-derived artifacts before presenting a recovery preview. */
+export async function inspectRestoreArtifacts(rootPath:string,relativePath:string,transactionId:string):Promise<RestoreArtifacts>{
+ const temporary=restoreTemporaryPath(relativePath,transactionId),temporaryContent=await readRestoreCurrentFile(rootPath,temporary);
+ let backup:{original?:string;newContent?:string}|undefined,cleanup:{content?:string}|undefined;
+ if(process.platform==='linux'){
+  backup=await readLinuxRestoreBackup(rootPath,relativePath,transactionId);
+  cleanup=await inspectLinuxRestoreArtifactCleanup(rootPath,temporary);
+ }else if(process.platform==='win32'){
+  backup=await withWindowsWorkspaceRestore(rootPath,controller=>controller.inspectBackup(temporary));
+ }
+ return {temporaryContent,backupExists:!!backup,backupContent:backup?.original,backupNewContent:backup?.newContent,
+  cleanupExists:!!cleanup,cleanupContent:cleanup?.content};
+}
+
+/** Remove only explicitly reviewed endpoint artifacts. */
+export async function removeRestoreTemporaryFile(rootPath:string,relativePath:string,transactionId:string,
+ allowedHashes:readonly (string|undefined)[]):Promise<void>{
+ const temporary=restoreTemporaryPath(relativePath,transactionId);
+ if(process.platform==='linux')return removeLinuxRestoreArtifact(rootPath,temporary,allowedHashes);
+ if(process.platform==='win32'){
+  const content=await readRestoreCurrentFile(rootPath,temporary);if(content===undefined)return;
+  const hash=hashContent(content);if(!allowedHashes.includes(hash))throw new Error('Restore temporary file changed after recovery preview');
+  return withWindowsWorkspaceRestore(rootPath,controller=>controller.removeArtifact(temporary,hash));
+ }
+ throw new Error('Safe workspace restore requires Linux or local Windows NTFS');
+}
+export async function removeRestoreBackupFile(rootPath:string,relativePath:string,transactionId:string,
+ allowedHashes:readonly (string|undefined)[]):Promise<void>{
+ if(process.platform==='linux')return removeLinuxRestoreBackup(rootPath,relativePath,transactionId,allowedHashes);
+ if(process.platform==='win32')return withWindowsWorkspaceRestore(rootPath,controller=>controller.removeBackup(
+  restoreTemporaryPath(relativePath,transactionId),allowedHashes.filter((hash):hash is string=>hash!==undefined)));
+ throw new Error('Safe workspace restore requires Linux or local Windows NTFS');
 }
 
 export interface WorkspaceRestoreEntry { path: string; expectedCurrentHash?: string; historicalContent?: string; }
 export interface WorkspaceRestoreResult { applied: string[]; }
-export interface WorkspaceRestoreOptions { isCancelled?: () => boolean; transactionId?:string; onProgress?:(completed:number,total:number)=>void; }
+export interface WorkspaceRestoreOptions { isCancelled?: () => boolean; canRollback?:()=>boolean; transactionId?:string; onProgress?:(completed:number,total:number)=>void; }
 export interface RestoreExecutionContext { historyStore:object|undefined; session:object|undefined; journalStore:object|undefined; generation:number; rootSignature:string; }
 export function restoreExecutionContextMatches(expected:RestoreExecutionContext,current:RestoreExecutionContext):boolean{return expected.historyStore===current.historyStore&&expected.session===current.session&&expected.journalStore===current.journalStore&&expected.generation===current.generation&&expected.rootSignature===current.rootSignature;}
 export interface WorkspaceRestoreGroup { rootPath:string; entries:WorkspaceRestoreEntry[]; beforeContents:(string|undefined)[]; }
-export interface InterruptedRestoreFile { rootPath:string; path:string; beforeHash:string|undefined; targetHash:string|undefined; currentContent:string|undefined; beforeContent:string|undefined; targetContent:string|undefined; temporaryContent?:string; }
+export interface InterruptedRestoreFile extends RestoreArtifacts { rootPath:string; path:string; beforeHash:string|undefined; targetHash:string|undefined; currentContent:string|undefined; beforeContent:string|undefined; targetContent:string|undefined; }
 export interface InterruptedRestorePlan { groups:WorkspaceRestoreGroup[]; conflicts:{rootPath:string;path:string}[]; }
 export type InterruptedRestoreDirection='complete'|'rollback';
 
@@ -87,7 +110,17 @@ function throwIfCancelled(options:WorkspaceRestoreOptions):void{if(options.isCan
 /** Plan explicit restart recovery only when each file still matches its journaled endpoint. */
 export function planInterruptedWorkspaceRestore(files:InterruptedRestoreFile[],direction:InterruptedRestoreDirection):InterruptedRestorePlan{
  const conflicts:{rootPath:string;path:string}[]=[],groups=new Map<string,WorkspaceRestoreGroup>();
- for(const file of files){assertSafeRestorePath(file.path);const currentHash=file.currentContent===undefined?undefined:hashContent(file.currentContent),temporaryHash=file.temporaryContent===undefined?undefined:hashContent(file.temporaryContent);if(currentHash!==file.beforeHash&&currentHash!==file.targetHash||temporaryHash!==undefined&&temporaryHash!==file.beforeHash&&temporaryHash!==file.targetHash){conflicts.push({rootPath:file.rootPath,path:file.path});continue;}const desiredHash=direction==='rollback'?file.beforeHash:file.targetHash,desiredContent=direction==='rollback'?file.beforeContent:file.targetContent;if(currentHash===desiredHash)continue;if(desiredHash===undefined?desiredContent!==undefined:desiredContent===undefined||hashContent(desiredContent)!==desiredHash)throw new Error(`Restore recovery content does not match the journal at ${file.path}`);const group=groups.get(file.rootPath)??{rootPath:file.rootPath,entries:[],beforeContents:[]};group.entries.push({path:file.path,expectedCurrentHash:currentHash,historicalContent:desiredContent});group.beforeContents.push(file.currentContent);groups.set(file.rootPath,group);}
+ for(const file of files){assertSafeRestorePath(file.path);const currentHash=file.currentContent===undefined?undefined:hashContent(file.currentContent),temporaryHash=file.temporaryContent===undefined?undefined:hashContent(file.temporaryContent),backupHash=file.backupContent===undefined?undefined:hashContent(file.backupContent);
+  const endpoint=(hash:string|undefined)=>hash===file.beforeHash||hash===file.targetHash;
+  // A staged original can leave the destination absent between the two renames.
+  const stagedGap=currentHash===undefined&&backupHash!==undefined&&endpoint(backupHash);
+  const otherArtifacts=[file.backupNewContent,file.cleanupContent].filter((value):value is string=>value!==undefined).map(hashContent);
+  if(!endpoint(currentHash)&&!stagedGap||temporaryHash!==undefined&&!endpoint(temporaryHash)||backupHash!==undefined&&!endpoint(backupHash)||
+   otherArtifacts.some(hash=>!endpoint(hash))||file.cleanupExists&&temporaryHash!==undefined&&file.cleanupContent!==undefined){
+   conflicts.push({rootPath:file.rootPath,path:file.path});continue;}
+  const desiredHash=direction==='rollback'?file.beforeHash:file.targetHash,desiredContent=direction==='rollback'?file.beforeContent:file.targetContent;
+  if(currentHash===desiredHash)continue;if(desiredHash===undefined?desiredContent!==undefined:desiredContent===undefined||hashContent(desiredContent)!==desiredHash)throw new Error(`Restore recovery content does not match the journal at ${file.path}`);
+  const group=groups.get(file.rootPath)??{rootPath:file.rootPath,entries:[],beforeContents:[]};group.entries.push({path:file.path,expectedCurrentHash:currentHash,historicalContent:desiredContent});group.beforeContents.push(file.currentContent);groups.set(file.rootPath,group);}
  return conflicts.length?{groups:[],conflicts}:{groups:[...groups.values()],conflicts};
 }
 
@@ -106,7 +139,7 @@ export async function restoreWorkspace(rootPath:string,entries:WorkspaceRestoreE
  throwIfCancelled(options);
  const applied:string[]=[];
  try{for(const entry of entries){throwIfCancelled(options);await restoreFile(root,entry.path,entry.expectedCurrentHash,entry.historicalContent,options.transactionId);applied.push(entry.path);options.onProgress?.(applied.length,entries.length);}throwIfCancelled(options);return{applied};}
- catch(error){const rollbackErrors:{path:string;error:unknown}[]=[];for(const name of applied.reverse()){const entry=entries.find(e=>e.path===name)!;try{const resulting=entry.historicalContent===undefined?undefined:hashContent(entry.historicalContent);await restoreFile(root,name,resulting,before.get(name),options.transactionId);}catch(rollbackError){rollbackErrors.push({path:name,error:rollbackError});}}
+ catch(error){const rollbackErrors:{path:string;error:unknown}[]=[];for(const name of applied.reverse()){const entry=entries.find(e=>e.path===name)!;try{if(options.canRollback&&!options.canRollback())throw new Error('Workspace context changed; rollback was deferred');const resulting=entry.historicalContent===undefined?undefined:hashContent(entry.historicalContent);await restoreFile(root,name,resulting,before.get(name),options.transactionId);}catch(rollbackError){rollbackErrors.push({path:name,error:rollbackError});}}
   const incompletePaths=[...(error instanceof RestoreRollbackIncompleteError?error.affectedPaths:[]),...rollbackErrors.map(item=>item.path)];if(incompletePaths.length){const uniquePaths=[...new Set(incompletePaths)];throw new RestoreRollbackIncompleteError(uniquePaths,`Workspace restore failed and rollback was incomplete (${rollbackErrors.map(item=>`${item.path}: ${String(item.error)}`).join('; ')}${error instanceof RestoreRollbackIncompleteError?`; ${String(error)}`:''}); original error: ${String(error)}`);}throw error;
  }
 }
@@ -119,7 +152,7 @@ export async function restoreWorkspaceGroups(groups:WorkspaceRestoreGroup[],opti
  const total=groups.reduce((sum,group)=>sum+group.entries.length,0);
  try{for(const group of groups){current=group;const offset=completed;await restoreWorkspace(group.rootPath,group.entries,{...options,onProgress:count=>options.onProgress?.(offset+count,total)});completed+=group.entries.length;applied.push(group);}}
  catch(error){const failures:{rootPath:string;affectedPaths:string[]}[]=[];if(current&&error instanceof RestoreRollbackIncompleteError)failures.push({rootPath:current.rootPath,affectedPaths:error.affectedPaths});
-  for(const group of applied.reverse()){const inverse=group.entries.map((entry,index)=>({path:entry.path,expectedCurrentHash:entry.historicalContent===undefined?undefined:hashContent(entry.historicalContent),historicalContent:group.beforeContents[index]}));try{await restoreWorkspace(group.rootPath,inverse,{transactionId:options.transactionId});}catch(rollback){failures.push({rootPath:group.rootPath,affectedPaths:rollback instanceof RestoreRollbackIncompleteError?rollback.affectedPaths:group.entries.map(entry=>entry.path)});}}
+  for(const group of applied.reverse()){const inverse=group.entries.map((entry,index)=>({path:entry.path,expectedCurrentHash:entry.historicalContent===undefined?undefined:hashContent(entry.historicalContent),historicalContent:group.beforeContents[index]}));try{if(options.canRollback&&!options.canRollback())throw new Error('Workspace context changed; rollback was deferred');await restoreWorkspace(group.rootPath,inverse,{transactionId:options.transactionId,canRollback:options.canRollback});}catch(rollback){failures.push({rootPath:group.rootPath,affectedPaths:rollback instanceof RestoreRollbackIncompleteError?rollback.affectedPaths:group.entries.map(entry=>entry.path)});}}
   if(failures.length)throw new MultiRootRestoreRollbackError(failures,error);throw error;
  }
 }

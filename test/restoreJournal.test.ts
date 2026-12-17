@@ -5,7 +5,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { pathToFileURL } from 'url';
 import { hashContent } from '../src/core/content';
-import { planInterruptedWorkspaceRestore, restoreExecutionContextMatches, restoreTemporaryPath, RestoreExecutionContext } from '../src/core/restore';
+import { planInterruptedWorkspaceRestore, restoreBackupDirectoryPath, restoreExecutionContextMatches, restoreTemporaryPath, restoreWorkspace, RestoreExecutionContext, RestoreRollbackIncompleteError } from '../src/core/restore';
 import { RestoreJournalDraft, RestoreJournalStore, restoreJournalMaxEntries } from '../src/core/restoreJournal';
 
 describe('interrupted workspace restore journal',()=>{
@@ -37,6 +37,17 @@ describe('interrupted workspace restore journal',()=>{
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
 
+ it('publishes only one journal when two writers race',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-restore-journal-race-'));
+  try{
+   const drafts=[randomUUID(),randomUUID()].map(transactionId=>({transactionId,workspaceId:'workspace-1',sessionId:'session-1',createdAt:Date.now(),entries:[{folderUri:pathToFileURL(root).toString(),path:'a',temporaryPath:restoreTemporaryPath('a',transactionId),beforeHash:null,targetHash:hashContent('target')}]}));
+   const results=await Promise.allSettled(drafts.map(draft=>new RestoreJournalStore(root,'workspace-1').write(draft)));
+   assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+   const saved=await new RestoreJournalStore(root,'workspace-1').read();assert.ok(saved);
+   assert.ok(drafts.some(draft=>draft.transactionId===saved.transactionId));
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+
  it('rejects invalid local targets and journals above the entry limit before writing',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-restore-journal-invalid-')),store=new RestoreJournalStore(root,'workspace-1'),base={transactionId:randomUUID(),workspaceId:'workspace-1',sessionId:'session-1',createdAt:Date.now()};
   try{
@@ -56,5 +67,33 @@ describe('interrupted workspace restore journal',()=>{
   const interruptedStage=planInterruptedWorkspaceRestore([{...base,currentContent:'before',temporaryContent:'target'}],'complete');assert.deepStrictEqual(interruptedStage.conflicts,[]);assert.strictEqual(interruptedStage.groups[0]!.entries[0]!.historicalContent,'target');
   const unexpectedStage=planInterruptedWorkspaceRestore([{...base,currentContent:'before',temporaryContent:'third value'}],'complete');assert.deepStrictEqual(unexpectedStage.groups,[]);assert.deepStrictEqual(unexpectedStage.conflicts,[{rootPath,path:'src/a.ts'}]);
   assert.throws(()=>planInterruptedWorkspaceRestore([{...base,currentContent:'before',targetContent:'bad target'}],'complete'),/does not match the journal/);
+  const gap=planInterruptedWorkspaceRestore([{...base,currentContent:undefined,backupExists:true,backupContent:'before',backupNewContent:'target'}],'complete');
+  assert.deepEqual(gap.conflicts,[]);assert.equal(gap.groups[0]?.entries[0]?.historicalContent,'target');
+  assert.equal(planInterruptedWorkspaceRestore([{...base,currentContent:undefined,backupExists:true}],'complete').conflicts.length,1);
+  assert.equal(planInterruptedWorkspaceRestore([{...base,currentContent:'before',cleanupExists:true,cleanupContent:'third'}],'complete').conflicts.length,1);
+ });
+ it('rejects journal targets inside a derived backup directory',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-restore-journal-collision-'));
+  try{
+   const transactionId=randomUUID(),folderUri=pathToFileURL(root).toString(),first='src/a.ts',
+    nested=restoreBackupDirectoryPath(first,transactionId)+'/file';
+   const entries=[first,nested].map(name=>({folderUri,path:name,temporaryPath:restoreTemporaryPath(name,transactionId),
+    beforeHash:null,targetHash:hashContent('target')}));
+   await assert.rejects(new RestoreJournalStore(root,'workspace-1').write({transactionId,workspaceId:'workspace-1',
+    sessionId:'session-1',createdAt:Date.now(),entries}),/staging directory collides/);
+   const cleanup=restoreTemporaryPath(first,transactionId)+'.cleanup/file';
+   const cleanupEntries=[first,cleanup].map(name=>({folderUri,path:name,temporaryPath:restoreTemporaryPath(name,transactionId),beforeHash:null,targetHash:hashContent('target')}));
+   await assert.rejects(new RestoreJournalStore(root,'workspace-1').write({transactionId,workspaceId:'workspace-1',sessionId:'session-1',createdAt:Date.now(),entries:cleanupEntries}),/staging directory collides/);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+
+ it('defers rollback when the workspace policy changes during a batch',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-restore-policy-'));let allowed=true;
+  try{
+   await fs.writeFile(path.join(root,'a'),'before');await fs.writeFile(path.join(root,'b'),'before');
+   const entries=['a','b'].map(name=>({path:name,expectedCurrentHash:hashContent('before'),historicalContent:'target'}));
+   await assert.rejects(()=>restoreWorkspace(root,entries,{transactionId:randomUUID(),isCancelled:()=>!allowed,canRollback:()=>allowed,onProgress:()=>{allowed=false;}}),RestoreRollbackIncompleteError);
+   assert.equal(await fs.readFile(path.join(root,'a'),'utf8'),'target');assert.equal(await fs.readFile(path.join(root,'b'),'utf8'),'before');
+  }finally{await fs.rm(root,{recursive:true,force:true});}
  });
 });

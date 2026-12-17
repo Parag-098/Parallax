@@ -37,7 +37,7 @@ The Parallax core has no telemetry or hosted backend and does not require an API
 
 ## Controls and recovery
 
-Use the Parallax start/stop recording commands or the `parallax.recordingEnabled` setting. The Codex pilot has a separate machine-scoped opt-in, `parallax.blackBoxAgentCaptureEnabled`; turn it off to stop hook authorization and remove the three hook entries from the user's Codex `hooks.json` to uninstall the observer. Parallax does not edit that file. Inspect history in the read-only timeline. Restore displays a diff and requires confirmation, and current content is captured first when recording is active. A local filesystem TOCTOU race involving a concurrent parent-path swap remains documented in `KNOWN_LIMITATIONS.md`.
+Use the Parallax start/stop recording commands or the `parallax.recordingEnabled` setting. The Codex pilot has a separate machine-scoped opt-in, `parallax.blackBoxAgentCaptureEnabled`; turn it off to stop hook authorization and remove the three hook entries from the user's Codex `hooks.json` to uninstall the observer. Parallax does not edit that file. Inspect history in the read-only timeline. Restore displays a diff and requires confirmation, and current content is captured first when recording is active. Restore uses anchored operations on supported filesystems. Remaining same-user Linux filesystem risks are documented in `KNOWN_LIMITATIONS.md`.
 
 ## Future capabilities
 

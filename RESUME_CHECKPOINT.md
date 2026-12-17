@@ -1,5 +1,15 @@
 # Active checkpoint · 2026-12-18
 
+The assignment remains active on `main`. The unrelated untracked `square-image.jpg` belongs to the user and must be preserved.
+
+The preceding pushed commit `dac98b2546ea8c41f61fcc0ea4b9936355c966fe` added bounded generic-report lock retries. Hosted [run 50183215411](https://github.com/Parag-098/Parallax/actions/runs/50183215411) passed Linux and dependency audit. Windows failed on a fixture capture timeout. The fixture now queues its notification explicitly.
+
+Current changes add anchored Linux and Windows NTFS restore operations, journaled single-file and selective recovery, recovery exclusion guards, and durable journal publication. The independent review approved the integrated source. Focused Windows tests passed 29, and the focused Linux suite passed 116. Build, lint and type checks passed. The local VSIX in `artifacts/final-acceptance/anchored-restore-20261218` has SHA-256 `f5c06a722d86eb2d7274c92a90944fff88d8bac291db0d1c70c784831ca24324`. Inspection matched 203 runtime files and found no forbidden entries or packaged credential matches. The Windows source-host suite and installed-VSIX check passed after bounding temporary-profile cleanup.
+
+Before completion, push the verified changes, inspect the exact commit's Windows, Linux and audit workflow results, and update the release evidence. Preserve unexpected restore artifacts and the existing journal schema. See ADR 0009 for filesystem limitations.
+
+## Previous checkpoint
+
 The assignment remains active on `main`. The remote includes `0972045` and local commits include `de0153a` and `bd3f718`. The user requested continuous completion and hosted verification. Preserve the unrelated untracked `square-image.jpg`.
 
 Current work covers bounded causal archive plans, TypeScript re-export chains, observed recovery attribution, causal and manual-task storage maintenance, and garbage-collection path safety. The causal and semantic changes have scoped review. Manual maintenance and GC corrections are being reviewed and tested. Do not stage unrelated files.

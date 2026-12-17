@@ -13,11 +13,11 @@ describe('restore preview file access', () => {
       const directoryLink = path.join(root, 'linked');
       try { await fs.symlink(outside, directoryLink, process.platform === 'win32' ? 'junction' : 'dir'); }
       catch { return; }
-      await assert.rejects(() => readRestoreCurrentFile(root, 'linked/private.txt'), /outside/);
+      await assert.rejects(() => readRestoreCurrentFile(root, 'linked/private.txt'), /outside|symlink|reparse/i);
       const fileLink = path.join(root, 'alias.txt');
       try { await fs.symlink(path.join(outside, 'private.txt'), fileLink, 'file'); }
       catch { return; }
-      await assert.rejects(() => readRestoreCurrentFile(root, 'alias.txt'), /symlink/);
+      await assert.rejects(() => readRestoreCurrentFile(root, 'alias.txt'), /outside|symlink|reparse/i);
       assert.equal(await readRestoreCurrentFile(root, 'missing.txt'), undefined);
     } finally {
       await fs.rm(root, { recursive: true, force: true });

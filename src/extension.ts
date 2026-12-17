@@ -19,7 +19,8 @@ import { HistoricalFileReader } from './core/historicalFileReader';
 import { createHistoricalPathVisibility, isHistoricalPathVisible } from './core/historicalPathAccess';
 import { asGitApi, GitAwareness, type GitTransition } from './core/git';
 import { compareText } from './core/diff';
-import { InterruptedRestoreFile, prepareRecoveryContents, planInterruptedWorkspaceRestore, readRestoreCurrentFile, removeRestoreTemporaryFile, restoreExecutionContextMatches, restoreFile, restoreTemporaryPath, restoreWorkspaceGroups, RestoreExecutionContext, WorkspaceRestoreEntry } from './core/restore';
+import { InterruptedRestoreFile, inspectRestoreArtifacts, prepareRecoveryContents, planInterruptedWorkspaceRestore, readRestoreCurrentFile, removeRestoreBackupFile, removeRestoreTemporaryFile, restoreBackupDirectoryPath, restoreExecutionContextMatches, restoreFile, restoreTemporaryPath, restoreWorkspaceGroups, RestoreExecutionContext, WorkspaceRestoreEntry } from './core/restore';
+import { disposeWindowsWorkspaceRestores } from './core/windowsWorkspaceRestorePool';
 import { RestoreJournal, RestoreJournalStore } from './core/restoreJournal';
 import { SerialQueue, settleAll } from './core/serial';
 import { isWebviewMessage } from './core/protocol';
@@ -123,6 +124,7 @@ function restoreContainsLikelySecret(...contents:(string|undefined)[]):boolean{r
 function assertRestoreContentsPassSecretDetection(...contents:(string|undefined)[]):void{if(restoreContainsLikelySecret(...contents))throw new Error('Restore stopped because content resembles a credential while secret detection is enabled. No files were changed.');}
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+ context.subscriptions.push({dispose:disposeWindowsWorkspaceRestores});
  activeContext=context;
  context.subscriptions.push(historicalFileReader);
  context.subscriptions.push(
@@ -392,23 +394,69 @@ async function recoverInterruptedRestore():Promise<void>{
   await sessionReady;const currentStore=store,journalStore=restoreJournalStore,roots=[...(vscode.workspace.workspaceFolders??[])],generation=workspaceGeneration,rootSignature=workspaceRootSignature(roots),workspaceIsCurrent=()=>!deactivated&&!shuttingDown&&workspaceGeneration===generation&&workspaceRootSignature(vscode.workspace.workspaceFolders??[])===rootSignature;if(!currentStore||!journalStore){await vscode.window.showInformationMessage('Open a workspace to inspect interrupted restore recovery.');return;}
   if(!recording){await currentStore.acquireWriterLease();acquiredLease=currentStore;}
   let journal:RestoreJournal|undefined;try{journal=await journalStore.read();}catch(error){await vscode.window.showErrorMessage(`The interrupted restore journal could not be validated and was kept unchanged: ${String(error)}`);return;}if(!journal){await vscode.window.showInformationMessage('No interrupted workspace restore needs recovery.');return;}if(recording&&(!session||!eventSequencer)){await vscode.window.showErrorMessage('The recording session is unavailable. No workspace files were changed; retry after recording starts.');return;}
+  const recoveryPatterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]),hasExcludedRecoveryPath=journal.entries.some(entry=>isRestorePathExcluded(entry.path,recoveryPatterns)),assertRecoveryAllowed=()=>{if(store!==currentStore||restoreJournalStore!==journalStore||!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; the journal was retained.');if(hasExcludedRecoveryPath||!verificationExclusionsMatch(recoveryPatterns))throw new Error('A journaled path is excluded or exclusion settings changed. Recovery was stopped and the journal was retained.');};
+  assertRecoveryAllowed();
    const folderByUri=new Map(roots.map(folder=>[folder.uri.toString(),folder])),loaded:(InterruptedRestoreFile&{folderUri:string;historyPath:string;folderName:string;temporaryPath:string})[]=[];
-  for(const entry of journal.entries){const folder=folderByUri.get(entry.folderUri);if(!folder||folder.uri.scheme!=='file'){await vscode.window.showWarningMessage(`Interrupted restore recovery requires the original local workspace folder: ${entry.folderUri}`);return;}
-    const beforeContent=entry.beforeHash===null?undefined:await currentStore.getContent(entry.beforeHash),targetContent=entry.targetHash===null?undefined:await currentStore.getContent(entry.targetHash),currentContent=await readRestoreCurrentFile(folder.uri.fsPath,entry.path),temporaryContent=await readRestoreCurrentFile(folder.uri.fsPath,entry.temporaryPath),historyPath=roots.length>1?`@${hashContent(folder.uri.toString()).slice(0,12)}/${entry.path}`:entry.path;
-    loaded.push({rootPath:folder.uri.fsPath,path:entry.path,beforeHash:entry.beforeHash===null?undefined:entry.beforeHash,targetHash:entry.targetHash===null?undefined:entry.targetHash,currentContent,beforeContent,targetContent,temporaryContent,folderUri:entry.folderUri,historyPath,folderName:folder.name,temporaryPath:entry.temporaryPath});
+  for(const entry of journal.entries){assertRecoveryAllowed();const folder=folderByUri.get(entry.folderUri);if(!folder||folder.uri.scheme!=='file'){await vscode.window.showWarningMessage(`Interrupted restore recovery requires the original local workspace folder: ${entry.folderUri}`);return;}
+    const beforeContent=entry.beforeHash===null?undefined:await currentStore.getContent(entry.beforeHash);assertRecoveryAllowed();
+    const targetContent=entry.targetHash===null?undefined:await currentStore.getContent(entry.targetHash);assertRecoveryAllowed();
+    const currentContent=await readRestoreCurrentFile(folder.uri.fsPath,entry.path);assertRecoveryAllowed();
+    const artifacts=await inspectRestoreArtifacts(folder.uri.fsPath,entry.path,journal.transactionId),historyPath=roots.length>1?`@${hashContent(folder.uri.toString()).slice(0,12)}/${entry.path}`:entry.path;
+    loaded.push({rootPath:folder.uri.fsPath,path:entry.path,beforeHash:entry.beforeHash===null?undefined:entry.beforeHash,targetHash:entry.targetHash===null?undefined:entry.targetHash,currentContent,beforeContent,targetContent,...artifacts,folderUri:entry.folderUri,historyPath,folderName:folder.name,temporaryPath:entry.temporaryPath});
   }
   const conflictPlan=planInterruptedWorkspaceRestore(loaded,'rollback');if(conflictPlan.conflicts.length){const paths=conflictPlan.conflicts.slice(0,12).map(item=>{const row=loaded.find(file=>file.rootPath===item.rootPath&&file.path===item.path);return`${row?.folderName??item.rootPath}/${item.path}`;});await vscode.window.showWarningMessage(`Recovery stopped because ${conflictPlan.conflicts.length} affected file(s) no longer match either journaled state. No files were changed. Conflicts: ${paths.join(', ')}${conflictPlan.conflicts.length>paths.length?' …':''}`);return;}
   const choices=[{label:'Complete interrupted restore',direction:'complete' as const},{label:'Roll back to pre-restore state',direction:'rollback' as const}],selected=await vscode.window.showQuickPick(choices,{placeHolder:`Choose how to recover ${journal.entries.length} journaled path(s)`});if(!selected)return;const plan=planInterruptedWorkspaceRestore(loaded,selected.direction);if(plan.conflicts.length){await vscode.window.showWarningMessage('Recovery paths changed while the options were open. No files were changed; run recovery review again.');return;}if(secretDetectionEnabled())for(const file of loaded)assertRestoreContentsPassSecretDetection(file.currentContent,selected.direction==='complete'?file.targetContent:file.beforeContent);
-   const contentHash=(content:string|undefined):string|undefined=>content===undefined?undefined:hashContent(content),desiredContent=(file:typeof loaded[number]):string|undefined=>selected.direction==='complete'?file.targetContent:file.beforeContent,changed=loaded.filter(file=>contentHash(file.currentContent)!==contentHash(desiredContent(file))),staged=loaded.filter(file=>file.temporaryContent!==undefined),rows=[...changed.map(file=>`${file.folderName}/${file.path}\n${compareText(file.currentContent??'',desiredContent(file)??'',file.path).patch}`),...staged.map(file=>`${file.folderName}/${file.temporaryPath}\nParallax will remove this validated interrupted staging file.\n${compareText(file.temporaryContent??'','',file.temporaryPath).patch}`)],doc=await vscode.workspace.openTextDocument({language:'diff',content:`Interrupted restore recovery preview — ${selected.label}\n${changed.length} workspace file(s) will change; ${staged.length} validated temporary file(s) will be removed. Files changed since the interruption block recovery and remain untouched.\n\n${rows.join('\n\n')}`});await vscode.window.showTextDocument(doc,{preview:true});
-   const confirmation=await vscode.window.showWarningMessage(`${selected.label} for ${changed.length} workspace file(s), removing ${staged.length} validated temporary file(s)? Parallax will verify all journaled file states again before writing.`,{modal:true},selected.label);if(confirmation!==selected.label)return;if(store!==currentStore||restoreJournalStore!==journalStore||!workspaceIsCurrent()){await vscode.window.showWarningMessage('Workspace roots changed during the recovery preview. No files were changed; the journal was retained.');return;}
+   const contentHash=(content:string|undefined):string|undefined=>content===undefined?undefined:hashContent(content);
+   const desiredContent=(file:typeof loaded[number])=>selected.direction==='complete'?file.targetContent:file.beforeContent;
+   const changed=loaded.filter(file=>contentHash(file.currentContent)!==contentHash(desiredContent(file)));
+   const staged=loaded.filter(file=>file.temporaryContent!==undefined||file.cleanupExists);
+   const backups=loaded.filter(file=>file.backupExists);
+   const artifacts:Array<{file:typeof loaded[number];path:string;content?:string}>=[];
+   for(const file of loaded){
+    if(file.temporaryContent!==undefined)artifacts.push({file,path:file.temporaryPath,content:file.temporaryContent});
+    if(file.cleanupExists)artifacts.push({file,path:file.temporaryPath+'.cleanup'+(file.cleanupContent===undefined?'':'/file'),content:file.cleanupContent});
+    if(file.backupExists){const directory=restoreBackupDirectoryPath(file.path,journal.transactionId);
+     if(file.backupContent!==undefined)artifacts.push({file,path:directory+'/file',content:file.backupContent});
+     if(file.backupNewContent!==undefined)artifacts.push({file,path:directory+'/new',content:file.backupNewContent});
+     if(file.backupContent===undefined&&file.backupNewContent===undefined)artifacts.push({file,path:directory});
+    }
+   }
+   const rows=[...changed.map(file=>`${file.folderName}/${file.path}\n${compareText(file.currentContent??'',desiredContent(file)??'',file.path).patch}`),
+    ...artifacts.map(item=>`${item.file.folderName}/${item.path}\nParallax will remove this validated interrupted staging artifact.\n${compareText(item.content??'','',item.path).patch}`)];
+   assertRecoveryAllowed();
+   const doc=await vscode.workspace.openTextDocument({language:'diff',content:`Interrupted restore recovery preview — ${selected.label}\n${changed.length} workspace file(s) will change; ${artifacts.length} validated staging artifact(s) will be removed. Files changed since the interruption block recovery and remain untouched.\n\n${rows.join('\n\n')}`});
+   assertRecoveryAllowed();await vscode.window.showTextDocument(doc,{preview:true});
+   const confirmation=await vscode.window.showWarningMessage(`${selected.label} for ${changed.length} workspace file(s), removing ${artifacts.length} validated staging artifact(s)? Parallax will verify all journaled file states again before writing.`,{modal:true},selected.label);if(confirmation!==selected.label)return;if(store!==currentStore||restoreJournalStore!==journalStore||!workspaceIsCurrent()){await vscode.window.showWarningMessage('Workspace roots changed during the recovery preview. No files were changed; the journal was retained.');return;}
   await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Recovering interrupted restore',cancellable:true},async(progress,token)=>schedule(async()=>{
     progress.report({message:'Checking journaled files'});
     if(store!==currentStore||restoreJournalStore!==journalStore||!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; no files were changed.');
-    for(const file of loaded){if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; no files were changed.');const latest=await readRestoreCurrentFile(file.rootPath,file.path),latestHash=latest===undefined?undefined:hashContent(latest),previewHash=file.currentContent===undefined?undefined:hashContent(file.currentContent);if(latestHash!==previewHash)throw new Error(`Recovery path changed after preview: ${file.folderName}/${file.path}`);assertRestoreContentsPassSecretDetection(recording?latest:undefined,desiredContent(file));const latestTemporary=await readRestoreCurrentFile(file.rootPath,file.temporaryPath),temporaryHash=latestTemporary===undefined?undefined:hashContent(latestTemporary),previewTemporaryHash=file.temporaryContent===undefined?undefined:hashContent(file.temporaryContent);if(temporaryHash!==previewTemporaryHash)throw new Error(`Recovery temporary path changed after preview: ${file.folderName}/${file.temporaryPath}`);}
-    if(token.isCancellationRequested)throw new Error('Workspace restore recovery cancelled');for(const file of staged){if(token.isCancellationRequested)throw new Error('Workspace restore recovery cancelled');if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; no files were changed.');await removeRestoreTemporaryFile(file.rootPath,file.path,journal.transactionId,[file.beforeHash===null?undefined:file.beforeHash,file.targetHash===null?undefined:file.targetHash]);}
-    await restoreWorkspaceGroups(plan.groups,{isCancelled:()=>token.isCancellationRequested||!workspaceIsCurrent(),transactionId:journal.transactionId,onProgress:restoreProgressReporter(progress)});
+    for(const file of loaded){assertRecoveryAllowed();if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; no files were changed.');const latest=await readRestoreCurrentFile(file.rootPath,file.path),latestHash=latest===undefined?undefined:hashContent(latest),previewHash=file.currentContent===undefined?undefined:hashContent(file.currentContent);if(latestHash!==previewHash)throw new Error(`Recovery path changed after preview: ${file.folderName}/${file.path}`);assertRestoreContentsPassSecretDetection(recording?latest:undefined,desiredContent(file));const latestArtifacts=await inspectRestoreArtifacts(file.rootPath,file.path,journal.transactionId);if(latestArtifacts.temporaryContent!==file.temporaryContent||latestArtifacts.backupExists!==file.backupExists||latestArtifacts.backupContent!==file.backupContent||latestArtifacts.backupNewContent!==file.backupNewContent||latestArtifacts.cleanupExists!==file.cleanupExists||latestArtifacts.cleanupContent!==file.cleanupContent)throw new Error(`Recovery staging changed after preview: ${file.folderName}/${file.path}`);}
+    if(token.isCancellationRequested)throw new Error('Workspace restore recovery cancelled');for(const file of staged){assertRecoveryAllowed();if(token.isCancellationRequested)throw new Error('Workspace restore recovery cancelled');if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; the journal was retained.');await removeRestoreTemporaryFile(file.rootPath,file.path,journal.transactionId,[file.beforeHash===null?undefined:file.beforeHash,file.targetHash===null?undefined:file.targetHash]);}
+    const allowed=(file:typeof loaded[number])=>[file.beforeHash,file.targetHash];
+    const preserved=new Set<typeof loaded[number]>();
+    for(const file of backups){
+     assertRecoveryAllowed();
+     if(token.isCancellationRequested||!workspaceIsCurrent())throw new Error('Workspace restore recovery cancelled; the journal was retained.');
+     if(file.currentContent===undefined){preserved.add(file);continue;}
+     await removeRestoreBackupFile(file.rootPath,file.path,journal.transactionId,allowed(file));
+    }
+    let completed=0;const report=restoreProgressReporter(progress),byPath=new Map(loaded.map(file=>[file.rootPath+'\n'+file.path,file]));
+    const total=plan.groups.reduce((sum,group)=>sum+group.entries.length,0);
+    for(const group of plan.groups)for(const entry of group.entries){
+     assertRecoveryAllowed();
+     if(token.isCancellationRequested||!workspaceIsCurrent())throw new Error('Workspace restore recovery cancelled; the journal was retained.');
+     const file=byPath.get(group.rootPath+'\n'+entry.path)!;
+     await restoreFile(group.rootPath,entry.path,entry.expectedCurrentHash,entry.historicalContent,journal.transactionId,
+      preserved.has(file)?allowed(file):undefined);
+     report(++completed,total);
+    }
+    for(const file of preserved){
+     assertRecoveryAllowed();
+     if(token.isCancellationRequested||!workspaceIsCurrent())throw new Error('Workspace restore recovery cancelled; the journal was retained.');
+     await removeRestoreBackupFile(file.rootPath,file.path,journal.transactionId,allowed(file));
+    }
     if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; the journal was retained.');
-    if(recording){for(const file of loaded){const content=desiredContent(file),metadata=changed.includes(file)?{operation:'parallax-recovery'}:undefined;if(content===undefined){lastHash.delete(file.historyPath);await record({kind:'delete',path:file.historyPath,metadata});}else{const hash=await currentStore.storeContent(content);lastHash.set(file.historyPath,hash);await record({kind:'modify',path:file.historyPath,contentHash:hash,previousHash:file.currentContent===undefined?undefined:hashContent(file.currentContent),metadata});}}}
+    if(recording){for(const file of loaded){assertRecoveryAllowed();const content=desiredContent(file),metadata=changed.includes(file)?{operation:'parallax-recovery'}:undefined;if(content===undefined){lastHash.delete(file.historyPath);await record({kind:'delete',path:file.historyPath,metadata});}else{const hash=await currentStore.storeContent(content);lastHash.set(file.historyPath,hash);await record({kind:'modify',path:file.historyPath,contentHash:hash,previousHash:file.currentContent===undefined?undefined:hashContent(file.currentContent),metadata});}}}
     if(!workspaceIsCurrent())throw new Error('Workspace roots changed during restore recovery; the journal was retained.');
    await journalStore.clear(journal.transactionId);
   }));
@@ -880,7 +928,7 @@ async function applyReviewedWorkspacePlan(input:ReviewedWorkspacePlan,token:vsco
   await input.verifySource?.();
   if(cancelled())throw new Error('Recovery cancelled');
   await journal.write({transactionId,workspaceId:history.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries});
-  await applyWorkspaceSelectiveRecovery(rootPath,plan,plan.fingerprint,{transactionId,isCancelled:cancelled});
+  await applyWorkspaceSelectiveRecovery(rootPath,plan,plan.fingerprint,{transactionId,isCancelled:cancelled,canRollback:current});
   for(const file of ready){
    if(!current())throw new Error('Workspace changed. The recovery journal was retained.');
    const old=file.before===undefined?undefined:hashContent(file.before);
@@ -2930,8 +2978,13 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    await record({kind:'save',path:historyPath,contentHash:backupHash});
    if(!isContextCurrent())throw new Error('Workspace roots changed before selective recovery could start. No files were changed.');
    if(isRestorePathExcluded(relativePath,vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[])))throw new Error('Excluded files cannot be selectively recovered. No files were changed.');
-   await restoreFile(folder.uri.fsPath,relativePath,currentHash,target);
+   const transactionId=randomUUID();
+   await journalStore.write({transactionId,workspaceId:activeStore.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries:[{folderUri:folder.uri.toString(),path:relativePath,temporaryPath:restoreTemporaryPath(relativePath,transactionId),beforeHash:backupHash??null,targetHash:targetHash??null}]});
+   if(!isContextCurrent()||isRestorePathExcluded(relativePath,vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[])))throw new Error('Workspace context changed before selective recovery. The recovery journal was retained.');
+   await restoreFile(folder.uri.fsPath,relativePath,currentHash,target,transactionId);
+   if(!isContextCurrent())throw new Error('Workspace context changed during selective recovery. The recovery journal was retained.');
    await record({kind:'modify',path:historyPath,contentHash:targetHash,previousHash:currentHash,metadata:{operation:'parallax-recovery'}});lastHash.set(historyPath,targetHash!);
+   await journalStore.clear(transactionId);
    recovery={sessionId:activeSession.id,sequence:seq,targetHash:targetHash!};
   });
   if(isContextCurrent()){
@@ -2965,9 +3018,15 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    if(liveHash===(target===undefined?undefined:hashContent(target)))return;
    const {backupHash,targetHash}=await prepareRecoveryContents(activeStore,live,target);
    if(live!==undefined){if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before the restore could start. No files were changed.');return;}await record({kind:'save',path:historyPath,contentHash:backupHash});}
-   await restoreFile(folder.uri.fsPath,relativePath,currentHash,target);
+   const transactionId=randomUUID();
+   if(!isContextCurrent())throw new Error('Workspace context changed before restore. No files were changed.');
+   await journalStore.write({transactionId,workspaceId:activeStore.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries:[{folderUri:folder.uri.toString(),path:relativePath,temporaryPath:restoreTemporaryPath(relativePath,transactionId),beforeHash:backupHash??null,targetHash:targetHash??null}]});
+   if(!isContextCurrent()||isRestorePathExcluded(relativePath,vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[])))throw new Error('Workspace context changed before restore. The recovery journal was retained.');
+   await restoreFile(folder.uri.fsPath,relativePath,currentHash,target,transactionId);
+   if(!isContextCurrent())throw new Error('Workspace context changed during restore. The recovery journal was retained.');
    if(target===undefined){lastHash.delete(historyPath);await record({kind:'delete',path:historyPath,metadata:{operation:'parallax-recovery'}});}
    else{lastHash.set(historyPath,targetHash!);await record({kind:'modify',path:historyPath,contentHash:targetHash,previousHash:currentHash,metadata:{operation:'parallax-recovery'}});}
+   await journalStore.clear(transactionId);
   });
   if(isContextCurrent())this.view?.webview.postMessage({type:'restore-result',message:'Restored '+relativePath});
  }
@@ -3003,7 +3062,9 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    const livePatterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);for(const group of planned)for(const entry of group.entries)if(isRestorePathExcluded(entry.path,livePatterns))throw new Error('Workspace restore stopped because a path is now excluded. No files or history were changed.');
     if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before restore could start. No files were changed and no restore journal was written.');throw new Error('Workspace roots changed during restore confirmation.');}if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');const verifiedGroups:typeof planned=[];for(const group of planned){const verifiedCurrent:(string|undefined)[]=[];for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while verifying restore contents.');const entry=group.entries[i]!,latest=await readRestoreCurrentFile(group.root,entry.path),latestHash=latest===undefined?undefined:hashContent(latest);if(latestHash!==entry.expectedCurrentHash)throw new Error('A workspace file changed after the restore preview; refresh and try again.');assertRestoreContentsPassSecretDetection(latest,entry.historicalContent);verifiedCurrent.push(latest);}verifiedGroups.push({...group,current:verifiedCurrent});}const transactionId=randomUUID(),journalEntries=[] as {folderUri:string;path:string;temporaryPath:string;beforeHash:string|null;targetHash:string|null}[];for(const group of verifiedGroups)for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');const entry=group.entries[i]!,content=group.current[i],beforeHash=content===undefined?null:await activeStore.storeContent(content),targetHash=entry.historicalContent===undefined?null:await activeStore.storeContent(entry.historicalContent);if(content!==undefined){if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');await record({kind:'save',path:group.historyPaths[i],contentHash:beforeHash!});}journalEntries.push({folderUri:group.folderUri,path:entry.path,temporaryPath:restoreTemporaryPath(entry.path,transactionId),beforeHash,targetHash});}
    if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata. No files were changed and no restore journal was written.');await journalStore.write({transactionId,workspaceId:activeStore.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries:journalEntries});
-   await restoreWorkspaceGroups(verifiedGroups.map(group=>({rootPath:group.root,entries:group.entries,beforeContents:group.current})),{isCancelled:()=>token.isCancellationRequested||!isContextCurrent(),transactionId,onProgress:restoreProgressReporter(progress)});
+   const restorePolicyCurrent=()=>isContextCurrent()&&verificationExclusionsMatch(patterns);
+   await restoreWorkspaceGroups(verifiedGroups.map(group=>({rootPath:group.root,entries:group.entries,beforeContents:group.current})),{isCancelled:()=>token.isCancellationRequested||!restorePolicyCurrent(),canRollback:restorePolicyCurrent,transactionId,onProgress:restoreProgressReporter(progress)});
+   if(!restorePolicyCurrent())throw new Error('Workspace context or exclusions changed during restore. The recovery journal was retained.');
    if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed while restore was applying. The recovery journal was retained; reopen the original workspace to review it.');throw new Error('Workspace roots changed while applying restore.');}for(const group of verifiedGroups)for(let i=0;i<group.entries.length;i++){if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed while restore history was being saved. The recovery journal was retained; reopen the original workspace to review it.');throw new Error('Workspace roots changed while persisting restore history.');}const item=group.entries[i]!,historyPath=group.historyPaths[i];if(item.historicalContent===undefined){lastHash.delete(historyPath);await record({kind:'delete',path:historyPath,metadata:{operation:'parallax-recovery'}});}else{const hash=await activeStore.storeContent(item.historicalContent);if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed while restore history was being saved. The recovery journal was retained; reopen the original workspace to review it.');throw new Error('Workspace roots changed while persisting restore history.');}lastHash.set(historyPath,hash);await record({kind:'modify',path:historyPath,contentHash:hash,previousHash:item.expectedCurrentHash,metadata:{operation:'parallax-recovery'}});}}
    await journalStore.clear(transactionId);
    this.view?.webview.postMessage({type:'restore-result',message:`Restored ${count} files.`});
