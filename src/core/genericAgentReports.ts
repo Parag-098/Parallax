@@ -62,6 +62,8 @@ export async function verifyGenericAgentEvidence(config:InspectionConfig,evidenc
   (!event.oldPath||visible(event.oldPath));
 }
 const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+// Serialize writers in this host before competing for the cross-process lock.
+const localWriters=new Map<string,Promise<void>>();
 
 /** Separate immutable reports. A fixed slot namespace bounds concurrent writes without a shared lock.
  * Reporter statements do not establish who changed a file or whether verification passed.
@@ -80,14 +82,23 @@ export class GenericAgentReportStore {
   return info;
  }
  private async locked<T>(action:()=>Promise<T>):Promise<T>{
+  const key=process.platform==='win32'?this.directory.toLowerCase():this.directory;
+  const previous=localWriters.get(key)??Promise.resolve();
+  let release!:()=>void;const current=new Promise<void>(resolve=>{release=resolve;});
+  localWriters.set(key,current);await previous;
+  try{return await this.lockedExternal(action);}
+  finally{release();if(localWriters.get(key)===current)localWriters.delete(key);}
+ }
+ private async lockedExternal<T>(action:()=>Promise<T>):Promise<T>{
   const directory=await this.checkedDirectory(true);
   if(!directory)throw new Error('Report storage unavailable');
   const lock=path.join(this.directory,'.write-lock');
   let acquired=false;
-  for(let attempt=0;attempt<40;attempt++){
+  const deadline=Date.now()+10_000;
+  while(Date.now()<deadline){
    try{await fs.mkdir(lock,{mode:0o700});acquired=true;break;}
    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;
-    await new Promise(resolve=>setTimeout(resolve,25));}
+    await new Promise(resolve=>setTimeout(resolve,15+randomInt(21)));}
   }
   if(!acquired)throw new Error('Generic report writer is busy or abandoned');
   const identity=await fs.lstat(lock);

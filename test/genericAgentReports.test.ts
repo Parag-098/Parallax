@@ -7,7 +7,8 @@ import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
 import { genericAgentDraft, GenericAgentReportStore, manageGenericAgentReport, verifyGenericAgentEvidence } from '../src/core/genericAgentReports';
 
-describe('generic agent reports',()=>{
+describe('generic agent reports',function(){
+ this.timeout(30000);
  let root:string;
  const workspace='a'.repeat(64),input={agent:'Example Agent',taskId:'task_123',kind:'started'};
  beforeEach(async()=>{root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-generic-agent-'));root=await fs.realpath(root);});
@@ -81,9 +82,21 @@ describe('generic agent reports',()=>{
  });
  it('publishes concurrently without clobbering and rejects corrupt storage',async()=>{
   const store=new GenericAgentReportStore(root,workspace),draft=genericAgentDraft(workspace,input);
-  await Promise.all(Array.from({length:12},()=>store.append(draft,async()=>true)));
+  await Promise.all(Array.from({length:12},()=>new GenericAgentReportStore(root,workspace).append(draft,async()=>true)));
   assert.equal((await store.entries()).length,12);
   await fs.writeFile(path.join(root,'generic-agent-reports-v1','bad.json'),'{}');
   await assert.rejects(()=>store.entries());
+ });
+ it('waits for a separate writer lock and releases the local queue after failure',async()=>{
+  const directory=path.join(root,'generic-agent-reports-v1'),lock=path.join(directory,'.write-lock');
+  await fs.mkdir(directory);await fs.mkdir(lock);
+  const store=new GenericAgentReportStore(root,workspace),draft=genericAgentDraft(workspace,input);
+  const pending=store.append(draft,async()=>true);
+  const release=setTimeout(()=>void fs.rmdir(lock),100);
+  try{await pending;}finally{clearTimeout(release);}
+  let calls=0;
+  await assert.rejects(store.append(draft,async()=>++calls<2),/authorization changed/);
+  await store.append(draft,async()=>true);
+  assert.equal((await store.entries()).length,2);
  });
 });
