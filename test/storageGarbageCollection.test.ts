@@ -1,18 +1,20 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
-import { manageStorageGarbageCollection as manage, withVerifiedMaintenanceDirectory } from '../src/core/storageGarbageCollection';
+import { createMaintenanceDirectoryGuard, manageStorageGarbageCollection as manage, withVerifiedMaintenanceDirectory } from '../src/core/storageGarbageCollection';
 import { VerificationStore, createVerificationState } from '../src/core/verification';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { withExclusiveSidecarMaintenance } from '../src/core/sidecarMaintenanceLease';
+import { WindowsMaintenanceSession } from '../src/core/windowsMaintenanceNative';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('closed-store garbage collection',()=>{
- const itMutates=process.platform==='linux'?it:it.skip;
+describe('closed-store garbage collection',function(){
+ this.timeout(120000);
+ const itMutates=process.platform==='linux'||process.platform==='win32'?it:it.skip;
  const workspaceId='a'.repeat(64);
  let temp:string,root:string,quarantine:string,used:string,orphan:string,other:string;
  let config:{directory:string;workspaceId:string;patterns:string[];rootPrefixes:string[]};
@@ -20,8 +22,8 @@ describe('closed-store garbage collection',()=>{
  const blob=(hash:string)=>path.join(quarantine,'blobs',hash);
  const exists=async(file:string)=>fs.access(file).then(()=>true,()=>false);
  beforeEach(async()=>{
-  temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-gc-')));
-  root=path.join(temp,'store');quarantine=path.join(temp,'quarantine');await fs.mkdir(root);
+  temp=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-gc-')));
+  root=path.join(temp,'store');quarantine=path.join(temp,'quarantine');await createMaintenanceFixtureDirectory(root);
   config={directory:root,workspaceId,patterns:[],rootPrefixes:[]};
   const store=new HistoryStore(root,workspaceId);
   await store.acquireWriterLease();
@@ -79,10 +81,21 @@ describe('closed-store garbage collection',()=>{
   await withVerifiedMaintenanceDirectory(parent,await identity(parent),async()=>undefined,true);
  });
  it('allows preview and refuses mutations without Linux directory handles',async function(){
-  if(process.platform==='linux')this.skip();
+  if(process.platform==='linux'||process.platform==='win32')this.skip();
   const p=await preview('quarantine');assert.equal(p.files,2);
   await assert.rejects(manage(config,quarantine,'quarantine',p.confirmation),/require Linux directory handles/);
   assert.equal(await exists(quarantine),false);assert.equal(await exists(content(orphan)),true);
+ });
+ it('quarantines, restores and purges on Windows with native handles',async function(){
+  if(process.platform!=='win32')this.skip();
+  this.timeout(120000);
+  const p=await preview('quarantine');await manage(config,quarantine,'quarantine',p.confirmation);
+  assert.equal(await exists(content(orphan)),false);assert.equal(await fs.readFile(blob(orphan),'utf8'),'orphan');
+  await execute('restore');assert.equal(await fs.readFile(content(orphan),'utf8'),'orphan');
+  const second=quarantine+'-second',q=await manage(config,second,'quarantine');
+  await manage(config,second,'quarantine',q.confirmation);
+  const purge=await manage(config,second,'purge');await manage(config,second,'purge',purge.confirmation);
+  assert.equal(await exists(path.join(second,'blobs',orphan)),false);
  });
  itMutates('quarantines only unreferenced blobs and restores exact bytes',async()=>{
   const p=await preview('quarantine');assert.equal(p.files,2);assert.equal(await exists(quarantine),false);
@@ -96,7 +109,8 @@ describe('closed-store garbage collection',()=>{
   assert.equal(await exists(blob(orphan)),false);
   await assert.rejects(preview('purge'),/not eligible/);
  });
- itMutates('retains a replacement moved during the deletion race',async()=>{
+ it('retains a replacement moved during the Linux deletion race',async function(){
+  if(process.platform!=='linux')this.skip();
   const native=require('fs/promises') as typeof import('fs/promises'),rename=native.rename;
   let swapped:string|undefined;
   Object.defineProperty(native,'rename',{configurable:true,writable:true,value:async(from:string,to:string)=>{
@@ -169,13 +183,16 @@ describe('closed-store garbage collection',()=>{
   this.timeout(15000);
   const verification=new VerificationStore(path.join(root,'verification'),workspaceId);
   const memory=new DevelopmentMemoryStore(root,workspaceId),runId=randomUUID();
-  await withExclusiveSidecarMaintenance(root,async()=>undefined,async check=>{
+  const native=process.platform==='win32'?new WindowsMaintenanceSession():undefined;
+  const guard=createMaintenanceDirectoryGuard(native),info=await fs.lstat(root,{bigint:true});
+  const pin=await guard.pin(root,{dev:info.dev.toString(),ino:info.ino.toString()});
+  try{await withExclusiveSidecarMaintenance(root,async()=>undefined,async check=>{
    const results=await Promise.allSettled([
     verification.append({schemaVersion:1,kind:'started',runId,workspaceId,profileId:'unit',startedAt:10,before:createVerificationState({},true,0)}),
     memory.add('Blocked',{kind:'verification',runId},async()=>true),
    ]);
    assert.ok(results.every(result=>result.status==='rejected'));await check();
-  });
+  },guard);}finally{try{await pin.dispose();}finally{native?.dispose();}}
   assert.equal((await memory.list()).notes.length,0);assert.equal((await verification.runs()).length,0);
  });
  itMutates('purges only after a separate preview and rejects stale confirmations',async()=>{

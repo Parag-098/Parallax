@@ -1,6 +1,5 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { HistoryStore } from '../src/core/store';
@@ -11,14 +10,16 @@ import { compactStorage } from '../src/core/storageCompaction';
 import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollection';
 import { hashContent } from '../src/core/content';
 import { deriveCausalHunks } from '../src/core/causalChangePlan';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('causal result storage maintenance',()=>{
+describe('causal result storage maintenance',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64),profileFingerprint='b'.repeat(64);
  let root:string,source:string,output:string,quarantine:string,reportFile:string,orphan:string;
  let config:{directory:string;workspaceId:string;patterns:string[];rootPrefixes:string[]};
  beforeEach(async()=>{
-  root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-storage-')));
-  source=path.join(root,'store');output=path.join(root,'copy');quarantine=path.join(root,'quarantine');await fs.mkdir(source);
+  root=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-causal-storage-')));
+  source=path.join(root,'store');output=path.join(root,'copy');quarantine=path.join(root,'quarantine');await createMaintenanceFixtureDirectory(source);
   config={directory:source,workspaceId,patterns:[],rootPrefixes:[]};
   const history=new HistoryStore(source,workspaceId);await history.acquireWriterLease();
   let sessionId:string,before:string,after:string;
@@ -55,7 +56,7 @@ describe('causal result storage maintenance',()=>{
   await compactStorage(config,output,preview.confirmation);
   assert.deepEqual(await fs.readFile(path.join(output,'causal-results-v1',path.basename(reportFile))),bytes);
   const q=await manageStorageGarbageCollection(config,quarantine,'quarantine');
-  if(process.platform==='linux'){
+  if(process.platform==='linux'||process.platform==='win32'){
    await manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation);
    const p=await manageStorageGarbageCollection(config,quarantine,'purge');
    await manageStorageGarbageCollection(config,quarantine,'purge',p.confirmation);
@@ -64,7 +65,7 @@ describe('causal result storage maintenance',()=>{
    assert.ok(await fs.stat(path.join(source,'content',orphan)));
   }
   assert.deepEqual(await fs.readFile(reportFile),bytes);
-  if(process.platform==='linux')await assert.rejects(fs.stat(path.join(source,'content',orphan)),{code:'ENOENT'});
+  if(process.platform==='linux'||process.platform==='win32')await assert.rejects(fs.stat(path.join(source,'content',orphan)),{code:'ENOENT'});
  });
  it('refuses an active causal writer or malformed report without changing the store',async()=>{
   const lock=path.join(source,'causal-results-v1','.write-lock'),bytes=await fs.readFile(reportFile);
@@ -105,7 +106,7 @@ describe('causal result storage maintenance',()=>{
   const preview=await compactStorage(config,output);await compactStorage(config,output,preview.confirmation);
   assert.deepEqual(await fs.readFile(path.join(output,'causal-results-v1',path.basename(reportFile))),bytes);
   const q=await manageStorageGarbageCollection(config,quarantine,'quarantine');
-  if(process.platform==='linux')await manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation);
+  if(process.platform==='linux'||process.platform==='win32')await manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation);
   else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation),/require Linux directory handles/);
   assert.deepEqual(await fs.readFile(reportFile),bytes);
  });

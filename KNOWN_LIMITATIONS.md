@@ -10,7 +10,7 @@
 - Portable archives support selected causal reports with verified endpoint links and bounded file or text-hunk plans. Plans exceeding the shared validation budget are omitted. Other sidecars remain outside the archive scope.
 - Maintenance validates supported sidecars and refuses unknown or active writers. Older Parallax hosts must be closed before maintenance. Hook authorization and machine paths are excluded from copies.
 - Windows filesystem operations retain concurrent pathname race limitations. Screen-reader assessment and professional legal review remain open.
-- Confirmed garbage collection, restoration of quarantined blobs and purge require Linux directory handles through `/proc/self/fd`. Other platforms support previews and refuse mutations. Interrupted private staging can require manual inspection as documented in [storage maintenance](docs/features/content-storage-audit.md).
+- Garbage collection, restoration and purge require Linux directory handles through `/proc/self/fd` or local Windows NTFS with a working PowerShell controller. Store and sidecar ancestry must have trusted permissions or ACLs. Unsupported environments fail closed. Interrupted private staging can require manual inspection as documented in [storage maintenance](docs/features/content-storage-audit.md).
 
 See [the requirement matrix](docs/REQUIREMENT_MATRIX.md) and [final status](FINAL_STATUS.md) for release gates.
 

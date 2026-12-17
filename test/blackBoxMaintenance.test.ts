@@ -1,6 +1,5 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { HistoryStore } from '../src/core/store';
@@ -11,13 +10,16 @@ import { AgentActivityStore, parseCodexHookEvent } from '../src/core/agentActivi
 import { ClaudeSessionBoundaryStore, parseClaudeSessionBoundary } from '../src/core/claudeSessionBoundaries';
 import { compactStorage } from '../src/core/storageCompaction';
 import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollection';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('Black Box storage maintenance',()=>{
+describe('Black Box storage maintenance',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64);
  let temp:string,root:string,blackBox:string,sessionId:string;
  beforeEach(async()=>{
-  temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-black-box-maintenance-')));
-  root=path.join(temp,'store');blackBox=path.join(root,'black-box');await fs.mkdir(blackBox,{recursive:true});
+  temp=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-black-box-maintenance-')));
+  root=path.join(temp,'store');blackBox=path.join(root,'black-box');
+  await createMaintenanceFixtureDirectory(root);await fs.mkdir(blackBox);
   const history=new HistoryStore(root,workspaceId);await history.acquireWriterLease();
   try{
    const session=await history.startSession();sessionId=session.id;
@@ -53,7 +55,7 @@ describe('Black Box storage maintenance',()=>{
   assert.equal((await new ClaudeSessionBoundaryStore(path.join(output,'black-box'),workspaceId).entries()).length,1);
   const quarantine=path.join(temp,'q'),gc=await manageStorageGarbageCollection(config,quarantine,'quarantine');
   assert.equal(gc.files,1);
-  if(process.platform==='linux')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  if(process.platform==='linux'||process.platform==='win32')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
   else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.equal((await new ClaudeSessionBoundaryStore(blackBox,workspaceId).entries()).length,1);
   assert.ok(await fs.readFile(path.join(blackBox,'agent-hook-control-v1.json')));

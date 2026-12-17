@@ -6,7 +6,8 @@ import type { InspectionConfig } from './localInspection';
 import { withExclusiveHistoryMaintenance } from './historyMaintenanceLease';
 import { inspectClosedStorage, readCompactionFile } from './storageCompaction';
 import { assertStableStorageIdentity } from './storageIdentity';
-import { withExclusiveSidecarMaintenance } from './sidecarMaintenanceLease';
+import { SidecarDirectoryGuard, withExclusiveSidecarMaintenance } from './sidecarMaintenanceLease';
+import { WindowsMaintenanceSession } from './windowsMaintenanceNative';
 
 const HASH = /^[a-f0-9]{64}$/;
 const JOURNAL = 'journal.json';
@@ -51,6 +52,16 @@ async function directoryIdentity(directory:string):Promise<DirectoryIdentity>{
  return {dev:info.dev.toString(),ino:info.ino.toString()};
 }
 const sameDirectory=(a:DirectoryIdentity,b:DirectoryIdentity)=>a.dev===b.dev&&a.ino===b.ino;
+async function checkDirectoryIdentity(directory:string,identity:DirectoryIdentity):Promise<void>{
+ if(!sameDirectory(await directoryIdentity(directory),identity))throw new Error('Maintenance directory changed');
+}
+async function withNativeMaintenanceDirectory<T>(native:WindowsMaintenanceSession,directory:string,
+ identity:DirectoryIdentity,action:()=>Promise<T>):Promise<T>{
+ const pin=await native.pin(directory,identity);
+ try{
+  const result=await action();await checkDirectoryIdentity(directory,identity);return result;
+ }finally{await pin.dispose();}
+}
 
 /** Pin the directory so a replaced path cannot redirect a mutation. */
 export async function withVerifiedMaintenanceDirectory<T>(directory:string,identity:DirectoryIdentity,
@@ -86,7 +97,39 @@ export async function withVerifiedMaintenanceDirectory<T>(directory:string,ident
   await checkPrivate();const result=await action(base);await checkPrivate();return result;
  }finally{await handle.close();}
 }
-async function writeNew(directory:string,identity:DirectoryIdentity,name:string,bytes:Buffer):Promise<void>{
+async function createVerifiedDirectory(directory:string,identity:DirectoryIdentity,name:string,
+ native?:WindowsMaintenanceSession,allowStickyParent=false):Promise<DirectoryIdentity>{
+ if(native){
+  const created=await withNativeMaintenanceDirectory(native,directory,identity,()=>native.mkdir(directory,identity,name));
+  await checkDirectoryIdentity(path.join(directory,name),created);return created;
+ }
+ const created=await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
+  const child=path.join(base,name);
+  await fs.mkdir(child,{mode:0o700});
+  const info=await fs.lstat(child,{bigint:true});
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==BigInt(process.getuid!())||(info.mode&0o077n)!==0n)
+   throw new Error('Unsafe created maintenance directory');
+  await syncDirectory(base);return {dev:info.dev.toString(),ino:info.ino.toString()};
+ },allowStickyParent);
+ await checkDirectoryIdentity(path.join(directory,name),created);return created;
+}
+/** The root is pinned before acquiring any history or sidecar locks. */
+export function createMaintenanceDirectoryGuard(native?:WindowsMaintenanceSession):SidecarDirectoryGuard{
+ return {
+  mkdir:(directory,identity,name)=>createVerifiedDirectory(directory,identity,name,native),
+  pin:async(directory,identity)=>{
+   if(native)return native.pin(directory,identity);
+   await withVerifiedMaintenanceDirectory(directory,identity,async()=>undefined);
+   return {dispose:async()=>undefined};
+  }
+ };
+}
+async function writeNew(directory:string,identity:DirectoryIdentity,name:string,bytes:Buffer,
+ native?:WindowsMaintenanceSession):Promise<void>{
+ if(native){
+  await withNativeMaintenanceDirectory(native,directory,identity,()=>native.publish(directory,identity,PENDING+name,name,bytes));
+  return;
+ }
  await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
   const file=path.join(base,name),temporary=path.join(base,PENDING+name);
   const handle=await fs.open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|
@@ -100,7 +143,19 @@ async function writeNew(directory:string,identity:DirectoryIdentity,name:string,
  });
  await unlinkVerified(directory,identity,PENDING+name,digest(bytes),bytes.length,name);
 }
-async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,linkedName?:string):Promise<void>{
+async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,
+ linkedName?:string,native?:WindowsMaintenanceSession):Promise<void>{
+ if(native){
+  if(linkedName)throw new Error('Unexpected linked maintenance publication');
+  if(size===undefined){
+   const bytes=await readCompactionFile(directory,name);
+   if(digest(bytes)!==expectedHash)throw new Error('Maintenance content changed');
+   size=bytes.length;
+  }
+  const verifiedSize=size;
+  await withNativeMaintenanceDirectory(native,directory,identity,()=>native.deleteVerified(directory,identity,name,expectedHash,verifiedSize));
+  return;
+ }
  await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
   const file=path.join(base,name);
   const handle=await fs.open(file,constants.O_RDONLY|(process.platform==='win32'?0:constants.O_NOFOLLOW??0));
@@ -216,8 +271,8 @@ async function loadJournal(config:InspectionConfig,quarantine:string){
  if(blobNames.some(name=>!seen.has(name)&&!pendingNames.has(name)))throw new Error('Unknown quarantined blob');
  return {items,checksum:wrapper.sha256,markers,q,rootPending,blobPending};
 }
-async function marker(quarantine:string,identity:DirectoryIdentity,name:Marker,checksum:string){
- await writeNew(quarantine,identity,name,Buffer.from(checksum));
+async function marker(quarantine:string,identity:DirectoryIdentity,name:Marker,checksum:string,native?:WindowsMaintenanceSession){
+ await writeNew(quarantine,identity,name,Buffer.from(checksum),native);
 }
 
 /**
@@ -234,7 +289,14 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
  if(!relative||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative)))
   throw new Error('Quarantine must be outside the store');
  const policy=()=>ensurePolicy?.()??Promise.resolve();
- return withExclusiveHistoryMaintenance(config.directory,config.workspaceId,async (historyCheck,store)=>
+ const native=process.platform==='win32'?new WindowsMaintenanceSession():undefined;
+ const guard=createMaintenanceDirectoryGuard(native);
+ let rootPin:Awaited<ReturnType<SidecarDirectoryGuard['pin']>>|undefined;
+ try{
+  const root=await directoryIdentity(config.directory);
+  // Preview acquires and releases writer locks too, so guard the root first.
+  rootPin=await guard.pin(config.directory,root);
+  return await withExclusiveHistoryMaintenance(config.directory,config.workspaceId,async (historyCheck,store)=>
   withExclusiveSidecarMaintenance(config.directory,historyCheck,async check=>{
   await policy();await check();
   const content=path.join(config.directory,'content'),contentIdentity=await directoryIdentity(content);
@@ -245,33 +307,28 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
    const result={operation,quarantine,files:items.length,bytes:items.reduce((n,i)=>n+i.size,0),confirmation:token};
    if(confirmation===undefined)return result;
    if(confirmation!==token)throw new Error('Maintenance preview changed');
-   const root=await directoryIdentity(config.directory);
    await check();await policy();
-   await withVerifiedMaintenanceDirectory(parent,parentIdentity,async base=>{
-    await fs.mkdir(path.join(base,path.basename(quarantine)),{mode:0o700});await syncDirectory(base);
-   },true);
-   const q=await directoryIdentity(quarantine);
+   const windows=native;
+   const q=await createVerifiedDirectory(parent,parentIdentity,path.basename(quarantine),windows,true);
    if(q.dev!==root.dev)throw new Error('Quarantine must be on the same filesystem');
-   await withVerifiedMaintenanceDirectory(quarantine,q,async base=>{
-    await fs.mkdir(path.join(base,'blobs'),{mode:0o700});await syncDirectory(base);
-   });
-   const blobs=path.join(quarantine,'blobs'),blobsIdentity=await directoryIdentity(blobs);
+   const blobsIdentity=await createVerifiedDirectory(quarantine,q,'blobs',windows);
+   const blobs=path.join(quarantine,'blobs');
    const data:JournalData={version:1,workspaceId:config.workspaceId,root:config.directory,rootDev:root.dev,rootIno:root.ino,
     quarantine,quarantineDev:q.dev,quarantineIno:q.ino,inventory:inventory.confirmation,items};
    const checksum=digest(JSON.stringify(data));
-   await writeNew(quarantine,q,JOURNAL,Buffer.from(JSON.stringify({data,sha256:checksum})));
+   await writeNew(quarantine,q,JOURNAL,Buffer.from(JSON.stringify({data,sha256:checksum})),windows);
    for(const item of items){
     await check();await policy();
     await directoryIdentity(content);await directoryIdentity(blobs);
     const bytes=await maybeBlob(content,item.hash,item.size);
     if(!bytes)throw new Error('Source content disappeared');
-    await writeNew(blobs,blobsIdentity,item.hash,bytes);
+    await writeNew(blobs,blobsIdentity,item.hash,bytes,windows);
     if(!await maybeBlob(blobs,item.hash,item.size))throw new Error('Quarantine copy missing');
     await check();await policy();
     if(!await maybeBlob(content,item.hash,item.size))throw new Error('Source content disappeared');
-    await unlinkVerified(content,contentIdentity,item.hash,item.hash,item.size);
+    await unlinkVerified(content,contentIdentity,item.hash,item.hash,item.size,undefined,windows);
    }
-   await check();await marker(quarantine,q,'quarantined',checksum);
+   await check();await marker(quarantine,q,'quarantined',checksum,windows);
    return {...result,changed:true};
   }
   const journal=await loadJournal(config,quarantine);
@@ -316,6 +373,7 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
   if(confirmation===undefined)return result;
   if(confirmation!==token)throw new Error('Maintenance preview changed');
   await check();await policy();
+  const windows=native;
   if(operation==='restore'){
    // Temporary writes are never authoritative. Remove only journal-named files
    // whose bytes still match the reviewed inventory.
@@ -324,29 +382,30 @@ export async function manageStorageGarbageCollection(config:InspectionConfig,qua
     if(digest(await readCompactionFile(entry.directory,entry.name))!==entry.hash)
      throw new Error('Interrupted write changed');
     const identity=entry.directory===quarantine?journal.q:entry.directory===blobs?blobsIdentity:contentIdentity;
-    await unlinkVerified(entry.directory,identity,entry.name,entry.hash);
+    await unlinkVerified(entry.directory,identity,entry.name,entry.hash,undefined,undefined,windows);
    }
-   if(!markers.has('restoring'))await marker(quarantine,journal.q,'restoring',checksum);
+   if(!markers.has('restoring'))await marker(quarantine,journal.q,'restoring',checksum,windows);
    for(const item of items){
     await check();await policy();await directoryIdentity(content);await directoryIdentity(blobs);
     const source=await maybeBlob(content,item.hash,item.size),copy=await maybeBlob(blobs,item.hash,item.size);
-    if(!source&&copy)await writeNew(content,contentIdentity,item.hash,copy);
+    if(!source&&copy)await writeNew(content,contentIdentity,item.hash,copy,windows);
     if(copy){
      if(!await maybeBlob(content,item.hash,item.size))throw new Error('Restored content missing');
-     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size);
+     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size,undefined,windows);
     }
    }
-   await marker(quarantine,journal.q,'restored',checksum);
+   await marker(quarantine,journal.q,'restored',checksum,windows);
   }else{
-   if(!markers.has('purging'))await marker(quarantine,journal.q,'purging',checksum);
+   if(!markers.has('purging'))await marker(quarantine,journal.q,'purging',checksum,windows);
    for(const item of items){
     await check();await policy();await directoryIdentity(blobs);
     if(await maybeBlob(blobs,item.hash,item.size)){
-     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size);
+     await check();await unlinkVerified(blobs,blobsIdentity,item.hash,item.hash,item.size,undefined,windows);
     }
    }
-   await marker(quarantine,journal.q,'purged',checksum);
+   await marker(quarantine,journal.q,'purged',checksum,windows);
   }
   return {...result,changed:true};
- }),cancelled);
+ },guard),cancelled);
+ }finally{try{await rootPin?.dispose();}finally{native?.dispose();}}
 }

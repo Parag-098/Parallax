@@ -1,6 +1,5 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { Readable, Writable } from 'stream';
 import { randomUUID } from 'crypto';
@@ -11,14 +10,16 @@ import { clineHookSetupFiles } from '../src/core/clineHookSetup';
 import { compactStorage } from '../src/core/storageCompaction';
 import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollection';
 import { HistoryStore } from '../src/core/store';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('Cline task boundary hooks',()=>{
+describe('Cline task boundary hooks',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64);
  let root:string,workspace:string,storage:string,config:string;
  beforeEach(async()=>{
-  root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-cline-')));
+  root=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-cline-')));
   workspace=path.join(root,'workspace');storage=path.join(root,'storage');config=path.join(storage,'black-box','cline-hook-config-v1.json');
-  await fs.mkdir(workspace);await fs.mkdir(path.dirname(config),{recursive:true});
+  await fs.mkdir(workspace);await createMaintenanceFixtureDirectory(storage);await fs.mkdir(path.dirname(config));
   await fs.writeFile(config,JSON.stringify({schemaVersion:1,adapter:'cline',workspaceId,rootPathHash:hashContent(await fs.realpath(workspace))}));
   await fs.writeFile(path.join(path.dirname(config),'agent-hook-control-v1.json'),JSON.stringify({schemaVersion:1,workspaceId,enabled:true,updatedAt:Date.now()}));
  });
@@ -68,7 +69,7 @@ describe('Cline task boundary hooks',()=>{
   const preview=await compactStorage(policy,output);await compactStorage(policy,output,preview.confirmation);
   assert.deepEqual(await fs.readFile(path.join(output,'cline-task-boundaries-v1',name)),bytes);
   const q=path.join(root,'q'),gc=await manageStorageGarbageCollection(policy,q,'quarantine');
-  if(process.platform==='linux')await manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation);
+  if(process.platform==='linux'||process.platform==='win32')await manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation);
   else await assert.rejects(manageStorageGarbageCollection(policy,q,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.deepEqual(await fs.readFile(path.join(dir,name)),bytes);
   await fs.mkdir(path.join(dir,'.write-lock'));

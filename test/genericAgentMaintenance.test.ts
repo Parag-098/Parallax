@@ -1,19 +1,20 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { GenericAgentReportStore, genericAgentDraft } from '../src/core/genericAgentReports';
 import { HistoryStore } from '../src/core/store';
 import { compactStorage } from '../src/core/storageCompaction';
 import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollection';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('generic reports in storage maintenance',()=>{
+describe('generic reports in storage maintenance',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64);
  let temp:string,root:string;
  beforeEach(async()=>{
-  temp=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-generic-maintenance-')));
-  root=path.join(temp,'store');await fs.mkdir(root);
+  temp=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-generic-maintenance-')));
+  root=path.join(temp,'store');await createMaintenanceFixtureDirectory(root);
  });
  afterEach(async()=>{await fs.rm(temp,{recursive:true,force:true});});
  it('preserves report bytes and evidence in copies and quarantine',async()=>{
@@ -42,7 +43,7 @@ describe('generic reports in storage maintenance',()=>{
   const quarantine=path.join(temp,'quarantine');
   const gc=await manageStorageGarbageCollection(config,quarantine,'quarantine');
   assert.equal(gc.files,1);
-  if(process.platform==='linux')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
+  if(process.platform==='linux'||process.platform==='win32')await manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation);
   else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',gc.confirmation),/require Linux directory handles/);
   assert.deepEqual(await fs.readFile(path.join(dir,name)),bytes);
   assert.deepEqual(await fs.readFile(path.join(root,'content',hash)),Buffer.from('recorded'));

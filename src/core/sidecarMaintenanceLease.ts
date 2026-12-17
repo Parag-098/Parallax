@@ -6,10 +6,16 @@ import { randomUUID } from 'crypto';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 
 const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+type DirectoryIdentity={dev:string;ino:string};
+export interface SidecarDirectoryGuard {
+ mkdir(directory:string,identity:DirectoryIdentity,name:string):Promise<DirectoryIdentity>;
+ pin(directory:string,identity:DirectoryIdentity):Promise<{dispose():Promise<void>}>;
+}
 /** Coordinate with the current verification and memory writer locks. Never reclaim another writer's lock. */
 export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistory:()=>Promise<void>,
- action:(check:()=>Promise<void>)=>Promise<T>):Promise<T>{
+ action:(check:()=>Promise<void>)=>Promise<T>,guard:SidecarDirectoryGuard):Promise<T>{
  const rootInfo=await fs.lstat(root,{bigint:true});assertStableStorageIdentity(rootInfo);
+ const rootIdentity={dev:rootInfo.dev.toString(),ino:rootInfo.ino.toString()};
  const checkRoot=async()=>{
   await checkHistory();const current=await fs.lstat(root,{bigint:true});
   if(!current.isDirectory()||current.isSymbolicLink()||!sameStableStorageIdentity(current,rootInfo)||
@@ -17,6 +23,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
  };
  await checkRoot();
  const dirs:Array<{name:string;info:{dev:bigint;ino:bigint};created:boolean}>=[];
+ const pins:Array<{dispose():Promise<void>}>=[];
  let verificationHandle:Awaited<ReturnType<typeof fs.open>>|undefined;
  let verificationIdentity:{dev:bigint;ino:bigint}|undefined;
  let memoryIdentity:{dev:bigint;ino:bigint}|undefined;
@@ -31,11 +38,19 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
  try{
   for(const name of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1','black-box']){
    await checkRoot();const directory=path.join(root,name);let created=false;
-   try{await fs.mkdir(directory,{mode:0o700});created=true;}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+   let createdIdentity:DirectoryIdentity|undefined;
+   try{await fs.lstat(directory,{bigint:true});}
+   catch(error){
+    if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+    createdIdentity=await guard.mkdir(root,rootIdentity,name);created=true;
+   }
    const info=await fs.lstat(directory,{bigint:true});assertStableStorageIdentity(info);
    if(!info.isDirectory()||info.isSymbolicLink()||!same(await fs.realpath(directory),directory))throw new Error('Unsafe sidecar directory');
+   if(createdIdentity&&(info.dev.toString()!==createdIdentity.dev||info.ino.toString()!==createdIdentity.ino))
+    throw new Error('Created sidecar directory changed');
    // Only remove directories created by this operation, and only if still empty.
    dirs.push({name:directory,info,created});
+   pins.push(await guard.pin(directory,{dev:info.dev.toString(),ino:info.ino.toString()}));
   }
   await checkRoot();
   try{verificationHandle=await fs.open(verificationLock,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|
@@ -113,6 +128,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
   await verificationHandle?.close().catch(()=>undefined);
   if(verificationIdentity){const current=await fs.lstat(verificationLock,{bigint:true}).catch(()=>undefined);
    if(current?.isFile()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,verificationIdentity))await fs.unlink(verificationLock).catch(()=>undefined);}
+  for(const pin of pins.reverse())await pin.dispose().catch(()=>undefined);
   for(const dir of dirs.reverse())if(dir.created){
    const current=await fs.lstat(dir.name,{bigint:true}).catch(()=>undefined);
    if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,dir.info))

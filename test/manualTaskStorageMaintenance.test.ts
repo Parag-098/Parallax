@@ -1,20 +1,21 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { HistoryStore } from '../src/core/store';
 import { ManualAgentTaskStore } from '../src/core/manualAgentTasks';
 import { compactStorage } from '../src/core/storageCompaction';
 import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollection';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('manual task closed-store maintenance',()=>{
+describe('manual task closed-store maintenance',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64);
  let root:string,source:string,output:string,quarantine:string,orphan:string,taskId:string;
  let config:{directory:string;workspaceId:string;patterns:string[];rootPrefixes:string[]};
  beforeEach(async()=>{
-  root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-manual-maint-')));
-  source=path.join(root,'store');output=path.join(root,'copy');quarantine=path.join(root,'quarantine');await fs.mkdir(source);
+  root=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-manual-maint-')));
+  source=path.join(root,'store');output=path.join(root,'copy');quarantine=path.join(root,'quarantine');await createMaintenanceFixtureDirectory(source);
   config={directory:source,workspaceId,patterns:[],rootPrefixes:[]};
   const history=new HistoryStore(source,workspaceId);await history.acquireWriterLease();
   let start:{sessionId:string;sequence:number;checkpointId:string},end:typeof start;
@@ -43,7 +44,7 @@ describe('manual task closed-store maintenance',()=>{
    assert.deepEqual(await fs.readFile(path.join(output,'manual-agent-tasks-v1',name)),await fs.readFile(path.join(source,'manual-agent-tasks-v1',name)));
   }
   const q=await manageStorageGarbageCollection(config,quarantine,'quarantine');
-  if(process.platform!=='linux'){
+  if(process.platform!=='linux'&&process.platform!=='win32'){
    await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation),/Linux directory handles/);
    return;
   }
