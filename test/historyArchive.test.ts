@@ -23,7 +23,7 @@ describe('offline file history archive',()=>{
    await append(1,'session-start');await append(2,'workspace-baseline',{metadata:{files:'1',complete:'true'}});
    await store.snapshot(session.id,2,{'src/a.ts':hash},true);
    await store.checkpoint(session.id,'baseline',2);
-   await append(3,'modify',{path:'src/a.ts',contentHash:next,previousHash:hash});
+   await append(3,'modify',{path:'src/a.ts',contentHash:next,previousHash:hash,metadata:{operation:'parallax-recovery'}});
    await append(4,'session-end');await store.endSession(session);
   }finally{await store.releaseWriterLease();}
  });
@@ -47,6 +47,9 @@ describe('offline file history archive',()=>{
  });
  it('rejects excluded paths, changed bytes, missing lineage and foreign workspace identities',async()=>{
   const prepared=await prepareHistoryArchive(config);
+  const archive=inspectHistoryArchive(prepared.bytes,config,workspaceId).archive;
+  archive.sessions[0]!.events[2]!.metadata={operation:'unknown'};
+  assert.throws(()=>inspectHistoryArchive(Buffer.from(JSON.stringify(archive)),config,workspaceId),/metadata/);
   assert.throws(()=>inspectHistoryArchive(prepared.bytes,{patterns:['**/a.ts'],rootPrefixes:[]},workspaceId),/baseline/);
   assert.throws(()=>inspectHistoryArchive(prepared.bytes,config,'b'.repeat(64)),/Invalid history/);
   const data=JSON.parse(prepared.bytes.toString('utf8')) as {sessions:{events:{previousHash?:string}[]}[];contents:Record<string,string>};

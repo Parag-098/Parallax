@@ -134,7 +134,8 @@ export function inspectHistoryArchive(bytes:Buffer,policy:Policy,workspaceId:str
    if(event.metadata!==undefined){
     if(!object(event.metadata)||Object.keys(event.metadata).length>8)throw new Error('Unsupported event metadata');
     for(const [key,value] of Object.entries(event.metadata)){
-     if(!['files','complete','repository','previousCommit','commit','previousRef','ref','checkpointId'].includes(key)||
+     if(!['files','complete','repository','previousCommit','commit','previousRef','ref','checkpointId','operation'].includes(key)||
+      key==='operation'&&(!['create','modify','delete'].includes(event.kind)||value!=='parallax-recovery')||
       key==='checkpointId'&&(event.kind!=='checkpoint'||typeof value!=='string'||!ID.test(value))||!label(value)||
       !/^[\w./@-]{0,256}$/.test(value)||value.split('/').includes('..')||value.startsWith('/')||
       (key==='repository'||value.includes('/'))&&value!==''&&!validPath(value))throw new Error('Unsupported or private event metadata');

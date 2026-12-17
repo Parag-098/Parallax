@@ -96,7 +96,10 @@ export function attributeMutation(event: HistoryEvent, evidence: AttributionEvid
   const reporters = labels.map(label => label.split(':',1)[0]!).sort();
   const overlapping = evidence.windows.filter(w => (!w.sessionId || w.sessionId === event.sessionId) &&
     w.start <= event.timestamp && event.timestamp <= w.end).map(w => w.label);
-  const status = labels.length > 1 || labels.length === 0 && overlapping.length > 1 ? 'ambiguous'
+  const recovery=event.metadata?.operation==='parallax-recovery'&&Object.keys(event.metadata).length===1&&
+    (event.kind==='delete'&&event.contentHash===undefined||
+      (event.kind==='create'||event.kind==='modify')&&typeof event.contentHash==='string'&&/^[a-f0-9]{64}$/.test(event.contentHash));
+  const status = recovery ? 'observed' : labels.length > 1 || labels.length === 0 && overlapping.length > 1 ? 'ambiguous'
     : labels.length === 1 ? 'reported' : overlapping.length === 1 ? 'temporal' : 'unknown';
   return { status, observation: event.kind === 'save' ? 'recorded-save' : 'file-event',
     reporters: reporters.slice(0,3), overlapping: overlapping.slice(0,3), incomplete: evidence.incomplete };

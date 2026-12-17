@@ -52,6 +52,17 @@ describe('mutation attribution',()=>{
   const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a'),report('Agent','a')]});
   assert.equal(attributeMutation(event,evidence)?.status,'reported');
  });
+ it('distinguishes a recorded Parallax recovery from unverified reports and time overlap',()=>{
+  const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a')],codex:[turn('turn',100,200)]});
+  const recovery:HistoryEvent={...event,kind:'modify',contentHash:'a'.repeat(64),metadata:{operation:'parallax-recovery'}};
+  const attribution=attributeMutation(recovery,evidence)!;
+  assert.equal(attribution.status,'observed');
+  assert.match(describeMutationAttribution(attribution),/Parallax recovery recorded.*unverified/);
+  assert.equal(attributeMutation({...recovery,kind:'save'},evidence)?.status,'reported');
+  assert.equal(attributeMutation({...recovery,contentHash:undefined},prepareMutationAttribution(empty))?.status,'unknown');
+  assert.equal(attributeMutation({...recovery,metadata:{operation:'other'}},prepareMutationAttribution(empty))?.status,'unknown');
+  assert.equal(attributeMutation({...recovery,kind:'delete',contentHash:undefined},prepareMutationAttribution(empty))?.status,'observed');
+ });
  it('treats overlapping provider sessions and resumed tasks as temporal evidence',()=>{
   const common={schemaVersion:1 as const,workspaceId:'workspace',observationId:'id',sessionKey:'key'};
   const copilot:CopilotSessionBoundary[]=[{...common,adapter:'copilot-cli',kind:'session-started',observedAt:100},

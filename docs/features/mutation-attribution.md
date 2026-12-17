@@ -4,6 +4,7 @@ Parallax displays the observed file operation alongside evidence about possible 
 
 ## Evidence levels
 
+- **Observed** identifies a Parallax recovery write recorded by the extension after the confirmed operation. The marker is optional in new history records and does not authenticate an external author. Older records remain readable without it.
 - **Reported** identifies an unverified statement from a generic agent reporter, bound to the exact visible session, sequence, event ID and path.
 - **Temporal** identifies a single overlapping agent or manual task interval. It provides timing evidence only.
 - **Ambiguous** identifies competing reports or overlapping task intervals.
