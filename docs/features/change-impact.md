@@ -1,6 +1,6 @@
 # Historical change impact
 
-The [semantic symbol lineage service](semantic-symbol-lineage.md) compares resolved named imports across selected recorded endpoints, including observed declaration-file moves.
+The [semantic symbol lineage service](semantic-symbol-lineage.md) compares resolved imports across selected recorded endpoints, including observed declaration-file moves.
 
 **Status** · Partial
 
@@ -18,13 +18,13 @@ Reference resolution is limited to 150 source files, 2 MiB, 200,000 visited node
 
 ## Binding continuity across endpoints
 
-The impact picker also compares named TypeScript imports at both recorded endpoints. A candidate requires the same consumer path, local import name and type-only status, with the TypeScript checker resolving both imports to declarations in the selected target file. An unchanged exported name is reported as binding continuity. A renamed export is reported only when the declaration text is identical after removing its own name. The result includes declaration and consumer hashes and source locations. The picker opens the earlier or later declaration and the later consumer in the historical editor.
+The impact picker also compares named and named-default TypeScript exports through their imports at both recorded endpoints. A candidate requires the same consumer path, local import name and type-only status, with the TypeScript checker resolving both imports to declarations in the selected target file. An unchanged declaration name is reported as binding continuity. A renamed export is reported only when the declaration text is identical after removing its own name. The result includes declaration and consumer hashes and source locations. The picker opens the earlier or later declaration and the later consumer in the historical editor.
 
-This evidence describes a binding observed at two endpoints. A developer may have reused the same local name for a different declaration, so neither result proves semantic identity or runtime impact. Re-exports, default imports, overloads, declaration merging, changed bodies during renames, changed consumer aliases, moved files and Python are outside this comparison. Missing anchors can produce an empty result. Ambiguous bindings and unsupported declarations make coverage incomplete.
+This evidence describes a binding observed at two endpoints. A developer may have reused the same local name for a different declaration, so neither result proves semantic identity or runtime impact. Re-exports, anonymous defaults, overloads, declaration merging, changed bodies during renames, changed consumer aliases, moved files and Python are outside this comparison. Missing anchors can produce an empty result. Ambiguous bindings and unsupported declarations make coverage incomplete.
 
 Each endpoint is limited to 75 TypeScript and configuration files, 1 MiB of text, 100,000 statements or import entries and 200 resolved bindings. Both endpoints use the existing read-only virtual filesystem and the impact worker deadline. Changed or unavailable configuration, incomplete history, excluded paths, corrupt content and exceeded limits can make the comparison unavailable. No source text or new index is persisted.
 
-Binding analysis supports a single implicit TypeScript project. JavaScript or JSX files, nested configurations, hidden or default-excluded source paths, and configurations with `files`, `include`, `exclude` or `outDir` are unsupported. Semantic binding analysis is withheld when project membership cannot be modeled.
+Binding analysis supports one TypeScript project with an optional root `tsconfig.json`. TypeScript resolves `files`, `include` and `exclude` against the recorded inventory and follows imports within that inventory. JavaScript or JSX files, nested configurations, hidden or default-excluded source paths, inheritance, project references and `outDir` remain unsupported. Semantic binding analysis is withheld when project membership cannot be modeled. Identifier recovery continues to require its separately supported configuration and explicit named aliases.
 
 ## Privacy and failure behavior
 

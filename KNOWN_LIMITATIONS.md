@@ -4,7 +4,7 @@
 
 - Windows, Linux and WSL2 are supported within the verified scopes. macOS is outside this release scope.
 - Causal execution requires a local Linux x86-64 host with Bubblewrap, usable namespaces and a delegated cgroup v2. It covers configured Python unittest profiles and bounded change sets. Tests can falsify their own outcomes.
-- Semantic continuity uses bounded TypeScript checker witnesses. Ambiguous identities, incomplete project membership and unsupported syntax fall back conservatively.
+- Semantic continuity uses bounded TypeScript checker witnesses, including root project selectors, named defaults, unique local alias changes and explicit one-hop re-exports. Nested projects, inherited configurations, wildcard and multi-hop re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
 - Attribution separates recorded events, explicit unverified reports and time overlap. It cannot establish the author of every edit.
 - Copilot CLI, Cline and Cursor adapters have fixture coverage. Real delivery remains unverified. Roo Code and Aider use explicit generic reports.
 - Maintenance validates supported sidecars and refuses unknown or active writers. Older Parallax hosts must be closed before maintenance. Hook authorization and machine paths are excluded from copies.

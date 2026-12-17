@@ -18,9 +18,11 @@ The local candidate is built and tested within the scopes below. Full release ac
 
 ## Candidate and installation
 
-The local artifact is `artifacts/final-acceptance/release-20261218-verified/parallax-chronicle.vsix`. Its SHA-256 is `07d39cb6716bb5d55e0a284b44121a981c6214e78787eaa776b97756b55e0782`. The package contains 195 entries, 188 matching runtime files and no forbidden entries. Install through **Extensions: Install from VSIX** in VS Code. The hosted workflow also uploads inspected VSIX artifacts.
+The local artifact is `artifacts/final-acceptance/semantic-20261218/parallax-chronicle-semantic.vsix`. Its SHA-256 is `a78c0eec5da473d583f11f12af25cb67723612919078f0f5759a3089fd3fdcc2`. The package contains 196 entries, 189 matching runtime files and no forbidden entries. Install through **Extensions: Install from VSIX** in VS Code. The hosted workflow also uploads inspected VSIX artifacts.
 
 ## Verification
+
+The current candidate expands bounded historical TypeScript project membership, named default imports, explicit one-hop re-exports, unique alias transitions and guarded default-declaration recovery. Build, lint, type checking, targeted tests, package inspection and Windows installed-VSIX acceptance passed. The hosted result below covers the preceding source revision.
 
 - Hosted CI passed Windows and Linux build, lint, type checks, unit tests, development-host integration, installed VSIX acceptance, package inspection and dependency audit. Windows reported 651 passing and 6 pending. Linux reported 644 passing and 13 pending. The [run artifacts](https://github.com/Parag-098/Parallax/actions/runs/50148553200) contain separate platform VSIX packages and inventories.
 - Windows build, lint and type checks passed. The full instrumented suite reported 649 passing and 8 pending. Core-only c8 coverage was 95.98% lines and statements, 95.09% functions and 80.52% branches.
@@ -34,6 +36,6 @@ The local artifact is `artifacts/final-acceptance/release-20261218-verified/para
 
 The [regression walkthrough](docs/demos/regression-workflow.md) records manual task boundaries, executes real verification, previews and applies selective recovery, and checks preservation of unrelated edits. The isolated Linux option tests interacting changes with a delegated cgroup. Other runnable demos cover lost code, recovery safety, parallel workspaces, Black Box observations and development memory. Black Box hook and diagnostic demo inputs are simulated.
 
-Causal execution is limited to configured Python unittest profiles on supported Linux x86-64 hosts with Bubblewrap and a delegated cgroup. Semantic identity remains bounded and conservative. Attribution cannot establish authorship from timing. Portable sidecar archives do not include every sidecar. See [known limitations](KNOWN_LIMITATIONS.md) for exact constraints.
+Causal execution is limited to configured Python unittest profiles on supported Linux x86-64 hosts with Bubblewrap and a delegated cgroup. Semantic identity remains bounded and conservative, with nested projects, inherited configurations and multi-hop re-exports unsupported. Attribution cannot establish authorship from timing. Portable sidecar archives do not include every sidecar. See [known limitations](KNOWN_LIMITATIONS.md) for exact constraints.
 
 The [test matrix](TEST_MATRIX.md), [release acceptance](RELEASE_ACCEPTANCE.md) and [task inventory](TASKS.md) contain the detailed evidence. The local logs and SBOM are under the final candidate directory, with earlier evidence in the accepted candidate directory. The package scan found no matching credential patterns.

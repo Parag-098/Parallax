@@ -9,7 +9,7 @@ export interface SemanticRenameSelection {
 }
 
 /** Build identifier-only recovery choices from verified historical binding evidence.
- * Explicit import aliases keep consumer references unchanged. Unsupported uses
+ * Explicit import aliases and default imports keep consumer references unchanged. Unsupported uses
  * suppress the entire choice. The resulting files still require three-way preview.
  */
 export function semanticRenameRecoverySelections(current:Record<string,string>,historical:Record<string,string>,target:string):SemanticRenameSelection[]{
@@ -47,9 +47,12 @@ export function semanticRenameRecoverySelections(current:Record<string,string>,h
   };
   visit(source);
   if(unsafe||!declaration)continue;
+  const parent=declaration.parent;
+  const defaultExport=(ts.isFunctionDeclaration(parent)||ts.isClassDeclaration(parent))&&
+   !!ts.getModifiers(parent)?.some(modifier=>modifier.kind===ts.SyntaxKind.DefaultKeyword);
   add(target,declaration,source);
   const seen=new Set<string>();
-  // Reject namespace, re-export and dynamic uses and require every named use
+  // Reject namespace, re-export and dynamic uses and require every named or default use
   // of this export to have the same verified explicit alias at both endpoints.
   const scan=(files:Record<string,string>,name:string,old:boolean):boolean=>{
    const resolve=old?pastResolver:resolver;
@@ -63,8 +66,18 @@ export function semanticRenameRecoverySelections(current:Record<string,string>,h
       if(r.incomplete){ok=false;return;}
       if(r.path===target){
        const clause=node.importClause,bindings=clause?.namedBindings;
-       if(!clause||clause.name||!bindings||!ts.isNamedImports(bindings)){ok=false;return;}
-       for(const spec of bindings.elements){
+       if(!clause||bindings&&!ts.isNamedImports(bindings)||!clause.name&&!bindings){ok=false;return;}
+       if(clause.name){
+        if(!defaultExport){ok=false;return;}
+        const local=clause.name,line=sf.getLineAndCharacterOfPosition(local.getStart(sf)).line+1;
+        const match=group.find(e=>e.consumer===file&&e.localName===local.text&&
+         (old?e.afterImportLine:e.beforeImportLine)===line&&
+         (old?e.afterConsumerHash:e.beforeConsumerHash)===hashContent(text));
+        const id=(old?'old:':'new:')+JSON.stringify([file,local.text]);
+        if(!match||seen.has(id)){ok=false;return;}
+        seen.add(id);
+       }
+       if(bindings)for(const spec of bindings.elements){
         const imported=spec.propertyName??spec.name;if(imported.text!==name)continue;
         const line=sf.getLineAndCharacterOfPosition(spec.name.getStart(sf)).line+1;
         const match=group.find(e=>e.consumer===file&&e.localName===spec.name.text&&

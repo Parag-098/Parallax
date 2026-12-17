@@ -3,6 +3,7 @@ import * as ts from 'typescript';
 import { createHash } from 'crypto';
 import { SemanticBindingAnalysis, SemanticBindingEvidence } from './changeImpactTypes';
 import { HISTORICAL_TS_CONFIG, historicalTsResolver } from './historicalTsResolution';
+import { historicalTsProject } from './historicalTsProject';
 
 const ROOT='/parallax-history';
 const SOURCE=/\.(?:ts|tsx|js|jsx)$/i;
@@ -16,11 +17,10 @@ const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
  const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG.test(name));
- // A single implicit TypeScript project is supported. JavaScript inclusion,
- // nested projects and default output exclusions require separate membership
- // rules, so withhold evidence when they could change the root set.
+ // One root TypeScript project is supported. Nested projects, JavaScript
+ // inclusion and output-directory rules remain outside the bounded model.
  const configs=entries.filter(([name])=>HISTORICAL_TS_CONFIG.test(name));
- if(configs.length>1||configs.some(([name])=>name.toLowerCase()!=='tsconfig.json')||
+ if(configs.length>1||configs.some(([name])=>name!=='tsconfig.json')||
   entries.some(([name])=>/\.(?:js|jsx)$/i.test(name)||name.split('/').some(part=>part.startsWith('.')||/^(?:node_modules|bower_components|jspm_packages)$/i.test(part))))return undefined;
  if(configs.length){
   const parsed=ts.parseConfigFileTextToJson('tsconfig.json',configs[0]![1]);
@@ -30,7 +30,8 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  if(!SOURCE.test(target)||!Object.hasOwn(files,target)||entries.length>MAX_FILES||
   entries.reduce((sum,[,text])=>sum+Buffer.byteLength(text),0)>MAX_BYTES||
   entries.some(([name])=>name.includes('\\')||name.includes('\0')||path.posix.isAbsolute(name)||path.posix.normalize(name)!==name||name.startsWith('../')))return undefined;
- const resolver=historicalTsResolver(files);if(resolver.incomplete)return undefined;
+ const project=historicalTsProject(files);if(!project)return undefined;
+ const resolver=historicalTsResolver(project.resolutionFiles);if(resolver.incomplete)return undefined;
  const sources=new Map(entries.filter(([name])=>SOURCE.test(name)).map(([name,text])=>[ROOT+'/'+name,text]));
  const dirs=new Set<string>([ROOT,'/']);
  for(const name of sources.keys()){let dir=path.posix.dirname(name);while(!dirs.has(dir)){dirs.add(dir);dir=path.posix.dirname(dir);}}
@@ -49,7 +50,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  const options:ts.CompilerOptions={noLib:true,noEmit:true,allowJs:true,checkJs:false,skipLibCheck:true,
   target:ts.ScriptTarget.Latest,module:ts.ModuleKind.CommonJS,moduleResolution:ts.ModuleResolutionKind.Node10,jsx:ts.JsxEmit.Preserve};
  try{
-  const program=ts.createProgram([...sources.keys()],options,host),checker=program.getTypeChecker();
+  const program=ts.createProgram(project.rootFiles.map(name=>ROOT+'/'+name),options,host),checker=program.getTypeChecker();
   const source=program.getSourceFile(ROOT+'/'+target),module=source&&checker.getSymbolAtLocation(source);
   if(!source||!module||program.getSyntacticDiagnostics(source).length)return undefined;
   const targetHash=digest(source.text);
@@ -67,7 +68,9 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
    else if(ts.isEnumDeclaration(node)){kind='enum';name=node.name;}
    else if(ts.isVariableDeclaration(node)&&ts.isVariableDeclarationList(node.parent)&&ts.isVariableStatement(node.parent.parent)&&
     node.parent.parent.parent===source){kind='variable';name=node.name;prefix=String(node.parent.flags&ts.NodeFlags.BlockScoped)+':';}
-   if(!kind||!name||!ts.isIdentifier(name)||name.text!==symbol.name||symbol.name==='default'){incomplete=true;continue;}
+   const namedDefault=symbol.name==='default'&&(ts.isFunctionDeclaration(node)||ts.isClassDeclaration(node))&&
+    !!ts.getModifiers(node)?.some(modifier=>modifier.kind===ts.SyntaxKind.DefaultKeyword);
+   if(!kind||!name||!ts.isIdentifier(name)||(!namedDefault&&name.text!==symbol.name)){incomplete=true;continue;}
    const start=node.getStart(source),nameStart=name.getStart(source),text=source.text;
    const fingerprint=createHash('sha256').update(JSON.stringify([prefix,text.slice(start,nameStart),text.slice(name.end,node.end)])).digest('hex');
    const position=source.getLineAndCharacterOfPosition(nameStart);
@@ -76,43 +79,85 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
    const bodyFingerprint=ts.isFunctionDeclaration(node)&&node.body&&node.body.statements.length>0?
     digest(node.body.getText(source)):undefined;
    if(bodyFingerprint)bodyCounts.set(bodyFingerprint,(bodyCounts.get(bodyFingerprint)??0)+1);
-   exports.set(resolved,{name:symbol.name,kind,fingerprint,bodyFingerprint,line:position.line+1,column:position.character+1,contentHash:targetHash});
+   exports.set(resolved,{name:name.text,kind,fingerprint,bodyFingerprint,line:position.line+1,column:position.character+1,contentHash:targetHash});
   }
   for(const declaration of exports.values()){
    if(declaration.bodyFingerprint&&bodyCounts.get(declaration.bodyFingerprint)!==1)delete declaration.bodyFingerprint;
   }
   const items=new Map<string,Binding>(),ambiguous=new Set<string>();let visited=0;
+  const barrels=new Map<string,Map<string,{symbol:ts.Symbol;typeOnly:boolean}>|undefined>();
+  const explicitBarrel=(name:string):Map<string,{symbol:ts.Symbol;typeOnly:boolean}>|undefined=>{
+   if(barrels.has(name))return barrels.get(name);
+   const file=program.getSourceFile(ROOT+'/'+name);
+   if(!file||program.getSyntacticDiagnostics(file).length){barrels.set(name,undefined);return undefined;}
+   const result=new Map<string,{symbol:ts.Symbol;typeOnly:boolean}>();
+   const conflicts=program.getSemanticDiagnostics(file).filter(d=>[2300,2305,2308,2323,2459,2484,2498].includes(d.code));
+   for(const statement of file.statements){
+    if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
+    if(!ts.isExportDeclaration(statement)||!statement.moduleSpecifier)continue;
+    if(!statement.exportClause||!ts.isNamedExports(statement.exportClause)||!ts.isStringLiteral(statement.moduleSpecifier)){
+     barrels.set(name,undefined);return undefined;
+    }
+    const resolved=resolver.resolve(name,statement.moduleSpecifier.text);
+    if(resolved.path!==target)continue;
+    for(const specifier of statement.exportClause.elements){
+     if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
+     const start=specifier.getStart(file),end=specifier.end,symbol=checker.getSymbolAtLocation(specifier.name);
+     if(!symbol||result.has(specifier.name.text)||conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
+      barrels.set(name,undefined);return undefined;
+     }
+     result.set(specifier.name.text,{symbol:canonical(symbol),typeOnly:statement.isTypeOnly||specifier.isTypeOnly});
+    }
+   }
+   barrels.set(name,result);return result;
+  };
   for(const file of program.getSourceFiles()){
    if(!sources.has(normalize(file.fileName)))continue;
    if(program.getSyntacticDiagnostics(file).length){incomplete=true;continue;}
    const consumer=file.fileName.slice(ROOT.length+1);
    let consumerHash:string|undefined;
    let conflicts:readonly ts.Diagnostic[]|undefined;
+   type ImportedName={name:ts.Identifier;declaration:ts.Node;typeOnly:boolean};
+   const importedNames=(clause:ts.ImportClause):ImportedName[]=>{
+    const names:ImportedName[]=[];
+    if(clause.name)names.push({name:clause.name,declaration:clause,typeOnly:clause.isTypeOnly});
+    const bindings=clause.namedBindings;
+    if(bindings&&ts.isNamedImports(bindings))for(const item of bindings.elements)
+     names.push({name:item.name,declaration:item,typeOnly:clause.isTypeOnly||item.isTypeOnly});
+    if(bindings&&ts.isNamespaceImport(bindings))names.push({name:bindings.name,declaration:bindings,typeOnly:clause.isTypeOnly});
+    return names;
+   };
    const localCounts=new Map<string,number>();
-   for(const statement of file.statements)if(ts.isImportDeclaration(statement)&&statement.importClause?.namedBindings&&ts.isNamedImports(statement.importClause.namedBindings))
-    for(const specifier of statement.importClause.namedBindings.elements)localCounts.set(specifier.name.text,(localCounts.get(specifier.name.text)??0)+1);
+   for(const statement of file.statements)if(ts.isImportDeclaration(statement)&&statement.importClause)
+    for(const item of importedNames(statement.importClause))localCounts.set(item.name.text,(localCounts.get(item.name.text)??0)+1);
    for(const statement of file.statements){
     if(++visited>MAX_ITEMS)return undefined;
-    if(!ts.isImportDeclaration(statement)||!statement.importClause?.namedBindings||
-     !ts.isNamedImports(statement.importClause.namedBindings)||!ts.isStringLiteral(statement.moduleSpecifier))continue;
+    if(!ts.isImportDeclaration(statement)||!statement.importClause||!ts.isStringLiteral(statement.moduleSpecifier))continue;
     const resolvedImport=resolver.resolve(consumer,statement.moduleSpecifier.text);
     incomplete||=resolvedImport.incomplete;
-    if(resolvedImport.path!==target)continue;
-    for(const specifier of statement.importClause.namedBindings.elements){
+    if(!resolvedImport.path)continue;
+    for(const specifier of importedNames(statement.importClause)){
+     // Namespace imports do not identify one exported declaration.
+     if(ts.isNamespaceImport(specifier.declaration))continue;
      if(++visited>MAX_ITEMS)return undefined;
-     if(localCounts.get(specifier.name.text)!==1){incomplete=true;continue;}
      const symbol=checker.getSymbolAtLocation(specifier.name);
+     if(!symbol){if(resolvedImport.path===target)incomplete=true;continue;}
+     const resolvedSymbol=canonical(symbol),declaration=exports.get(resolvedSymbol);if(!declaration)continue;
      // A duplicate local declaration can leave the checker holding an alias
      // symbol even though the import conflicts with another declaration.
      conflicts??=program.getSemanticDiagnostics(file).filter(d=>[2300,2440,2395,2451,2484].includes(d.code));
      const start=specifier.name.getStart(file),end=specifier.name.end;
-     if(!symbol||symbol.declarations?.length!==1||symbol.declarations[0]!==specifier||
+     if(localCounts.get(specifier.name.text)!==1||symbol.declarations?.length!==1||symbol.declarations[0]!==specifier.declaration||
       conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
       incomplete=true;continue;
      }
-     const declaration=exports.get(canonical(symbol));if(!declaration)continue;
+     if(resolvedImport.path!==target){
+      const imported=ts.isImportSpecifier(specifier.declaration)?(specifier.declaration.propertyName??specifier.declaration.name).text:'default';
+      const reexport=explicitBarrel(resolvedImport.path)?.get(imported);
+      if(!reexport||reexport.symbol!==resolvedSymbol||reexport.typeOnly&&!specifier.typeOnly){incomplete=true;continue;}
+     }
      const position=file.getLineAndCharacterOfPosition(specifier.name.getStart(file));
-     const binding={consumer,consumerHash:consumerHash??=digest(file.text),localName:specifier.name.text,typeOnly:!!(statement.importClause.isTypeOnly||specifier.isTypeOnly),line:position.line+1,declaration};
+     const binding={consumer,consumerHash:consumerHash??=digest(file.text),localName:specifier.name.text,typeOnly:specifier.typeOnly,line:position.line+1,declaration};
      const id=key(binding);if(ambiguous.has(id))continue;
      if(items.has(id)){incomplete=true;items.delete(id);ambiguous.add(id);continue;}
      if(items.size>=MAX_BINDINGS)return undefined;
@@ -124,7 +169,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  }catch{return undefined;}
 }
 
-/** Compare checker-resolved named imports at two endpoints. This is evidence of
+/** Compare checker-resolved imports at two endpoints. This is evidence of
  * binding continuity, and cannot establish unique semantic identity. */
 export function historicalSemanticBindings(before:Record<string,string>,after:Record<string,string>,target:string):SemanticBindingAnalysis{
  const a=bindings(before,target),b=bindings(after,target);if(!a||!b)return unavailable();
@@ -166,15 +211,15 @@ export interface SemanticHistoryLineage {
  /** One evidence basis per adjacent endpoint. Same-body is a weaker candidate. */
  basis:SemanticContinuityBasis[];
  versions:{sequence:number;path:string;name:string;line:number;column:number;contentHash:string}[];
- /** Named imports with the same consumer path, local name and type-only status at every endpoint. */
- witnesses:{consumer:string;localName:string;typeOnly:boolean;contentHashes:string[];lines:number[]}[];
+ /** Consumer paths and type-only status stay stable; localNames records each endpoint alias. */
+ witnesses:{consumer:string;localName:string;localNames:string[];typeOnly:boolean;contentHashes:string[];lines:number[]}[];
 }
 export interface SemanticHistoryResult {
  status:'bounded'|'incomplete'|'unavailable';
  lineages:SemanticHistoryLineage[];
 }
 
-/** Trace compiler-resolved named imports through up to six recorded project states.
+/** Trace compiler-resolved imports through up to six recorded project states.
  * This is continuity evidence, not proof of identity. Moving or renaming a
  * declaration requires identical text after removing its declared name. A stable
  * consumer binding must resolve at every endpoint; conflicting mappings are withheld.
@@ -198,27 +243,43 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   if(x.kind==='function'&&x.bodyFingerprint&&x.bodyFingerprint===y.bodyFingerprint)return 'same-body';
   return undefined;
  };
- // Check all common anchors in each adjacent pair before carrying any lineage
- // forward. A many-to-one or one-to-many binding is ambiguous even if one
- // individual witness appears stable.
- const pairs:{forward:Map<string,Set<string>>;reverse:Map<string,Set<string>>;valid:Set<string>}[]=[];
+ // Prefer the same local import name. A changed alias is accepted only when
+ // the remaining checker-resolved declaration has a unique match in both directions.
+ const pairs:{forward:Map<string,Set<string>>;reverse:Map<string,Set<string>>;matches:Map<Binding,Binding>}[]=[];
  for(let i=1;i<maps.length;i++){
-  const forward=new Map<string,Set<string>>(),reverse=new Map<string,Set<string>>(),valid=new Set<string>();
-  for(const [anchor,a] of maps[i-1]!){
-   const b=maps[i]!.get(anchor);if(!b)continue;
+  const forward=new Map<string,Set<string>>(),reverse=new Map<string,Set<string>>(),matches=new Map<Binding,Binding>();
+  const left=maps[i-1]!,right=maps[i]!;
+  const edge=(a:Binding,b:Binding)=>{
    const x=declarationId(a),y=declarationId(b);
    const f=forward.get(x)??new Set<string>();f.add(y);forward.set(x,f);
    const r=reverse.get(y)??new Set<string>();r.add(x);reverse.set(y,r);
-   if(evidenceBasis(a,b,i))valid.add(anchor);else incomplete=true;
+  };
+  const record=(a:Binding,b:Binding)=>{
+   edge(a,b);if(evidenceBasis(a,b,i))matches.set(a,b);else incomplete=true;
+  };
+  for(const [anchor,a] of left){const b=right.get(anchor);if(b)record(a,b);}
+  const unmatchedLeft=[...left].filter(([anchor])=>!right.has(anchor)).map(([,binding])=>binding);
+  const unmatchedRight=[...right].filter(([anchor])=>!left.has(anchor)).map(([,binding])=>binding);
+  const candidates=new Map<Binding,Binding[]>(),reverseCounts=new Map<Binding,number>();
+  for(const a of unmatchedLeft)for(const b of unmatchedRight){
+   if(a.consumer!==b.consumer||a.typeOnly!==b.typeOnly||!evidenceBasis(a,b,i))continue;
+   // Ambiguous candidates still contribute edges, so a stable alias cannot
+   // conceal a competing declaration mapping.
+   edge(a,b);
+   const list=candidates.get(a)??[];list.push(b);candidates.set(a,list);reverseCounts.set(b,(reverseCounts.get(b)??0)+1);
   }
-  pairs.push({forward,reverse,valid});
+  for(const [a,list] of candidates){
+   if(list.length!==1||reverseCounts.get(list[0]!)!==1){incomplete=true;continue;}
+   record(a,list[0]!);
+  }
+  pairs.push({forward,reverse,matches});
  }
  const groups=new Map<string,SemanticHistoryLineage>();
- for(const [anchor,first] of maps[0]!){
+ for(const first of maps[0]!.values()){
   const chain=[first];let accepted=true;
   for(let i=1;i<maps.length;i++){
-   const previous=chain[i-1]!,next=maps[i]!.get(anchor),pair=pairs[i-1]!;
-   if(!next||!pair.valid.has(anchor)){accepted=false;break;}
+   const previous=chain[i-1]!,pair=pairs[i-1]!,next=pair.matches.get(previous);
+   if(!next){accepted=false;break;}
    if(pair.forward.get(declarationId(previous))?.size!==1||pair.reverse.get(declarationId(next))?.size!==1){
     incomplete=true;accepted=false;break;
    }
@@ -227,7 +288,7 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   if(!accepted)continue;
   const id=declarationId(first);
   const witness={consumer:first.consumer,localName:first.localName,typeOnly:first.typeOnly,
-   contentHashes:chain.map(b=>b.consumerHash),lines:chain.map(b=>b.line)};
+   localNames:chain.map(b=>b.localName),contentHashes:chain.map(b=>b.consumerHash),lines:chain.map(b=>b.line)};
   const existing=groups.get(id);
   if(existing){existing.witnesses.push(witness);continue;}
   groups.set(id,{kind:first.declaration.kind,basis:chain.slice(1).map((b,i)=>evidenceBasis(chain[i]!,b,i+1)!),versions:chain.map((b,i)=>({sequence:endpoints[i]!.sequence,

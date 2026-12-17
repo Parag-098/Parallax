@@ -80,12 +80,26 @@ describe('bounded semantic symbol lineage',()=>{
   assert.equal(result.status,'incomplete');
   assert.deepEqual(result.lineages,[]);
  });
- it('requires a stable named consumer at every endpoint',()=>{
+ it('follows a unique changed local alias across endpoints',()=>{
   const a=endpoint(1,'src/a.ts','export const value = 1;','value');
   const b=endpoint(2,'src/a.ts','export const value = 2;','value');
   const c={...b,sequence:3,files:{...b.files,'src/use.ts':"import { value as different } from './a';"}};
   assert.equal(historicalSemanticLineages([a,b]).lineages.length,1);
-  assert.deepEqual(historicalSemanticLineages([a,b,c]).lineages,[]);
+  const result=historicalSemanticLineages([a,b,c]);
+  assert.deepEqual(result.lineages[0]?.witnesses[0]?.localNames,['run','run','different']);
+ });
+ it('withholds ambiguous changed aliases in the same consumer',()=>{
+  const source='export function value() { return 1; }';
+  const a={sequence:1,target:'core.ts',files:{'core.ts':source,'use.ts':"import { value as a, value as b } from './core';"}};
+  const b={sequence:2,target:'core.ts',files:{'core.ts':source,'use.ts':"import { value as c, value as d } from './core';"}};
+  const result=historicalSemanticLineages([a,b]);assert.equal(result.status,'incomplete');assert.deepEqual(result.lineages,[]);
+ });
+ it('withholds stable aliases when other aliases imply conflicting declarations',()=>{
+  const a={sequence:1,target:'core.ts',files:{'core.ts':'export function foo(){return 1}',
+   'use.ts':"import { foo as a, foo as b, foo as d } from './core';"}};
+  const b={sequence:2,target:'core.ts',files:{'core.ts':'export function bar(){return 1} export function baz(){return 1}',
+   'use.ts':"import { bar as a, baz as c } from './core';"}};
+  const result=historicalSemanticLineages([a,b]);assert.equal(result.status,'incomplete');assert.deepEqual(result.lineages,[]);
  });
  it('withholds moves or renames with changed declaration bodies',()=>{
   const a=endpoint(1,'src/a.ts','export const value = 1;','value');
@@ -108,6 +122,6 @@ describe('bounded semantic symbol lineage',()=>{
   const a=endpoint(1,'src/a.ts','export const value = 1;','value'),b={...a,sequence:2};
   assert.equal(historicalSemanticLineages([b,a]).status,'unavailable');
   assert.equal(historicalSemanticLineages([a,b],()=>true).status,'unavailable');
-  assert.equal(historicalSemanticLineages([a,{...b,files:{...b.files,'tsconfig.json':'{"exclude":["src/use.ts"]}'}}]).status,'unavailable');
+  assert.deepEqual(historicalSemanticLineages([a,{...b,files:{...b.files,'tsconfig.json':'{"exclude":["src/use.ts"]}'}}]).lineages,[]);
  });
 });

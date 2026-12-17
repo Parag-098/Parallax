@@ -1,5 +1,9 @@
 # Current release assessment
 
+## Semantic candidate - 2026-12-18
+
+The current unpublished candidate expands bounded historical TypeScript project membership, named default imports, explicit one-hop re-exports, unique alias transitions and guarded default-declaration recovery. Build, lint, type checking, targeted tests, package inspection and installed Windows VSIX acceptance passed. The package has 196 entries and 189 matching runtime files. Its SHA-256 is `a78c0eec5da473d583f11f12af25cb67723612919078f0f5759a3089fd3fdcc2`. The hosted CI evidence in FINAL_STATUS.md covers the preceding source revision. Full directive acceptance remains open.
+
 Full release acceptance remains open. The accepted local candidate and exact verification results are recorded in [FINAL_STATUS.md](FINAL_STATUS.md). Windows, Linux and WSL2 are the mandatory platforms. macOS is outside the current release scope.
 
 The dated records below preserve earlier verification history. The 40-criterion table reflects the current implementation and remaining gaps.

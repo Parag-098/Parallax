@@ -546,7 +546,7 @@ async function showHistoricalChangeImpact(history:HistoryStore,sessionId:string,
      detail:`Resolved import ${binding.localName} in ${binding.consumer}`,file,sequence:before,line:binding.before.line},
     {label:`${binding.before.name} → ${binding.after.name}`,description:binding.relation==='rename-candidate'?'Rename candidate · after':'Binding continuity · after',
      detail:`Resolved import ${binding.localName} in ${binding.consumer}`,file,sequence:after,line:binding.after.line},
-    {label:binding.localName,description:`Consumer · ${binding.consumer}:${binding.afterImportLine}`,detail:'Resolved named import at the later endpoint',
+    {label:binding.localName,description:`Consumer · ${binding.consumer}:${binding.afterImportLine}`,detail:'Resolved import at the later endpoint',
      file:binding.consumer,sequence:after,line:binding.afterImportLine},
    ]),
    ...result.dependents.map(item=>({label:item.path,description:`Import distance ${item.distance}`,detail:`Via ${item.via}`,file:item.path,sequence:after})),
@@ -706,7 +706,7 @@ async function showSemanticSymbolHistory():Promise<void>{
   const lineage=await pickCurrentHistoryItems(result.lineages.map(item=>({
    label:`${item.versions[0]!.name} · ${item.kind}`,
    description:item.versions.map(v=>`#${v.sequence} ${v.name}`).join(' → '),
-   detail:item.versions[0]!.path+' · '+item.witnesses.length+' stable named-import witness(es) · '+result.status+' · '+item.basis.join(', '),item})),
+   detail:item.versions[0]!.path+' · '+item.witnesses.length+' stable import witness(es) · '+result.status+' · '+item.basis.join(', '),item})),
    {title:'Semantic symbol continuity',placeHolder:'Continuity evidence can be incomplete and does not prove runtime identity',matchOnDescription:true},current);
   if(!lineage?.length||!current())return;
   const version=await pickCurrentHistoryItems(lineage[0]!.item.versions.map(v=>({label:`#${v.sequence} · ${v.name}`,description:v.path,version:v})),

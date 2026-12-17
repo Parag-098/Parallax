@@ -15,12 +15,12 @@ describe('historical semantic binding evidence',()=>{
   ];
   for(const extra of cases)assert.equal(historicalSemanticBindings({...before,...extra},{...after,...extra},'core.ts').status,'unavailable');
  });
- it('withholds consumers excluded by unsupported project selectors',()=>{
+ it('withholds consumers excluded by project selectors',()=>{
   const before={'tsconfig.json':'{"exclude":["use.ts"]}','core.ts':'export function oldName() { return 1; }',
    'use.ts':"import { oldName as run } from './core';"};
   const after={...before,'core.ts':'export function newName() { return 1; }','use.ts':"import { newName as run } from './core';"};
   const result=historicalSemanticBindings(before,after,'core.ts');
-  assert.equal(result.status,'unavailable');assert.deepEqual(result.entries,[]);
+  assert.equal(result.status,'bounded');assert.deepEqual(result.entries,[]);
  });
  it('links a rename only through a resolved stable consumer binding and exact declaration text',async()=>{
   const beforeFiles={'src/core.ts':'export function oldName() { return 1; }',
@@ -48,13 +48,13 @@ describe('historical semantic binding evidence',()=>{
   assert.equal(historicalSemanticBindings({...before,'tsconfig.json':'{"extends":"./other"}'},before,'core.ts').status,'unavailable');
   assert.equal(historicalSemanticBindings({...before,...Object.fromEntries(Array.from({length:75},(_,i)=>[`x${i}.ts`,'']))},before,'core.ts').status,'unavailable');
  });
- it('withholds ambiguous local names and indirect re-export bindings',()=>{
+ it('withholds ambiguous local names and resolves an explicit re-export',()=>{
   const core='export function value() {}';
   const files={'core.ts':core,'other.ts':'export function value() {}','barrel.ts':"export { value } from './core';",
    'use.ts':"import { value as local } from './core'; import { value as local } from './other';",
    'indirect.ts':"import { value } from './barrel';"};
   const result=historicalSemanticBindings(files,{...files,'core.ts':'export function value() { return 1; }'},'core.ts');
-  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries.map(entry=>entry.consumer),['indirect.ts']);
  });
  it('withholds imports that conflict with a local declaration at either endpoint',()=>{
   const before={'core.ts':'export function oldName() { return 1; }',

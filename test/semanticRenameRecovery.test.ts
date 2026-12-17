@@ -26,6 +26,13 @@ describe('semantic rename recovery selections',()=>{
    }else assert.deepEqual(semanticRenameRecoverySelections(a,b,'src/core.ts'),[],extra);
   }
  });
+ it('renames a named default declaration without changing verified default consumers',()=>{
+  const a={'core.ts':'export default function newer() { return 1; }','use.ts':"import run from './core'; run();"};
+  const h={'core.ts':'export default function older() { return 1; }','use.ts':a['use.ts']};
+  const choices=semanticRenameRecoverySelections(a,h,'core.ts');assert.equal(choices.length,1);
+  assert.deepEqual(choices[0]?.files,[{path:'core.ts',base:a['core.ts'],desired:h['core.ts']}]);
+  assert.deepEqual(semanticRenameRecoverySelections({...a,'use.ts':"import run from './core'; const run=1;"},h,'core.ts'),[]);
+ });
  it('does not offer changed bodies or incomplete binding evidence',()=>{
   assert.deepEqual(semanticRenameRecoverySelections({...current,'src/consumer.mts':"import { newer } from './core.js';"},historical,'src/core.ts'),[]);
   assert.deepEqual(semanticRenameRecoverySelections(current,{...historical,'src/core.ts':'export function older() { return 2; }'},'src/core.ts'),[]);

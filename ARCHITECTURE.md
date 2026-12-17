@@ -1,5 +1,7 @@
 # Parallax Architecture
 
+Historical semantic analysis uses TypeScript configuration matching against a virtual inventory of recorded files. A single root project may specify `files`, `include` and `exclude`. Named default function and class imports can supply bounded continuity evidence. No live filesystem or package resolution is added. See [semantic symbol lineage](docs/features/semantic-symbol-lineage.md).
+
 ## Recent local workflows
 
 Historical impact analysis can compare bounded TypeScript checker bindings across recorded endpoints. Results retain source and consumer provenance and remain continuity or rename candidates. Unsupported resolution and ambiguous declarations are excluded. See [change impact](docs/features/change-impact.md).
