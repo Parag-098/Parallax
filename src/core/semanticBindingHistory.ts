@@ -8,6 +8,7 @@ import { historicalTsProject } from './historicalTsProject';
 const ROOT='/parallax-history';
 const SOURCE=/\.(?:ts|tsx|js|jsx)$/i;
 const MAX_FILES=75,MAX_BYTES=1024*1024,MAX_ITEMS=100000,MAX_BINDINGS=200;
+const MAX_REEXPORT_HOPS=4;
 type Declaration={name:string;kind:string;fingerprint:string;bodyFingerprint?:string;line:number;column:number;contentHash:string};
 type Binding={consumer:string;consumerHash:string;localName:string;typeOnly:boolean;line:number;declaration:Declaration};
 const digest=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
@@ -55,7 +56,8 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
   if(!source||!module||program.getSyntacticDiagnostics(source).length)return undefined;
   const targetHash=digest(source.text);
   const canonical=(symbol:ts.Symbol)=>checker.getExportSymbolOfSymbol(symbol.flags&ts.SymbolFlags.Alias?checker.getAliasedSymbol(symbol):symbol);
-  const exports=new Map<ts.Symbol,Declaration>();const bodyCounts=new Map<string,number>();let incomplete=false;
+  const exports=new Map<ts.Symbol,Declaration>();const targetNames=new Map<string,{symbol:ts.Symbol;typeOnly:boolean}>();
+  const bodyCounts=new Map<string,number>();let incomplete=false;
   for(const symbol of checker.getExportsOfModule(module)){
    const resolved=canonical(symbol),declarations=resolved.declarations??[];
    if(declarations.length!==1||declarations[0]!.getSourceFile()!==source){incomplete=true;continue;}
@@ -80,17 +82,21 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
     digest(node.body.getText(source)):undefined;
    if(bodyFingerprint)bodyCounts.set(bodyFingerprint,(bodyCounts.get(bodyFingerprint)??0)+1);
    exports.set(resolved,{name:name.text,kind,fingerprint,bodyFingerprint,line:position.line+1,column:position.character+1,contentHash:targetHash});
+   // The declaration can be a value-bearing class even when its exported
+   // alias is restricted by "export type" or an inline "type" modifier.
+   targetNames.set(symbol.name,{symbol:resolved,typeOnly:!!symbol.declarations?.some(ts.isTypeOnlyExportDeclaration)});
   }
   for(const declaration of exports.values()){
    if(declaration.bodyFingerprint&&bodyCounts.get(declaration.bodyFingerprint)!==1)delete declaration.bodyFingerprint;
   }
   const items=new Map<string,Binding>(),ambiguous=new Set<string>();let visited=0;
-  const barrels=new Map<string,Map<string,{symbol:ts.Symbol;typeOnly:boolean}>|undefined>();
-  const explicitBarrel=(name:string):Map<string,{symbol:ts.Symbol;typeOnly:boolean}>|undefined=>{
+  type Reexport={symbol:ts.Symbol;typeOnly:boolean;path?:string;name:string};
+  const barrels=new Map<string,Map<string,Reexport>|undefined>();
+  const explicitBarrel=(name:string):Map<string,Reexport>|undefined=>{
    if(barrels.has(name))return barrels.get(name);
    const file=program.getSourceFile(ROOT+'/'+name);
    if(!file||program.getSyntacticDiagnostics(file).length){barrels.set(name,undefined);return undefined;}
-   const result=new Map<string,{symbol:ts.Symbol;typeOnly:boolean}>();
+   const result=new Map<string,Reexport>();
    const conflicts=program.getSemanticDiagnostics(file).filter(d=>[2300,2305,2308,2323,2459,2484,2498].includes(d.code));
    for(const statement of file.statements){
     if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
@@ -99,17 +105,30 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
      barrels.set(name,undefined);return undefined;
     }
     const resolved=resolver.resolve(name,statement.moduleSpecifier.text);
-    if(resolved.path!==target)continue;
     for(const specifier of statement.exportClause.elements){
      if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
      const start=specifier.getStart(file),end=specifier.end,symbol=checker.getSymbolAtLocation(specifier.name);
      if(!symbol||result.has(specifier.name.text)||conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
       barrels.set(name,undefined);return undefined;
      }
-     result.set(specifier.name.text,{symbol:canonical(symbol),typeOnly:statement.isTypeOnly||specifier.isTypeOnly});
+     result.set(specifier.name.text,{symbol:canonical(symbol),typeOnly:statement.isTypeOnly||specifier.isTypeOnly,
+      path:resolved.path,name:(specifier.propertyName??specifier.name).text});
     }
    }
    barrels.set(name,result);return result;
+  };
+  // Follow only explicit named edges. The checker resolves aliases transitively,
+  // so its final symbol alone cannot establish that intermediate edges were safe.
+  const resolveReexport=(name:string,exported:string,seen:Set<string>,hops:number):{symbol:ts.Symbol;typeOnly:boolean}|undefined=>{
+   if(name===target){
+    return targetNames.get(exported);
+   }
+   if(hops>=MAX_REEXPORT_HOPS||seen.has(name))return undefined;
+   const edge=explicitBarrel(name)?.get(exported);
+   if(!edge?.path)return undefined;
+   const nextSeen=new Set(seen);nextSeen.add(name);
+   const next=resolveReexport(edge.path,edge.name,nextSeen,hops+1);
+   return next&&next.symbol===edge.symbol?{symbol:next.symbol,typeOnly:edge.typeOnly||next.typeOnly}:undefined;
   };
   for(const file of program.getSourceFiles()){
    if(!sources.has(normalize(file.fileName)))continue;
@@ -151,11 +170,9 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
       conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
       incomplete=true;continue;
      }
-     if(resolvedImport.path!==target){
-      const imported=ts.isImportSpecifier(specifier.declaration)?(specifier.declaration.propertyName??specifier.declaration.name).text:'default';
-      const reexport=explicitBarrel(resolvedImport.path)?.get(imported);
-      if(!reexport||reexport.symbol!==resolvedSymbol||reexport.typeOnly&&!specifier.typeOnly){incomplete=true;continue;}
-     }
+     const imported=ts.isImportSpecifier(specifier.declaration)?(specifier.declaration.propertyName??specifier.declaration.name).text:'default';
+     const reexport=resolveReexport(resolvedImport.path,imported,new Set<string>(),0);
+     if(!reexport||reexport.symbol!==resolvedSymbol||reexport.typeOnly&&!specifier.typeOnly){incomplete=true;continue;}
      const position=file.getLineAndCharacterOfPosition(specifier.name.getStart(file));
      const binding={consumer,consumerHash:consumerHash??=digest(file.text),localName:specifier.name.text,typeOnly:specifier.typeOnly,line:position.line+1,declaration};
      const id=key(binding);if(ambiguous.has(id))continue;

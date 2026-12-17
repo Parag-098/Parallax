@@ -66,6 +66,59 @@ describe('historical semantic binding evidence',()=>{
   const oneConflict=historicalSemanticBindings({...before,'use.ts':"import { oldName as run } from './core';"},after,'core.ts');
   assert.deepEqual(oneConflict.entries,[]);
  });
+ it('follows explicit named re-exports across aliases and respects type-only edges',()=>{
+  const before={'core.ts':'export interface Old { value: number }',
+   'inner.ts':"export type { Old as Inner } from './core';",
+   'outer.ts':"export { Inner as Public } from './inner';",
+   'use.ts':"import type { Public as Local } from './outer';"};
+  const after={...before,'core.ts':'export interface New { value: number }',
+   'inner.ts':"export type { New as Inner } from './core';"};
+  const result=historicalSemanticBindings(before,after,'core.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+  assert.equal(result.entries[0]?.consumer,'use.ts');
+  const valueImport={"use.ts":"import { Public as Local } from './outer';"};
+  const invalid=historicalSemanticBindings({...before,...valueImport},{...after,...valueImport},'core.ts');
+  assert.equal(invalid.status,'incomplete');assert.deepEqual(invalid.entries,[]);
+ });
+ it('preserves target-level type-only exports through direct and indirect imports',()=>{
+  for(const declaration of ['export type { Thing };','export { type Thing };']){
+   const files={'core.ts':'class Thing {} '+declaration,
+    'barrel.ts':"export { Thing as Public } from './core';"};
+   for(const [moduleName,name] of [['./core','Thing'],['./barrel','Public']]){
+    const valueImport={...files,'use.ts':"import { "+name+" as Run } from '"+moduleName+"'; new Run();"};
+    const invalid=historicalSemanticBindings(valueImport,valueImport,'core.ts');
+    assert.equal(invalid.status,'incomplete');assert.deepEqual(invalid.entries,[]);
+    for(const prefix of ['import type { ','import { type ']){
+     const typeImport={...files,'use.ts':prefix+name+" as Run } from '"+moduleName+"';"};
+     const valid=historicalSemanticBindings(typeImport,typeImport,'core.ts');
+     assert.equal(valid.entries[0]?.consumer,'use.ts');
+    }
+   }
+  }
+ });
+ it('bounds explicit re-export chains and withholds cycles, wildcards and conflicting exports',()=>{
+  const chain=(name:string):Record<string,string>=>({
+   'core.ts':'export function '+name+'() { return 1; }',
+   'a.ts':"export { "+name+" as a } from './core';",
+   'b.ts':"export { a as b } from './a';",
+   'c.ts':"export { b as c } from './b';",
+   'd.ts':"export { c as d } from './c';",
+   'e.ts':"export { d as e } from './d';",
+   'use.ts':"import { d as run } from './d';"
+  });
+  const before=chain('oldName'),after=chain('newName');
+  assert.equal(historicalSemanticBindings(before,after,'core.ts').entries[0]?.relation,'rename-candidate');
+  const unsupported:Record<string,string>[]=[
+   {'use.ts':"import { e as run } from './e';"},
+   {'b.ts':"export * from './a';"},
+   {'b.ts':"export { c as b } from './c';"},
+   {'b.ts':"export { a as b } from './a'; export { a as b } from './a';"}
+  ];
+  for(const extra of unsupported){
+   const result=historicalSemanticBindings({...before,...extra},{...after,...extra},'core.ts');
+   assert.deepEqual(result.entries,[]);
+  }
+ });
  it('does not treat directory index fallback as a resolved historical binding',()=>{
   const before={'pkg/index.ts':'export function oldName() { return 1; }',
    'use.ts':"import { oldName as run } from './pkg';"};
