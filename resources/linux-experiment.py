@@ -139,53 +139,60 @@ try:
             with open(source, 'rb') as incoming, open(dest, 'xb') as outgoing:
                 shutil.copyfileobj(incoming, outgoing, 65536)
         os.chdir('/work')
-        sys.path.insert(0, '/work')
-        target = request['testId']
-        suite = unittest.defaultTestLoader.loadTestsFromName(target)
-        def flatten(value):
-            if isinstance(value, unittest.TestSuite):
-                for item in value:
-                    yield from flatten(item)
-            else:
-                yield value
-        tests = list(flatten(suite))
-        if len(tests) != 1 or tests[0].id() != target:
-            emit({'version': 1, 'kind': 'test', 'outcome': 'other-failure'})
+        if request.get('framework', 'unittest') == 'pytest':
+            # Resolve the system pytest before exposing workspace imports.
+            adapter = {}
+            with open('/parallax/causal-pytest.py', 'rb') as stream:
+                exec(compile(stream.read(), '/parallax/causal-pytest.py', 'exec'), adapter)
+            emit(adapter['run_pytest'](request))
         else:
-            class EvidenceResult(unittest.TestResult):
-                signature = None
-                def capture(self, err):
-                    typ, _, trace = err
-                    location = None
-                    while trace is not None:
-                        filename = trace.tb_frame.f_code.co_filename
-                        if filename.startswith('/work/'):
-                            location = (filename[len('/work/'):], trace.tb_lineno)
-                        trace = trace.tb_next
-                    # Keep exception type and source location only. Messages may contain secrets.
-                    value = (typ.__module__, typ.__qualname__, location)
-                    self.signature = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-                def addFailure(self, test, err):
-                    self.capture(err)
-                    super().addFailure(test, err)
-                def addError(self, test, err):
-                    self.capture(err)
-                    super().addError(test, err)
-            result = EvidenceResult()
-            suite.run(result)
-            if (result.testsRun != 1 or result.skipped or result.expectedFailures
-                or result.unexpectedSuccesses):
-                outcome = 'other-failure'
-            elif result.errors:
-                outcome = 'target-failure' if request['category'] == 'error' else 'other-failure'
-            elif result.failures:
-                outcome = 'target-failure' if request['category'] == 'assertion' else 'other-failure'
+            sys.path.insert(0, '/work')
+            target = request['testId']
+            suite = unittest.defaultTestLoader.loadTestsFromName(target)
+            def flatten(value):
+                if isinstance(value, unittest.TestSuite):
+                    for item in value:
+                        yield from flatten(item)
+                else:
+                    yield value
+            tests = list(flatten(suite))
+            if len(tests) != 1 or tests[0].id() != target:
+                emit({'version': 1, 'kind': 'test', 'outcome': 'other-failure'})
             else:
-                outcome = 'pass'
-            response = {'version': 1, 'kind': 'test', 'outcome': outcome}
-            if outcome == 'target-failure' and result.signature:
-                response['signature'] = result.signature
-            emit(response)
+                class EvidenceResult(unittest.TestResult):
+                    signature = None
+                    def capture(self, err):
+                        typ, _, trace = err
+                        location = None
+                        while trace is not None:
+                            filename = trace.tb_frame.f_code.co_filename
+                            if filename.startswith('/work/'):
+                                location = (filename[len('/work/'):], trace.tb_lineno)
+                            trace = trace.tb_next
+                        # Keep exception type and source location only. Messages may contain secrets.
+                        value = (typ.__module__, typ.__qualname__, location)
+                        self.signature = hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+                    def addFailure(self, test, err):
+                        self.capture(err)
+                        super().addFailure(test, err)
+                    def addError(self, test, err):
+                        self.capture(err)
+                        super().addError(test, err)
+                result = EvidenceResult()
+                suite.run(result)
+                if (result.testsRun != 1 or result.skipped or result.expectedFailures
+                    or result.unexpectedSuccesses):
+                    outcome = 'other-failure'
+                elif result.errors:
+                    outcome = 'target-failure' if request['category'] == 'error' else 'other-failure'
+                elif result.failures:
+                    outcome = 'target-failure' if request['category'] == 'assertion' else 'other-failure'
+                else:
+                    outcome = 'pass'
+                response = {'version': 1, 'kind': 'test', 'outcome': outcome}
+                if outcome == 'target-failure' and result.signature:
+                    response['signature'] = result.signature
+                emit(response)
 except BaseException:
     emit({'version': 1, 'kind': 'error'})
 '''
@@ -275,7 +282,13 @@ def validate(req):
         if (not isinstance(req.get('source'), str) or not os.path.isabs(req['source'])
             or os.path.realpath(req['source']) != req['source']):
             raise ValueError('source')
-        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}', req.get('testId', '')):
+        framework = req.get('framework', 'unittest')
+        target = req.get('testId', '')
+        if not isinstance(target, str) or len(target) > 256 or framework not in ('unittest', 'pytest'):
+            raise ValueError('test id')
+        pattern = (r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}' if framework == 'unittest'
+                   else r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}')
+        if not re.fullmatch(pattern, target):
             raise ValueError('test id')
         if req.get('category') not in ('assertion', 'error'):
             raise ValueError('category')
@@ -409,6 +422,12 @@ def execute(req):
         os.mkdir(control, 0o700)
         if req['mode'] == 'test':
             stage(req['source'], req['files'], source)
+            if req.get('framework') == 'pytest':
+                if req['testId'].split('::')[0] not in {entry['path'] for entry in req['files']}:
+                    raise ValueError('pytest target missing from manifest')
+                adapter_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'causal-pytest.py')
+                with open(adapter_path, 'rb') as incoming, open(os.path.join(control, 'causal-pytest.py'), 'xb') as outgoing:
+                    shutil.copyfileobj(incoming, outgoing)
         with open(os.path.join(control, 'runner.py'), 'x', encoding='utf8') as stream:
             stream.write(RUNNER)
         with open(os.path.join(control, 'lockdown.py'), 'x', encoding='utf8') as stream:
@@ -419,6 +438,8 @@ def execute(req):
         request.update(hostNet=os.stat('/proc/self/ns/net').st_ino, hostPid=os.stat('/proc/self/ns/pid').st_ino)
         if req['mode'] == 'test':
             request.update(testId=req['testId'], category=req['category'])
+            if req.get('framework') == 'pytest':
+                request['framework'] = 'pytest'
         with open(os.path.join(control, 'request.json'), 'x', encoding='utf8') as stream:
             json.dump(request, stream, separators=(',', ':'))
         args = sandbox_args(req, source, control)

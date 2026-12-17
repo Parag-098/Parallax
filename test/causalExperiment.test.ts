@@ -29,6 +29,18 @@ describe('causal experiment controls',()=>{
     assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,profile:{...target.profile,program:'sh'}},options));
     assert.throws(()=>describeRegressionExperiment({...inv,excludedChanges:1},provider,target,options));
   });
+  it('requires the matching pytest profile and validates its node ID',()=>{
+    const provider=new LinuxExperimentProvider({helperPath:path.join(os.tmpdir(),'helper.py'),
+      cgroupPath:'/sys/fs/cgroup/delegated',limits:{diskBytes:16*1024*1024,memoryBytes:128*1024*1024,tasks:32,timeoutMs:10000,maxRuns:20}});
+    const testId='tests/test_example.py::TestGroup::test_value';
+    const target={testId,framework:'pytest' as const,category:'assertion' as const,
+      profile:{id:'unit',label:'Pytest',program:'/usr/bin/python3',args:['-m','pytest',testId],cwd:'.',timeoutMs:10000}};
+    const inv=investigation('a'.repeat(64),'b'.repeat(64)),options={maxCalls:20,maxDurationMs:60000};
+    assert.match(describeRegressionExperiment(inv,provider,target,options),/^[a-f0-9]{64}$/);
+    assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,framework:'unittest'},options));
+    assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,testId:'../test.py::test_value'},options));
+    assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,profile:{...target.profile,args:['-m','pytest','-q',testId]}},options));
+  });
   it('copies only selected changes and verifies source hashes',async()=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-test-'));
     try{

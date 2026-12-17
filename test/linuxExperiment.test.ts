@@ -2,7 +2,26 @@ import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { createLinuxTerminationGuard, LinuxExperimentProvider, parseLinuxExperimentOwnership } from '../src/core/linuxExperiment';
+import { createLinuxTerminationGuard, LinuxExperimentProvider, parseLinuxExperimentOwnership, validateExperimentTarget } from '../src/core/linuxExperiment';
+
+describe('Python experiment targets',()=>{
+  it('accepts bounded unittest and pytest identifiers',()=>{
+    validateExperimentTarget({testId:'test_module.Case.test_value',category:'assertion'});
+    validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value',category:'error',framework:'pytest'});
+    for(const testId of ['../test_example.py::test_value','/test_example.py::test_value',
+      'tests//test_example.py::test_value','test_example.py::test_value[one]','-q','test_example.py'])
+      assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'pytest'}));
+    assert.throws(()=>validateExperimentTarget({testId:'test_example.py::test_value',category:'assertion'}));
+  });
+  it('requires the selected pytest file in the verified manifest',()=>{
+    const provider=new LinuxExperimentProvider({helperPath:path.join(os.tmpdir(),'helper.py'),
+      cgroupPath:'/sys/fs/cgroup/delegated',limits:{diskBytes:16*1024*1024,memoryBytes:128*1024*1024,tasks:32,timeoutMs:10000,maxRuns:1}});
+    const input={sourceRoot:os.tmpdir(),files:{'tests/test_example.py':'a'.repeat(64)},
+      testId:'tests/test_example.py::test_value',category:'assertion' as const,framework:'pytest' as const};
+    assert.match(provider.describe(input),/^[a-f0-9]{64}$/);
+    assert.throws(()=>provider.describe({...input,files:{}}),/manifest/);
+  });
+});
 
 describe('Linux experiment probe request',()=>{
   it('includes the empty file list required by the supervisor',async function(){

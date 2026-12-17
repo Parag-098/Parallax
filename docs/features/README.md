@@ -15,6 +15,7 @@ Statuses below reflect the repository implementation as currently verified.
 
 | Specification | Status | Purpose |
 |---|---|---|
+| [Causal pytest experiments](causal-pytest.md) | Partial | Bounded single-node pytest execution in the Linux provider. |
 | [Copilot CLI boundaries](copilot-cli-boundaries.md) | Partial | Opt-in session hooks with fixture coverage and unverified real delivery. |
 | [Cursor session boundaries](cursor-session-hooks.md) | Partial | Opt-in local session hooks with unverified provider delivery. |
 | [Cline task hooks](../research/cline-task-hooks.md) | Partial | Opt-in task boundaries with fixture coverage and unverified provider delivery. |

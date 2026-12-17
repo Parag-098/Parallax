@@ -240,9 +240,103 @@ def check_runner_lockdown(module, root):
         assert json.loads(forged.stdout) == expected, forged.stdout
 
 
+def check_missing_pytest():
+    adapter_path = os.path.join(os.path.dirname(HELPER), 'causal-pytest.py')
+    spec = importlib.util.spec_from_file_location('parallax_pytest_adapter', adapter_path)
+    adapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    with mock.patch.dict(sys.modules, {'pytest': None}):
+        assert adapter.run_pytest({'testId': 'test_example.py::test_value'}) == {'version': 1, 'kind': 'error'}
+
+
+def check_pytest(module):
+    """Exercise real pytest through the production supervisor when installed."""
+    if importlib.util.find_spec('pytest') is None:
+        print('Pytest isolation checks skipped: system pytest unavailable')
+        return
+    fixture = """import pytest
+def test_pass():
+    print('synthetic private output')
+def test_assertion():
+    assert False, 'synthetic private message'
+def test_error():
+    raise ValueError('synthetic private message')
+@pytest.mark.skip(reason='synthetic')
+def test_skip():
+    pass
+@pytest.mark.xfail(reason='')
+def test_xpass_empty():
+    pass
+@pytest.mark.xfail(reason='synthetic')
+def test_xpass():
+    pass
+@pytest.mark.xfail(reason='')
+def test_xfail():
+    assert False
+@pytest.fixture
+def broken():
+    raise ValueError('setup failed')
+def test_setup(broken):
+    pass
+@pytest.fixture
+def broken_teardown():
+    yield
+    raise ValueError('teardown failed')
+def test_teardown(broken_teardown):
+    pass
+class TestGroup:
+    def test_pass(self):
+        pass
+"""
+    with tempfile.TemporaryDirectory(prefix='parallax-pytest-check-') as root:
+        data = fixture.encode()
+        with open(os.path.join(root, 'test_example.py'), 'wb') as stream:
+            stream.write(data)
+        bad_data = b'def test_broken(:\n'
+        with open(os.path.join(root, 'test_bad.py'), 'wb') as stream:
+            stream.write(bad_data)
+        base = dict(version=1, mode='test', framework='pytest', cgroup=CGROUP, source=root,
+                    files=[dict(path='test_example.py', hash=hashlib.sha256(data).hexdigest()),
+                           dict(path='test_bad.py', hash=hashlib.sha256(bad_data).hexdigest())],
+                    diskBytes=16*1024*1024, memoryBytes=128*1024*1024, tasks=32, timeoutMs=10000)
+        def run(node, category='assertion'):
+            request = dict(base, nonce=uuid.uuid4().hex, testId='test_example.py::' + node, category=category)
+            module.validate(request)
+            result = subprocess.run(['/usr/bin/python3', '-I', HELPER], input=json.dumps(request),
+                                    text=True, capture_output=True, timeout=20)
+            assert result.returncode == 0, result.stderr
+            answer = json.loads(result.stdout)
+            assert answer['cleanup'] == 'complete', answer
+            assert 'synthetic private' not in result.stdout
+            return answer
+        assert run('test_pass')['outcome'] == 'pass'
+        assert run('TestGroup::test_pass')['outcome'] == 'pass'
+        first, second = run('test_assertion'), run('test_assertion')
+        assert first['outcome'] == 'target-failure' and first['signature'] == second['signature'], (first, second)
+        assert run('test_assertion', 'error')['outcome'] == 'other-failure'
+        error = run('test_error', 'error')
+        assert error['outcome'] == 'target-failure' and error['signature'] != first['signature'], error
+        for node in ('test_skip', 'test_setup', 'test_xpass_empty', 'test_xpass', 'test_xfail', 'missing'):
+            assert run(node)['outcome'] == 'other-failure', node
+        assert run('test_teardown')['outcome'] == 'other-failure'
+        bad = dict(base, nonce=uuid.uuid4().hex, testId='test_bad.py::test_broken', category='error')
+        result = subprocess.run(['/usr/bin/python3', '-I', HELPER], input=json.dumps(bad),
+                                text=True, capture_output=True, timeout=20)
+        assert result.returncode == 0 and json.loads(result.stdout)['outcome'] == 'other-failure'
+        for target in ('../test_example.py::test_pass', 'test_example.py::test_pass[x]', '-q'):
+            try:
+                module.validate(dict(base, nonce=uuid.uuid4().hex, testId=target, category='assertion'))
+                raise AssertionError('unsafe pytest target accepted')
+            except ValueError:
+                pass
+    print('Pytest isolation checks passed')
+
+
 def check():
     module = load_helper()
     check_cleanup_failures(module)
+    check_missing_pytest()
+    check_pytest(module)
     os.environ['PARALLAX_HOST_SECRET'] = 'synthetic-only'
     with tempfile.TemporaryDirectory(prefix='parallax-provider-check-') as root:
         check_runner_lockdown(module, root)

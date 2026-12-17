@@ -1,6 +1,6 @@
 # ADR 0005 — Fail-closed isolation for Causal Rewind experiments
 
-- Status: Accepted. A Linux-only provider and structured Python unittest adapter are implemented with limited host support.
+- Status: Accepted. A Linux-only provider and structured Python unittest and pytest adapters are implemented with limited host support.
 - Date: 2026-12-15
 - Scope: Causal Rewind process execution and failure matching.
 
@@ -58,7 +58,7 @@ The 2026-12-15 Windows provider review also evaluated [Windows Sandbox configura
 
 ## Compatibility, migration, and rollback
 
-There is no data migration in this decision. Existing verification records and history links stay byte-compatible. Causal execution additionally requires matching recorded profile fingerprints and the exact supported unittest configuration. A future experiment sidecar is additive and versioned; older releases ignore it. Rolling back an implementation does not alter event history.
+There is no data migration in this decision. Existing verification records and history links stay byte-compatible. Causal execution additionally requires matching recorded profile fingerprints and the exact supported unittest or [pytest configuration](../../features/causal-pytest.md). A future experiment sidecar is additive and versioned; older releases ignore it. Rolling back an implementation does not alter event history.
 
 ## Consequences and next work
 

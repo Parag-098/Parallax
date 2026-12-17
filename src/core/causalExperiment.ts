@@ -154,9 +154,9 @@ export function describeRegressionExperiment(investigation:RegressionInvestigati
   validateExperimentTarget(target);checkOptions(options,provider);
   const profile=target.profile;
   if(!profile||profile.id!==investigation.profileId||profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||
-    profile.args.length!==3||profile.args[0]!=='-m'||profile.args[1]!=='unittest'||profile.args[2]!==target.testId||
+    profile.args.length!==3||profile.args[0]!=='-m'||profile.args[1]!==(target.framework??'unittest')||profile.args[2]!==target.testId||
     !verificationProfileFingerprint(profile)||investigation.profileMatch!=='same')
-    throw new Error('Causal experiments require the matching Python unittest verification profile');
+    throw new Error('Causal experiments require the matching Python test verification profile');
   if(investigation.excludedChanges||!investigation.changes.length||investigation.changes.length>128)
     throw new Error('Causal experiments require 1 to 128 eligible changes and no excluded changes');
   if(plan)assertCausalPlanInvestigation(plan,investigation);
@@ -225,7 +225,9 @@ export async function runRegressionExperiment(history:HistoryStore,verification:
       try{candidate=await materializeCausalCandidate(good.root,bad.root,before,after,investigation,units,()=>shouldStop()||cancelled(),plan);}
       catch(error){if(error instanceof CandidateCleanupError){cleanup='incomplete';cleanupPath=error.root;}return 'inconclusive';}
       try{
-        const input={sourceRoot:candidate.root,files:candidate.files,testId:target.testId,category:target.category};
+        const input={sourceRoot:candidate.root,files:candidate.files,testId:target.testId,category:target.category,
+          ...(target.framework==='pytest'?{framework:target.framework}:{})};
+        if(target.framework==='pytest'&&!Object.hasOwn(candidate.files,target.testId.split('::')[0]!))return 'inconclusive';
         const run=await provider.run(input,provider.describe(input),()=>shouldStop()||cleanup!=='complete');
         if(run.cleanup!=='complete'){cleanup=run.cleanup;cleanupPath=run.cleanupPath;return 'inconclusive';}
         if(run.outcome==='target-failure'){

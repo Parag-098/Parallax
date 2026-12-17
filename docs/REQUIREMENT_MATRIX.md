@@ -371,7 +371,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/causalRewind.ts](../src/core/causalRewind.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/linuxExperiment.ts](../src/core/linuxExperiment.ts), [src/core/nativeWorkspaceUri.ts](../src/core/nativeWorkspaceUri.ts), [resources/linux-experiment.py](../resources/linux-experiment.py), [scripts/remote-wsl-causal-acceptance.cjs](../scripts/remote-wsl-causal-acceptance.cjs)
 - **Entry points** Parallax: Investigate Failed Verification
 - **Tests** [test/causalRewind.test.ts](../test/causalRewind.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/linuxExperiment.test.ts](../test/linuxExperiment.test.ts), [test/nativeWorkspaceUri.test.ts](../test/nativeWorkspaceUri.test.ts)
-- **Recorded evidence** Verified endpoint materialization and opt-in Linux x86-64 isolation are implemented. Real delegated-cgroup tests passed locally and in a Remote WSL extension host launched inside a delegated service. Ordinary WSL hosts may lack delegation. Other platforms remain open. See docs/environment-validation.md. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Verified endpoint materialization and opt-in Linux x86-64 isolation are implemented. Real delegated-cgroup tests passed locally and in a Remote WSL extension host launched inside a delegated service. Single-node pytest and unittest adapters use the same isolation; real pytest sandbox fixtures passed. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-002, TIME-001
 - **Remaining work** Other platforms and ordinary WSL hosts without delegation
 - **Release blocking** Yes
@@ -383,7 +383,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/causalMinimizer.ts](../src/core/causalMinimizer.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/linuxExperiment.ts](../src/core/linuxExperiment.ts), [src/core/causalDependencyGroups.ts](../src/core/causalDependencyGroups.ts)
 - **Entry points** Run isolated experiment
 - **Tests** [test/causalMinimizer.test.ts](../test/causalMinimizer.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/linuxExperiment.test.ts](../test/linuxExperiment.test.ts), [test/causalDependencyGroups.test.ts](../test/causalDependencyGroups.test.ts)
-- **Recorded evidence** Bounded subset/complement minimization supports whole files and text hunks, repeated observations, cached outcomes, failure signatures and Python dependency hints. Hints do not constrain individual removal. Other platforms and test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Bounded subset/complement minimization supports whole files and text hunks, repeated observations, cached outcomes, failure signatures and Python dependency hints. Hints do not constrain individual removal. Other platforms and additional test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CAUSAL-001
 - **Remaining work** Other platforms and test frameworks
 - **Release blocking** Yes
@@ -395,7 +395,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/regressionInvestigation.ts](../src/core/regressionInvestigation.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/causalMinimizer.ts](../src/core/causalMinimizer.ts), [src/core/causalChangePlan.ts](../src/core/causalChangePlan.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx)
 - **Entry points** Investigate Failed Verification
 - **Tests** [test/regressionInvestigation.test.ts](../test/regressionInvestigation.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/causalResults.test.ts](../test/causalResults.test.ts), [test/causalChangePlan.test.ts](../test/causalChangePlan.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts)
-- **Recorded evidence** The sidebar connects bounded file or text-hunk experiments to manual, previewed recovery. Reports retain the unit plan and read older records. Test code can falsify its own outcomes, so results are advisory. Other platforms and general test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** The sidebar connects bounded file or text-hunk experiments to manual, previewed recovery. Reports retain the unit plan and read older records. Test code can falsify its own outcomes, so results are advisory. Other platforms and additional test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CAUSAL-002, REC-003
 - **Remaining work** Broader platform providers and test frameworks
 - **Release blocking** Yes

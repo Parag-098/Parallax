@@ -63,7 +63,7 @@ import { buildRegressionInvestigation, RegressionInvestigation } from './core/re
 import { readUnifiedBlackBoxPage, UnifiedBlackBoxCursor } from './core/unifiedBlackBox';
 import { readMutationAttribution, regressionMutationAttribution } from './core/mutationAttributionSources';
 import type { MutationAttribution } from './core/mutationAttribution';
-import { LinuxExperimentProvider } from './core/linuxExperiment';
+import { LinuxExperimentProvider, validateExperimentTarget } from './core/linuxExperiment';
 import { CausalExperimentTarget, describeRegressionExperiment, runRegressionExperiment } from './core/causalExperiment';
 import { analyzeHistoricalChangeImpact, analyzeHistoricalSemanticLineages, historicalDependencyGraph, semanticRecoverySources, runSemanticRecoveryWorker } from './core/changeImpact';
 import { summarizeDevelopmentSession } from './core/developmentSummary';
@@ -2663,13 +2663,15 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    const profiles=parseVerificationProfiles(config.get<unknown>('verificationProfiles',[]));
    const profile=profiles.find(item=>item.id===selected.data.profileId);
    if(!profile||profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||profile.args.length!==3||
-    profile.args[0]!=='-m'||profile.args[1]!=='unittest'||!profile.args[2])
-    throw new Error('The selected profile must run /usr/bin/python3 -m unittest followed by one test ID, from the workspace root');
+    profile.args[0]!=='-m'||!['unittest','pytest'].includes(profile.args[1]!)||!profile.args[2])
+    throw new Error('The selected profile must run /usr/bin/python3 -m unittest or pytest followed by one test ID, from the workspace root');
+   const framework=profile.args[1]==='pytest'?'pytest' as const:'unittest' as const;
+   validateExperimentTarget({testId:profile.args[2],category:'assertion',framework});
    const verification=new VerificationStore(path.join(this.context.globalStorageUri.fsPath,history.workspaceId,'verification'),history.workspaceId);
    const runs=await verification.runs(),expected=verificationProfileFingerprint(profile);
    if(!expected||![selected.data.passingRunId,selected.data.failingRunId].every(id=>runs.some(run=>run.runId===id&&run.profileFingerprint===expected)))
     throw new Error('Both runs must have matching evidence for the current verification profile');
-   const category=await vscode.window.showQuickPick(['assertion','error'] as const,{title:'Select the observed unittest failure category',placeHolder:'Choose the failure category to reproduce'});
+   const category=await vscode.window.showQuickPick(['assertion','error'] as const,{title:'Select the observed Python test failure category',placeHolder:'Choose the failure category to reproduce'});
    if(!category||!current())return;
    const granularity=await vscode.window.showQuickPick([
     {label:'Whole files',mode:'file' as const,description:'Use one unit per changed file'},
@@ -2681,7 +2683,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    if(!current())return;
    const provider=new LinuxExperimentProvider({helperPath:path.join(this.context.extensionPath,'resources','linux-experiment.py'),cgroupPath:cgroup,
     limits:{diskBytes:64*1024*1024,memoryBytes:256*1024*1024,tasks:32,timeoutMs:15000,maxRuns:32}});
-   const target:CausalExperimentTarget={profile,testId:profile.args[2],category:category==='assertion'?'assertion':'error'};
+   const target:CausalExperimentTarget={profile,testId:profile.args[2],category:category==='assertion'?'assertion':'error',framework};
    const options={maxCalls:32,maxDurationMs:180000};
    const confirmation=describeRegressionExperiment(selected.data,provider,target,options,plan);
    const accepted=await vscode.window.showWarningMessage(`Run isolated ${category} experiment for ${target.testId} using ${plan.units.length} change units? Parallax will copy recorded workspace text into temporary local directories and save bounded result metadata locally. Workspace test code can falsify outcomes. Each run is limited to 64 MiB disk, 256 MiB memory, 32 tasks and 15 seconds. The search allows 32 runs and 3 minutes.`,{modal:true},'Run experiment');

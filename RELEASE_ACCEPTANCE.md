@@ -1,5 +1,9 @@
 # Current release assessment
 
+## Pytest candidate - 2026-12-18
+
+The Linux causal provider now supports bounded single-node pytest profiles. Real delegated sandbox tests passed for success, assertion and error failures, skips, xfail, fixture errors and collection errors. Missing pytest fails closed. Build, lint, type checking, targeted tests, Windows source-host and installed-VSIX integration and package inspection passed. The candidate contains 197 entries and 190 matching runtime files. Its SHA-256 is `89661c8ee8f1077c59287b9d400e686334f782bcff0425ee6d244b5757a36175`. Independent review approved. Full directive acceptance remains open.
+
 ## Semantic candidate - 2026-12-18
 
 The current unpublished candidate expands bounded historical TypeScript project membership, named default imports, explicit one-hop re-exports, unique alias transitions and guarded default-declaration recovery. Build, lint, type checking, targeted tests, package inspection and installed Windows VSIX acceptance passed. The package has 196 entries and 189 matching runtime files. Its SHA-256 is `a78c0eec5da473d583f11f12af25cb67723612919078f0f5759a3089fd3fdcc2`. The hosted CI evidence in FINAL_STATUS.md covers the preceding source revision. Full directive acceptance remains open.
