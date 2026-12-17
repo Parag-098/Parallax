@@ -10,6 +10,40 @@ const files={
 };
 
 describe('historical TypeScript project membership',()=>{
+ it('selects the nearest configured project and resolves its own aliases',()=>{
+  const state={'tsconfig.json':'{"include":["**/*.ts"]}',
+   'packages/a/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["src/core"]}},"include":["src/**/*.ts"]}',
+   'packages/b/tsconfig.json':'{"include":["src/**/*.ts"]}',
+   'packages/a/src/core.ts':'export function value() { return 1; }',
+   'packages/a/src/use.ts':"import { value } from '@core'; value();",
+   'packages/b/src/use.ts':"import { value } from '../../a/src/core'; value();",
+   'root.ts':"import { value } from './packages/a/src/core'; value();"};
+  const project=historicalTsProject(state,'packages/a/src/core.ts');
+  assert.deepEqual(project?.rootFiles.sort(),['packages/a/src/core.ts','packages/a/src/use.ts']);
+  const result=historicalSemanticLineages([{sequence:1,target:'packages/a/src/core.ts',files:state},
+   {sequence:2,target:'packages/a/src/core.ts',files:state}]);
+  assert.equal(result.status,'bounded');
+  assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['packages/a/src/use.ts']);
+  const root=historicalTsProject(state,'root.ts');
+  assert.deepEqual(root?.rootFiles,['root.ts']);
+ });
+ it('withholds cross-project imports and unsupported inherited configurations',()=>{
+  const state={'tsconfig.json':'{}','pkg/tsconfig.json':'{}',
+   'pkg/core.ts':'export const value=1;', 'outside.ts':"import { value } from './pkg/core';"};
+  const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
+   {sequence:2,target:'pkg/core.ts',files:state}]);
+  assert.deepEqual(result.lineages,[]);
+  const inherited={...state,'pkg/tsconfig.json':'{"extends":"../tsconfig.json"}'};
+  assert.equal(historicalTsProject(inherited,'pkg/core.ts'),undefined);
+ });
+ it('does not resolve a later alias fallback when an earlier candidate is in another project',()=>{
+  const state={'a/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["../b/core","src/core"]}},"include":["src/**/*.ts"]}',
+   'b/tsconfig.json':'{}','a/src/core.ts':'export const value=1;',
+   'b/core.ts':'export const value=2;','a/src/use.ts':"import { value } from '@core'; value();"};
+  const result=historicalSemanticLineages([{sequence:1,target:'a/src/core.ts',files:state},
+   {sequence:2,target:'a/src/core.ts',files:state}]);
+  assert.deepEqual(result.lineages,[]);assert.equal(result.status,'incomplete');
+ });
  it('uses TypeScript glob rules over recorded paths and excludes unselected consumers',()=>{
   const config='{ // recorded configuration\n "include": ["src/**/*.ts"], "exclude": ["src/ignored.ts"] }';
   const project=historicalTsProject({...files,'tsconfig.json':config});

@@ -18,22 +18,22 @@ const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
  const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG.test(name));
- // One root TypeScript project is supported. Nested projects, JavaScript
- // inclusion and output-directory rules remain outside the bounded model.
- const configs=entries.filter(([name])=>HISTORICAL_TS_CONFIG.test(name));
- if(configs.length>1||configs.some(([name])=>name!=='tsconfig.json')||
-  entries.some(([name])=>/\.(?:js|jsx)$/i.test(name)||name.split('/').some(part=>part.startsWith('.')||/^(?:node_modules|bower_components|jspm_packages)$/i.test(part))))return undefined;
- if(configs.length){
-  const parsed=ts.parseConfigFileTextToJson('tsconfig.json',configs[0]![1]);
-  const options=parsed.config?.compilerOptions as Record<string,unknown>|undefined;
-  if(parsed.error||options?.outDir!==undefined)return undefined;
- }
+ // JavaScript inclusion and output-directory rules remain outside the bounded model.
+ if(entries.some(([name])=>/\.(?:js|jsx)$/i.test(name)||name.split('/').some(part=>part.startsWith('.')||/^(?:node_modules|bower_components|jspm_packages)$/i.test(part))))return undefined;
  if(!SOURCE.test(target)||!Object.hasOwn(files,target)||entries.length>MAX_FILES||
   entries.reduce((sum,[,text])=>sum+Buffer.byteLength(text),0)>MAX_BYTES||
   entries.some(([name])=>name.includes('\\')||name.includes('\0')||path.posix.isAbsolute(name)||path.posix.normalize(name)!==name||name.startsWith('../')))return undefined;
- const project=historicalTsProject(files);if(!project)return undefined;
+ const project=historicalTsProject(files,target);if(!project)return undefined;
+ for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
+  const parsed=ts.parseConfigFileTextToJson(name,text);
+  if(parsed.error||parsed.config?.compilerOptions?.outDir!==undefined)return undefined;
+ }
  const resolver=historicalTsResolver(project.resolutionFiles);if(resolver.incomplete)return undefined;
- const sources=new Map(entries.filter(([name])=>SOURCE.test(name)).map(([name,text])=>[ROOT+'/'+name,text]));
+ const sources=new Map(project.sourceFiles.map(name=>[ROOT+'/'+name,files[name]!]));
+ const resolveInProject=(from:string,spec:string)=>{
+  const result=resolver.resolve(from,spec);
+  return result.path&&!sources.has(ROOT+'/'+result.path)?{incomplete:true}:result;
+ };
  const dirs=new Set<string>([ROOT,'/']);
  for(const name of sources.keys()){let dir=path.posix.dirname(name);while(!dirs.has(dir)){dirs.add(dir);dir=path.posix.dirname(dir);}}
  const normalize=(name:string)=>path.posix.normalize(name);
@@ -44,7 +44,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
   fileExists:name=>sources.has(normalize(name)),readFile:name=>sources.get(normalize(name)),getCanonicalFileName:normalize,
   useCaseSensitiveFileNames:()=>true,getNewLine:()=>'\n',realpath:normalize,
   resolveModuleNames:(names,containing)=>names.map(name=>{
-   const from=containing.slice(ROOT.length+1),resolved=resolver.resolve(from,name);
+   const from=containing.slice(ROOT.length+1),resolved=resolveInProject(from,name);
    return resolved.path?ts.resolveModuleName(name,containing,resolver.optionsFor(from),resolver.host).resolvedModule:undefined;
   }),
  };
@@ -104,7 +104,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
     if(!statement.exportClause||!ts.isNamedExports(statement.exportClause)||!ts.isStringLiteral(statement.moduleSpecifier)){
      barrels.set(name,undefined);return undefined;
     }
-    const resolved=resolver.resolve(name,statement.moduleSpecifier.text);
+    const resolved=resolveInProject(name,statement.moduleSpecifier.text);
     for(const specifier of statement.exportClause.elements){
      if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
      const start=specifier.getStart(file),end=specifier.end,symbol=checker.getSymbolAtLocation(specifier.name);
@@ -152,7 +152,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
    for(const statement of file.statements){
     if(++visited>MAX_ITEMS)return undefined;
     if(!ts.isImportDeclaration(statement)||!statement.importClause||!ts.isStringLiteral(statement.moduleSpecifier))continue;
-    const resolvedImport=resolver.resolve(consumer,statement.moduleSpecifier.text);
+    const resolvedImport=resolveInProject(consumer,statement.moduleSpecifier.text);
     incomplete||=resolvedImport.incomplete;
     if(!resolvedImport.path)continue;
     for(const specifier of importedNames(statement.importClause)){

@@ -1,6 +1,6 @@
 # Parallax Architecture
 
-Historical semantic analysis uses TypeScript configuration matching against a virtual inventory of recorded files. A single root project may specify `files`, `include` and `exclude`. Named default function and class imports can supply bounded continuity evidence. No live filesystem or package resolution is added. See [semantic symbol lineage](docs/features/semantic-symbol-lineage.md).
+Historical semantic analysis uses TypeScript configuration matching against a virtual inventory of recorded files. Separately configured subtrees are analyzed independently using bounded `files`, `include` and `exclude` selectors. Cross-project imports are withheld. Named default function and class imports can supply bounded continuity evidence. No live filesystem or package resolution is added. See [semantic symbol lineage](docs/features/semantic-symbol-lineage.md).
 
 ## Recent local workflows
 

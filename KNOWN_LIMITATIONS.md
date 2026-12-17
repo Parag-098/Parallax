@@ -4,7 +4,7 @@
 
 - Windows, Linux and WSL2 are supported within the verified scopes. macOS is outside this release scope.
 - Causal execution requires a local Linux x86-64 host with Bubblewrap, usable namespaces and a delegated cgroup v2. It covers configured Python unittest and single-node pytest profiles and bounded change sets. Pytest must be installed for the system interpreter; parameterized nodes and third-party plugin autoload are unsupported. Tests can falsify their own outcomes.
-- Semantic continuity uses bounded TypeScript checker witnesses, including root project selectors, named defaults, unique local alias changes and up to four explicit named re-export edges. Nested projects, inherited configurations, wildcard and longer re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
+- Semantic continuity uses bounded TypeScript checker witnesses, including separately configured nested projects, project selectors, named defaults, unique local alias changes and up to four explicit named re-export edges. Cross-project imports, inherited configurations, project references, wildcard and longer re-exports remain unsupported. Ambiguous identities and unsupported syntax fall back conservatively.
 - Attribution separates recorded events, explicit unverified reports and time overlap. It cannot establish the author of every edit.
 - Copilot CLI, Cline and Cursor adapters have fixture coverage. Real delivery remains unverified. Roo Code and Aider use explicit generic reports.
 - Portable archives support selected causal reports with verified endpoint links and bounded file or text-hunk plans. Plans exceeding the shared validation budget are omitted. Other sidecars remain outside the archive scope.
