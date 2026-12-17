@@ -3,6 +3,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { regressionMutationAttribution } from '../src/core/mutationAttributionSources';
+import { GenericAgentReportStore } from '../src/core/genericAgentReports';
 import type { HistoryStore } from '../src/core/store';
 import { attributeMutation, describeMutationAttribution, prepareMutationAttribution } from '../src/core/mutationAttribution';
 import type { HistoryEvent } from '../src/core/model';
@@ -66,11 +67,32 @@ describe('mutation attribution',()=>{
  it('omits rename evidence when the original path is currently excluded',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-attribution-'));
   try{
-   const renamed:HistoryEvent={...event,kind:'rename',oldPath:'private.ts',contentHash:'hash'};
+   const renamed:HistoryEvent={...event,workspaceId:'a'.repeat(64),kind:'rename',oldPath:'private.ts',contentHash:'hash'};
    const history={workspaceId:'a'.repeat(64),storageDirectory:root,eventPage:async()=>[renamed]} as unknown as HistoryStore;
    const changes=[{id:'change',path:'src/file.ts',kind:'modified' as const,afterHash:'hash'}];
    assert.deepEqual(await regressionMutationAttribution(history,path.join(root,'black-box'),'session',1,4,changes,p=>p!=='private.ts'),{});
    assert.equal((await regressionMutationAttribution(history,path.join(root,'black-box'),'session',1,4,changes,()=>true)).change?.status,'unknown');
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+ it('attributes a removed source to its recorded rename without exposing excluded destinations',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-rename-attribution-'));
+  try{
+   const workspaceId='a'.repeat(64);
+   const renamed:HistoryEvent={...event,workspaceId,kind:'rename',oldPath:'src/old.ts',path:'src/new.ts'};
+   const history={workspaceId,storageDirectory:root,eventPage:async()=>[renamed]} as unknown as HistoryStore;
+   await new GenericAgentReportStore(root,workspaceId).append({agent:'Agent',taskKey:'b'.repeat(64),kind:'change-reported',
+    evidence:{sessionId:'session',eventId:'event',sequence:4,path:'src/new.ts'}},async()=>true);
+   const changes=[{id:'removed',path:'src/old.ts',kind:'removed' as const,beforeHash:'old'}];
+   const result=await regressionMutationAttribution(history,root,'session',1,4,changes,()=>true);
+   assert.equal(result.removed?.status,'reported');
+   assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,changes,p=>p!=='src/new.ts'),{});
+   const added=[{id:'added',path:'src/new.ts',kind:'added' as const,afterHash:'new'}];
+   assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,added,()=>true),{});
+   renamed.contentHash='new';
+   const paired=await regressionMutationAttribution(history,root,'session',1,4,[...changes,...added],()=>true);
+   assert.equal(paired.removed?.status,'reported');assert.equal(paired.added?.status,'reported');
+   renamed.sessionId='foreign';
+   assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,[...changes,...added],()=>true),{});
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
 });

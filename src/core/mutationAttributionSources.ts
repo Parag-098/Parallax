@@ -47,14 +47,20 @@ export async function regressionMutationAttribution(history: HistoryStore, black
     if(!page.length)break;
     for(let i=page.length-1;i>=0;i--){
       const event=page[i]!;
-      if(event.sequence<=before||!event.path)continue;
-      if(event.oldPath&&!visible(event.oldPath))continue;
-      const change=pending.get(event.path);
-      if(!change||!['create','modify','delete','rename','save'].includes(event.kind))continue;
-      // A matching endpoint prevents attribution to an unrelated intermediate version.
-      if(change.afterHash ? event.contentHash!==change.afterHash : event.kind!=='delete')continue;
-      const attribution=attributeMutation(event,evidence);
-      if(attribution){result[change.id]=attribution;pending.delete(event.path);}
+      if(event.workspaceId!==history.workspaceId||event.sessionId!==sessionId||event.sequence<=before||event.sequence>after||!event.path)continue;
+      if(!visible(event.path)||event.oldPath&&!visible(event.oldPath))continue;
+      if(!['create','modify','delete','rename','save'].includes(event.kind))continue;
+      // A rename can remove its source and also identify a hashed destination.
+      const names=event.kind==='rename'&&event.oldPath?[event.path,event.oldPath]:[event.path];
+      for(const name of new Set(names)){
+        const change=pending.get(name);
+        if(!change)continue;
+        // A matching endpoint prevents attribution to an unrelated intermediate version.
+        const renamedAway=event.kind==='rename'&&event.oldPath===name&&change.kind==='removed';
+        if(change.afterHash ? event.contentHash!==change.afterHash : event.kind!=='delete'&&!renamedAway)continue;
+        const attribution=attributeMutation(event,evidence);
+        if(attribution){result[change.id]=attribution;pending.delete(name);}
+      }
     }
     const next=page[0]!.sequence;
     if(next>=cursor)break;
