@@ -60,6 +60,13 @@ function finish(mode:CausalChangePlan['mode'], investigation:RegressionInvestiga
 export function createFileCausalChangePlan(investigation:RegressionInvestigation):CausalChangePlan {
   return finish('file',investigation,investigation.changes.map(fileUnit));
 }
+export function createCausalHunkUnit(change:RegressionChange,h:{index:number;oldStart:number;oldLines:number;newStart:number;newLines:number}):CausalChangeUnit {
+  return {
+    id:hashContent(JSON.stringify([1,change.id,change.beforeHash,change.afterHash,h.index,h.oldStart,h.oldLines,h.newStart,h.newLines])),
+    changeId:change.id,path:change.path,kind:'hunk',hunkIndex:h.index,
+    label:change.path+' lines '+h.oldStart+'–'+(h.oldStart+Math.max(0,h.oldLines-1)),
+  };
+}
 /** Derive stable IDs from verified endpoint text. The patch never contains persisted source. */
 export async function deriveCausalHunks(change:RegressionChange,before:string,after:string):Promise<CausalChangeUnit[]> {
   if(change.kind!=='modified'||hashContent(before)!==change.beforeHash||hashContent(after)!==change.afterHash)
@@ -70,11 +77,7 @@ export async function deriveCausalHunks(change:RegressionChange,before:string,af
   if(patch.hunks.length>128)return [fileUnit(change)];
   // Check that the full patch reproduces the exact endpoint before exposing any units.
   if(applySelectiveRecoveryHunks(before,patch,patch.hunks.map(h=>h.index))!==after)throw new Error('Causal hunk patch mismatch');
-  return patch.hunks.map(h=>({
-    id:hashContent(JSON.stringify([1,change.id,change.beforeHash,change.afterHash,h.index,h.oldStart,h.oldLines,h.newStart,h.newLines])),
-    changeId:change.id,path:change.path,kind:'hunk' as const,hunkIndex:h.index,
-    label:change.path+' lines '+h.oldStart+'–'+(h.oldStart+Math.max(0,h.oldLines-1))
-  }));
+  return patch.hunks.map(h=>createCausalHunkUnit(change,h));
 }
 /** Build a preview from current, complete and visible verified endpoint evidence. */
 export async function buildCausalChangePlan(history:HistoryStore,verification:VerificationStore,

@@ -15,7 +15,7 @@ import { sameVerificationFileIdentity, validateVerificationEvidence, Verificatio
 import { CausalResultStore, MAX_CAUSAL_REPORT_BYTES, StoredCausalResult, validateStoredCausalResult } from './causalResults';
 import { compareRegressionReferences, regressionReferenceFingerprint } from './regressionInvestigation';
 import { replayContentReferences } from './reconstruct';
-import { createFileCausalChangePlan } from './causalChangePlan';
+import { CausalArchiveWorkBudget, createCausalArchiveWorkBudget, validateArchivedCausalPlan } from './causalArchivePlan';
 import type { RegressionInvestigation } from './regressionInvestigation';
 
 const MAX_BYTES=32*1024*1024, MAX_VERIFICATION=8*1024*1024;
@@ -32,7 +32,7 @@ const RECOVERY_LINK_LIMITATION='History bundles omit selective recovery associat
 type Run=ReturnType<typeof summarizeVerificationEntries>[number];
 type ArchivedSession=ReturnType<typeof inspectHistoryArchive>['archive']['sessions'][number];
 function causalLinked(report:StoredCausalResult,runs:Map<string,Run>,links:readonly VerificationHistoryLink[],
- sessions:Map<string,ArchivedSession>,policy:Policy):boolean{
+ sessions:Map<string,ArchivedSession>,contents:Record<string,string>,policy:Policy,budget:CausalArchiveWorkBudget):boolean{
  const good=runs.get(report.passingRunId),bad=runs.get(report.failingRunId);
  if(!good||!bad||good.runId===bad.runId||good.sessionId!==report.sessionId||bad.sessionId!==report.sessionId||
   good.status!=='passed-same-endpoints'||bad.status!=='failed'||good.profileId!==bad.profileId||
@@ -50,7 +50,7 @@ function causalLinked(report:StoredCausalResult,runs:Map<string,Run>,links:reado
  const visible=createHistoryArchivePathVisibility(policy),session=sessions.get(report.sessionId);
  if(!a||!b||a.after.sequence>b.after.sequence||!session||
   [a.before,a.after,b.before,b.after].some(link=>link.sequence<session.baseline.sequence)||
-  report.unitPlan?.mode==='hunk'||report.unitPlan?.units.some(unit=>privateText(unit.path)||privateText(unit.label)||!visible(unit.path)))return false;
+  report.unitPlan?.units.some(unit=>privateText(unit.path)||privateText(unit.label)||!visible(unit.path)))return false;
  try{
   const read=(sequence:number)=>replayContentReferences(session.events,sequence,session.baseline.files,session.baseline.sequence);
   const matches=(link:VerificationHistoryLink,run:Run)=>{
@@ -68,7 +68,8 @@ function causalLinked(report:StoredCausalResult,runs:Map<string,Run>,links:reado
    failingSequence:b.after.sequence,profileMatch:'same',changes,excludedChanges};
   const allowed=new Set(changes.map(change=>change.id));
   if(report.unitPlan){
-   if(report.unitPlan.fingerprint!==createFileCausalChangePlan(investigation).fingerprint)return false;
+   if(!validateArchivedCausalPlan(report.unitPlan,investigation,contents,budget))return false;
+   return [...report.result.units,...report.result.observations.flatMap(row=>row.units)].every(id=>report.unitPlan!.units.some(unit=>unit.id===id));
   }
   return [...report.result.units,...report.result.observations.flatMap(row=>row.units)].every(id=>allowed.has(id));
  }catch{return false;}
@@ -177,12 +178,12 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
  if(value.schemaVersion===4){
   if(!Array.isArray(value.causal)||value.causal.length>32||Buffer.byteLength(JSON.stringify(value.causal),'utf8')>MAX_CAUSAL)
    throw new Error('Causal sidecar exceeds its limit');
-  const seen=new Set<string>(),links=(value.verification as unknown as VerificationSidecar).links;
+  const seen=new Set<string>(),links=(value.verification as unknown as VerificationSidecar).links,budget=createCausalArchiveWorkBudget();
   for(const item of value.causal){
    if(!object(item)||typeof item.id!=='string')throw new Error('Invalid archived causal report');
    if(Buffer.byteLength(JSON.stringify(item),'utf8')>MAX_CAUSAL_REPORT_BYTES)throw new Error('Causal report exceeds its limit');
    const report=validateStoredCausalResult(item,workspaceId,item.id);
-   if(seen.has(report.id)||!causalLinked(report,runs,links,sessions,policy))throw new Error('Duplicate or unlinked private causal report');
+   if(seen.has(report.id)||!causalLinked(report,runs,links,sessions,history.archive.contents,policy,budget))throw new Error('Duplicate or unlinked private causal report');
    seen.add(report.id);
   }
  }
@@ -268,11 +269,11 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
  if(selection.causal&&verification){
   const listed=await new CausalResultStore(config.directory,config.workspaceId).list();
   const runs=new Map(summarizeVerificationEntries(verification.entries).map(run=>[run.runId,run]));
-  causal=[];omitted.causal=listed.unavailable;let size=2;
+  causal=[];omitted.causal=listed.unavailable;let size=2;const budget=createCausalArchiveWorkBudget();
   for(const report of listed.reports){
    check();
    const bytes=Buffer.byteLength(JSON.stringify(report),'utf8')+1;
-   if(!causalLinked(report,runs,verification.links,sessions,config)||size+bytes>MAX_CAUSAL){omitted.causal++;continue;}
+   if(!causalLinked(report,runs,verification.links,sessions,archive.contents,config,budget)||size+bytes>MAX_CAUSAL){omitted.causal++;continue;}
    causal.push(report);size+=bytes;
   }
  }

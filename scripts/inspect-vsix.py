@@ -30,7 +30,7 @@ def main():
                 'out/core/crossFileDeclarationCandidates.js', 'out/core/checkpointEvidence.js',
                 'out/core/migrationRisk.js', 'out/onboarding.js', 'out/mergeHistory.js', 'media/main.js', 'media/style.css',
                 'media/icon.svg', 'resources/linux-experiment.py', 'resources/causal-pytest.py',
-                'out/core/historicalTsProject.js')
+                'out/core/historicalTsProject.js', 'out/core/causalArchivePlan.js')
     with ZipFile(args.vsix) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:
