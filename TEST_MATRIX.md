@@ -10,7 +10,7 @@
 | Security | Audit reported zero vulnerabilities. The VSIX scan had no matches. Three synthetic test markers were detected in source. |
 | Package | 195 entries, 188 runtime files matched, no forbidden entries. SHA-256 is recorded in FINAL_STATUS.md. |
 | Coverage | Core-only c8 measured 95.98% lines and statements, 95.09% functions and 80.52% branches. |
-| Hosted CI | See FINAL_STATUS.md for the final workflow result. |
+| Hosted CI | [Windows, Linux and dependency audit passed](https://github.com/Parag-098/Parallax/actions/runs/50148553200) for `62d0b7108901d80a64569bb41896c24bacf8c64f`. Windows 651 passing, 6 pending. Linux 644 passing, 13 pending. Both installed VSIX hosts passed and artifacts were uploaded. |
 
 The full Windows suite uses c8 with the compiled Mocha tests and a 30-second timeout. The normal test command uses 10 seconds. Platform skips and optional provider checks are explained in [pending tests](docs/PENDING_TESTS.md). macOS is outside this release scope.
 

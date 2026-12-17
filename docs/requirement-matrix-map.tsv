@@ -47,7 +47,7 @@ PERF-001|d:benchmarks/catalog-discovery.md,d:research/snapshot-reconstruction-re
 COMPAT-001|r:.github/workflows/ci.yml,c:pathSafety,c:nativeWorkspaceUri|Hosted CI and VS Code hosts|t:integration/run.ts,t:integration/run-installed.ts,t:nativeWorkspaceUri|Hosted Windows/Linux CI on final commit; macOS outside release scope
 TEST-001|r:TEST_MATRIX.md,r:package.json|npm test, npm run test:integration|t:core,t:webview,t:integration/suite/index.ts|Verify broad coverage, full workflows and additional platforms
 DEMO-001|r:scripts/demo.cjs,r:scripts/regression-workflow.cjs|npm run demo, npm run demo:regression| |Full isolated Linux workflow and visual walkthroughs
-CI-001|r:.github/workflows/ci.yml|GitHub Actions| |Observe successful hosted workflows on supported platforms
+CI-001|r:.github/workflows/ci.yml|GitHub Actions| |Rerun CI after changes to the release source
 RELEASE-001|r:RELEASE_CHECKLIST.md,d:RELEASING.md,r:package.json|npm run package, release checklist|t:integration/run-installed.ts|Complete final acceptance and package after integration
 OSS-001|r:CONTRIBUTING.md,r:SECURITY.md,r:CODE_OF_CONDUCT.md,d:CONFIGURATION.md|Repository documentation| |Reconcile documentation with final implementation
 SHOWCASE-001|r:SHOWCASE.md|Showcase and walkthrough| |Manual screen-reader review and remaining showcase validation

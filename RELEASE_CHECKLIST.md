@@ -7,7 +7,7 @@
 - [x] Scoped independent review of storage, attribution and hook integration
 - [ ] Complete remaining mandatory product criteria in the requirement matrix
 - [ ] Complete manual assistive-technology and professional legal review
-- [ ] Confirm hosted Windows and Linux CI for the final commit
+- [x] Confirm hosted Windows and Linux CI for source commit `62d0b7108901d80a64569bb41896c24bacf8c64f` ([run](https://github.com/Parag-098/Parallax/actions/runs/50148553200)). The documentation-only commit is also checked by CI.
 - [ ] Obtain separate publication authorization
 
 macOS is outside the current release scope. See [FINAL_STATUS.md](FINAL_STATUS.md) for evidence and remaining gates.

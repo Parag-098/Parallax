@@ -48,14 +48,14 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 | 34-25 · Privacy controls work. | PARTIALLY IMPLEMENTED | [PRIV-001](#task-priv-001), [CORE-007](#task-core-007)<br>Local exclusions (including default `.npmrc` exclusion), default-on heuristic detection (including registry `_authToken` lines), machine-scoped opt-out, and task metadata boundaries are tested; detection is not exhaustive and old history is not scrubbed. | Yes |
 | 34-26 · The UI is coherent and functional. | PARTIALLY IMPLEMENTED | [UI-001](#task-ui-001)<br>Six simulated theme/layout cases and five native Windows axe states passed, including wide layout. Timeline paging, focus and visibility checks passed. Contrast, labels and manual screen-reader review remain open. | Yes |
 | 34-27 · Meaningful unit tests pass. | IMPLEMENTED AND VERIFIED | [TEST-001](#task-test-001)<br>Windows full instrumented suite passed 649 tests with 8 pending. Core-only coverage reached 95.98% lines and 80.52% branches. WSL passed 644 with 13 pending. See TEST_MATRIX.md. | No, for the verified scope |
-| 34-28 · Integration tests pass. | PARTIALLY IMPLEMENTED | [TEST-001](#task-test-001), [COMPAT-001](#task-compat-001), [CI-001](#task-ci-001)<br>Installed Windows VS Code 1.150 passed on the accepted candidate. Earlier installed Windows 1.85 and Linux 1.108 checks passed. Hosted results are tracked in FINAL_STATUS.md. macOS is outside scope. | Yes |
+| 34-28 · Integration tests pass. | IMPLEMENTED AND VERIFIED | [TEST-001](#task-test-001), [COMPAT-001](#task-compat-001), [CI-001](#task-ci-001)<br>[Hosted Windows and Linux integration and installed-VSIX checks passed](https://github.com/Parag-098/Parallax/actions/runs/50148553200) for `62d0b7108901d80a64569bb41896c24bacf8c64f`. Local Windows VS Code 1.150 and earlier Linux 1.108 checks passed. macOS is outside scope. | No, for the verified scope |
 | 34-29 · End-to-end workflows pass. | PARTIALLY IMPLEMENTED | [TEST-001](#task-test-001), [CAUSAL-003](#task-causal-003), [REC-003](#task-rec-003)<br>Real delegated Linux isolation passed locally and in a Remote WSL extension host. Remote WSL recording, restore, reload and root switching and native installed Windows semantic rename navigation passed. | Yes |
 | 34-30 · Security tests pass. | PARTIALLY IMPLEMENTED | [PRIV-001](#task-priv-001), [TEST-001](#task-test-001)<br>Path, symlink, secret, trust, process, restore, archive and message-boundary tests passed. The bounded scan found three synthetic test markers and no VSIX matches. Windows pathname races remain. | Yes |
 | 34-31 · Performance benchmarks have been executed and documented. | PARTIALLY IMPLEMENTED | [PERF-001](#task-perf-001), [CORE-003](#task-core-003)<br>Windows 100/1,000/5,000-file, timeline, publication, storage growth and catalog benchmarks passed. See docs/benchmarks/workspaces.md. Cold disk behavior remains unverified. | Yes |
 | 34-32 · Critical data integrity invariants are tested. | PARTIALLY IMPLEMENTED | [TEST-001](#task-test-001), [CORE-001](#task-core-001), [REC-002](#task-rec-002)<br>Hash verification, writer leases, sidecar-aware collection, event reconciliation, archive compatibility and restore journals have regression tests. Publication verifies content under the writer lease. Windows pathname races remain. | Yes |
 | 34-33 · No known unresolved release-blocking defects remain. | PARTIALLY IMPLEMENTED | [ACCEPT-001](#task-accept-001), [REVIEW-001](#task-review-001), [RELEASE-001](#task-release-001)<br>Full acceptance remains open. Causal platform coverage, broader semantic identity, attribution, sidecar portability, manual accessibility and legal review remain partial or externally unverified. | Yes |
 | 34-34 · Documentation matches actual functionality. | PARTIALLY IMPLEMENTED | [DOC-001](#task-doc-001), [DOC-002](#task-doc-002), [OSS-001](#task-oss-001)<br>Current feature and requirement records describe implemented behavior and open gates. Historical documents retain their original evidence. | Yes |
-| 34-35 · The extension package contains the required runtime files. | IMPLEMENTED AND VERIFIED | [RELEASE-001](#task-release-001), [COMPAT-001](#task-compat-001)<br>The accepted candidate contains 195 entries and 188 matching runtime files with no forbidden entries. SHA-256 92f05866ad146be6c45c8e965a8f60cebf5de1008586fa9169947786a42b8771. | No, for the verified scope |
+| 34-35 · The extension package contains the required runtime files. | IMPLEMENTED AND VERIFIED | [RELEASE-001](#task-release-001), [COMPAT-001](#task-compat-001)<br>The accepted candidate contains 195 entries and 188 matching runtime files with no forbidden entries. SHA-256 07d39cb6716bb5d55e0a284b44121a981c6214e78787eaa776b97756b55e0782. | No, for the verified scope |
 | 34-36 · Demonstration scenarios execute successfully. | PARTIALLY IMPLEMENTED | [DEMO-001](#task-demo-001)<br>Runnable fixture demos cover lost code, recovery safety, development memory, parallel experiments and Black Box observations. The regression workflow uses real verification and recovery. Hook and diagnostic demo observations are simulated. | Yes |
 | 34-37 · Release artifacts and publication instructions exist. | IMPLEMENTED AND VERIFIED | [RELEASE-001](#task-release-001), [OSS-001](#task-oss-001)<br>Unpublished local VSIX and release/configuration docs exist; publication was not authorized and no marketplace release was attempted. | No, for the verified scope |
 | 34-38 · No secrets are included in the repository or packaged release. | PARTIALLY IMPLEMENTED | [PRIV-001](#task-priv-001), [TEST-001](#task-test-001)<br>A bounded credential-pattern scan covered tracked and unignored text and VSIX entries. Three test files contain synthetic private-key markers. No package matches were found. Pattern scans cannot prove absence of secrets. | Yes |
@@ -643,14 +643,14 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 <a id="task-ci-001"></a>
 ### CI-001
 
-- **Status** PARTIALLY IMPLEMENTED
+- **Status** IMPLEMENTED AND VERIFIED
 - **Source** [.github/workflows/ci.yml](../.github/workflows/ci.yml)
 - **Entry points** GitHub Actions
 - **Tests** No automated test mapped
-- **Recorded evidence** Windows and Linux CI builds, checks, tests installed hosts, packages and inspects VSIX artifacts, scans credentials and audits dependencies. See FINAL_STATUS.md for hosted run results. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** [Hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50148553200) passed on Windows and Linux for `62d0b7108901d80a64569bb41896c24bacf8c64f`, including development and installed hosts, VSIX inspection, credential scanning and dependency audit. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** TOOL-001, TEST-001
-- **Remaining work** Observe successful hosted workflows on supported platforms
-- **Release blocking** Yes
+- **Remaining work** Rerun CI after changes to the release source
+- **Release blocking** No, for the verified scope
 
 <a id="task-release-001"></a>
 ### RELEASE-001
@@ -695,7 +695,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [RELEASE_ACCEPTANCE.md](../RELEASE_ACCEPTANCE.md), [TASKS.md](../TASKS.md)
 - **Entry points** Acceptance matrix
 - **Tests** No automated test mapped
-- **Recorded evidence** Added a 40-row §34 acceptance map with current implementation status, evidence, and remaining gaps in `RELEASE_ACCEPTANCE.md`. Full acceptance remains open because multiple mandatory capabilities are Planned/Research, hosted validation and manual accessibility review remain open, and release blockers remain. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Added a 40-row §34 acceptance map with current implementation status, evidence, and remaining gaps in `RELEASE_ACCEPTANCE.md`. Full acceptance remains open because multiple mandatory capabilities are Planned/Research, manual accessibility review remains open, and release blockers remain. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** all applicable tasks
 - **Remaining work** Complete mandatory requirements and independent acceptance review
 - **Release blocking** Yes
