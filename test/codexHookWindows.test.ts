@@ -20,8 +20,8 @@ describe('Codex Windows hook wrapper', () => {
    };
    const command = snippet.hooks.UserPromptSubmit![0]!.hooks[0]!.commandWindows;
    assert.ok(!command.includes('$input -join'));
-   const run = (input: string): string => {
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
+   const run = (input: string, forceUtf8Preamble = false): string => {
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', (forceUtf8Preamble ? '[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($true); ' : '') + command],
      {input: Buffer.from(input, 'utf8'), encoding:'utf8', timeout: 8000, maxBuffer: 1024 * 1024});
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout;
@@ -30,6 +30,7 @@ describe('Codex Windows hook wrapper', () => {
    const result = JSON.parse(run(input)) as {bytes:number;hash:string};
    assert.equal(result.bytes, Buffer.byteLength(input));
    assert.equal(result.hash, createHash('sha256').update(input).digest('hex'));
+   assert.equal(JSON.parse(run(input, true)).hash, result.hash, 'the child receives no encoding preamble');
    assert.equal(run(JSON.stringify({value:'x'.repeat(32769)})).trim(), '{}');
    assert.equal(run('{} trailing').trim(), '{}');
    assert.equal(run('{invalid').trim(), '{}');

@@ -50,6 +50,7 @@ export function codexHookSetupSnippet(extensionPath: string, configPath: string)
     '$s = New-Object System.Diagnostics.ProcessStartInfo;',
     `$s.FileName = ${quotePowerShell(node)};`,
     `$s.Arguments = ${quotePowerShell(argumentsWindows)};`,
+    '[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false);',
     '$s.UseShellExecute = $false; $s.RedirectStandardInput = $true; $s.RedirectStandardOutput = $true; $s.CreateNoWindow = $true;',
     '$p = [System.Diagnostics.Process]::Start($s); $p.StandardInput.BaseStream.Write($b, 0, $b.Length); $p.StandardInput.BaseStream.Close();',
     '$r = $p.StandardOutput.ReadToEnd(); $p.WaitForExit(); [Console]::Write($r);',
