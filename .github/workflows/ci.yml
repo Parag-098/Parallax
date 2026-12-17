@@ -46,6 +46,15 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Resolve Windows temporary directory
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $temporary = node -p "require('fs').realpathSync.native(require('os').tmpdir())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "TEMP=$temporary"
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "TMP=$temporary"
+
       - name: Install locked dependencies
         run: npm ci
 
