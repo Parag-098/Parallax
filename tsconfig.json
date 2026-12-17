@@ -1,4 +1,4 @@
 {
   "compilerOptions": { "target": "ES2022", "module": "commonjs", "lib": ["ES2022"], "outDir": "out", "rootDir": "src", "strict": true, "esModuleInterop": true, "sourceMap": true, "skipLibCheck": true, "types": ["node", "vscode"] },
-  "include": ["src/extension.ts", "src/core/**/*.ts"], "exclude": ["node_modules", "out"]
+  "include": ["src/extension.ts", "src/agentHook.ts", "src/claudeHook.ts", "src/copilotHook.ts", "src/clineHook.ts", "src/cursorHook.ts", "src/cli.ts", "src/manage.ts", "src/mcp.ts", "src/bundle.ts", "src/historyArchive.ts", "src/mergeHistory.ts", "src/core/**/*.ts"], "exclude": ["node_modules", "out"]
 }

@@ -1,0 +1,74 @@
+{
+  "browser": "158.0.8127.108",
+  "viewport": {
+    "width": 360,
+    "height": 800
+  },
+  "runs": 3,
+  "basis": "Synthetic webview message through two animation frames after rendering",
+  "results": [
+    {
+      "events": 100,
+      "medianMs": 75,
+      "samples": [
+        {
+          "ms": 80,
+          "rows": 100,
+          "heapBytes": 6413024
+        },
+        {
+          "ms": 67,
+          "rows": 100,
+          "heapBytes": 6420504
+        },
+        {
+          "ms": 75,
+          "rows": 100,
+          "heapBytes": 6410848
+        }
+      ]
+    },
+    {
+      "events": 1000,
+      "medianMs": 106,
+      "samples": [
+        {
+          "ms": 106,
+          "rows": 200,
+          "heapBytes": 5702480
+        },
+        {
+          "ms": 106,
+          "rows": 200,
+          "heapBytes": 5721048
+        },
+        {
+          "ms": 105,
+          "rows": 200,
+          "heapBytes": 5702612
+        }
+      ]
+    },
+    {
+      "events": 5000,
+      "medianMs": 111,
+      "samples": [
+        {
+          "ms": 111,
+          "rows": 200,
+          "heapBytes": 6144009
+        },
+        {
+          "ms": 109,
+          "rows": 200,
+          "heapBytes": 6129173
+        },
+        {
+          "ms": 115,
+          "rows": 200,
+          "heapBytes": 6097169
+        }
+      ]
+    }
+  ]
+}

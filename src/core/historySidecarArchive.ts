@@ -1,0 +1,268 @@
+import * as fs from 'fs/promises';
+import { constants as flags } from 'fs';
+import * as path from 'path';
+import { createHash } from 'crypto';
+import { DevelopmentMemoryNote, DevelopmentMemoryStore, MEMORY_CATEGORIES, validateMemoryDraft } from './developmentMemory';
+import { importHistoryArchive, inspectHistoryArchive, prepareHistoryArchive, previewHistoryArchiveImport } from './historyArchive';
+import type { HistoryStore } from './store';
+import { InspectionConfig } from './localInspection';
+import { containsLikelySecret } from './secretDetection';
+import { checkpointMatchesEvent } from './checkpointEvidence';
+import { memoryEventKindEligible } from './developmentMemoryEvidence';
+import { summarizeVerificationEntries, validateVerificationEntry, validateVerificationHistoryLink, VerificationEntry,
+ VerificationHistoryLink, VerificationStore } from './verification';
+import { sameVerificationFileIdentity, validateVerificationEvidence, VerificationEvidence } from './verificationEvidence';
+
+const MAX_BYTES=32*1024*1024, MAX_VERIFICATION=8*1024*1024;
+const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const digest=(v:Buffer)=>createHash('sha256').update(v).digest('hex');
+const exact=(v:Record<string,unknown>,keys:string[])=>{
+ if(Object.keys(v).length!==keys.length||Object.keys(v).some(k=>!keys.includes(k)))throw new Error('Invalid sidecar archive fields');
+};
+const privateText=(text:string)=>containsLikelySecret(text)||/\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*:|\bbearer\s+\S+/i.test(text);
+const RECOVERY_LINK_LIMITATION='History bundles omit selective recovery associations. Verification results remain available without those labels.';
+type Policy=Pick<InspectionConfig,'patterns'|'rootPrefixes'>;
+export interface SidecarSelection { verification:boolean; memory:boolean; verificationEvidence?:boolean; }
+interface VerificationSidecar { entries:VerificationEntry[]; links:VerificationHistoryLink[]; evidence?:VerificationEvidence[]; }
+interface Envelope {schemaVersion:2|3;kind:'parallax-history-sidecars';history:unknown;
+ verification:VerificationSidecar|null;memory:DevelopmentMemoryNote[]|null;omitted:{verification:number;memory:number};}
+
+/** Read the exact regular file opened, with bounded bytes and no links. */
+async function readVerificationLines<T>(directory:string,name:string,maxRows:number,
+ validate:(value:unknown)=>asserts value is T):Promise<T[]>{
+ const file=path.join(directory,name),same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+ let before;
+ try{before=await fs.lstat(file,{bigint:true});}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return[];throw error;}
+ if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size>BigInt(MAX_VERIFICATION))
+  throw new Error('Unsafe verification sidecar file');
+ const handle=await fs.open(file,flags.O_RDONLY|(flags.O_NOFOLLOW??0));
+ try{
+  const opened=await handle.stat({bigint:true});
+  if(!opened.isFile()||opened.nlink!==1n||!sameVerificationFileIdentity(opened,before)||opened.size!==before.size||
+   !same(await fs.realpath(file),file)||process.platform==='linux'&&!same(await fs.realpath('/proc/self/fd/'+handle.fd),file))
+   throw new Error('Verification sidecar file changed');
+  const bytes=Buffer.alloc(Number(opened.size));let offset=0;
+  while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);
+   if(!read.bytesRead)throw new Error('Verification sidecar file changed');offset+=read.bytesRead;}
+  const after=await handle.stat({bigint:true});
+  if(after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs||
+   (await handle.read(Buffer.alloc(1),0,1,bytes.length)).bytesRead)throw new Error('Verification sidecar file changed');
+  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),lines=text?text.split('\n'):[];
+  if(lines.at(-1)==='')lines.pop();
+  if(lines.length>maxRows||lines.some(line=>!line))throw new Error('Invalid verification sidecar records');
+  return lines.map(line=>{const value:unknown=JSON.parse(line);validate(value);return value;});
+ }finally{await handle.close();}
+}
+
+function validateNote(value:unknown,workspaceId:string):asserts value is DevelopmentMemoryNote{
+ if(!object(value))throw new Error('Invalid archived memory');
+ const n=value as unknown as DevelopmentMemoryNote;
+ const keys=['schemaVersion','id','workspaceId','createdAt','text','evidence',...(n.category===undefined?[]:['category']),...(n.decision===undefined?[]:['decision'])];
+ exact(value,keys);
+ if(typeof n.id!=='string'||!UUID.test(n.id)||n.workspaceId!==workspaceId||!Number.isSafeInteger(n.createdAt)||n.createdAt<0||
+  n.category!==undefined&&!MEMORY_CATEGORIES.includes(n.category)||n.decision!==undefined&&!object(n.decision)||
+  typeof n.text!=='string'||privateText(n.text)||n.decision&&Object.values(n.decision).some(v=>typeof v!=='string'||privateText(v))||
+  n.schemaVersion!==(n.evidence?.kind==='task'?5:n.evidence?.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined)?4:n.decision?3:n.category?2:1)||Buffer.byteLength(JSON.stringify(n),'utf8')>16*1024)
+  throw new Error('Invalid or private archived memory');
+ const draft=validateMemoryDraft(workspaceId,{text:n.text,evidence:n.evidence,...(n.category?{category:n.category}:{}),...(n.decision?{decision:n.decision}:{})});
+ if(draft.text!==n.text)throw new Error('Noncanonical archived memory');
+}
+
+/** Validate the envelope and every cross-reference against the unchanged v1 history. */
+export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspaceId:string){
+ if(!bytes.length||bytes.length>MAX_BYTES)throw new Error('Sidecar archive exceeds its limit');
+ const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),value:unknown=JSON.parse(text);
+ if(!object(value))throw new Error('Invalid sidecar archive');
+ exact(value,['schemaVersion','kind','history','verification','memory','omitted']);
+ if((value.schemaVersion!==2&&value.schemaVersion!==3)||value.kind!=='parallax-history-sidecars'||JSON.stringify(value)!==text||!object(value.omitted))
+  throw new Error('Unsupported sidecar archive');
+ exact(value.omitted,['verification','memory']);
+ for(const n of Object.values(value.omitted))if(!Number.isSafeInteger(n)||Number(n)<0||Number(n)>10000)throw new Error('Invalid omission count');
+ const historyBytes=Buffer.from(JSON.stringify(value.history),'utf8');
+ const history=inspectHistoryArchive(historyBytes,policy,workspaceId);
+ const sessions=new Map(history.archive.sessions.map(s=>[s.session.id,s]));
+ const eventMatches=(sessionId:string,sequence:number,eventId?:string)=>{
+  const event=sessions.get(sessionId)?.events[sequence-1];
+  return !!event&&event.sequence===sequence&&(eventId===undefined||event.id===eventId);
+ };
+ const memoryEventMatches=(e:Extract<DevelopmentMemoryNote['evidence'],{kind:'event'}>)=>{
+  if(!eventMatches(e.sessionId,e.sequence,e.eventId))return false;
+  const session=sessions.get(e.sessionId)!,event=session.events[e.sequence-1]!;
+  if(!memoryEventKindEligible(event))return false;
+  if(e.file&&(!['create','modify','save'].includes(event.kind)||event.path!==e.file.path||event.contentHash!==e.file.contentHash))return false;
+  if(e.checkpointId){const checkpoint=session.checkpoints.find(c=>c.id===e.checkpointId);
+   if(!checkpoint||!checkpointMatchesEvent(checkpoint,event))return false;}
+  return true;
+ };
+ const runs=new Map<string,ReturnType<typeof summarizeVerificationEntries>[number]>();
+ if(value.verification!==null){
+  if(!object(value.verification))throw new Error('Invalid verification sidecar');
+  exact(value.verification,value.schemaVersion===3?['entries','links','evidence']:['entries','links']);
+  const {entries,links,evidence}=value.verification;
+  if(!Array.isArray(entries)||entries.length>5000||!Array.isArray(links)||links.length>10000||
+   Buffer.byteLength(JSON.stringify(value.verification),'utf8')>MAX_VERIFICATION)throw new Error('Verification sidecar exceeds its limit');
+  for(const entry of entries){validateVerificationEntry(entry);if(entry.workspaceId!==workspaceId||privateText(entry.profileId)||
+   entry.kind==='started'&&entry.sessionId!==undefined&&!sessions.has(entry.sessionId))throw new Error('Unlinked or private verification');}
+  for(const run of summarizeVerificationEntries(entries as VerificationEntry[]))runs.set(run.runId,run);
+  const seen=new Set<string>(),linked=new Set<string>();
+  for(const link of links){
+   validateVerificationHistoryLink(link);
+   const run=runs.get(link.runId),key=link.runId+':'+link.phase;
+   const state=link.phase==='before'?run?.before:run?.after;
+   if(link.workspaceId!==workspaceId||!run||run.sessionId!==link.sessionId||!state||state.fingerprint!==link.fingerprint||
+    !eventMatches(link.sessionId,link.sequence)||seen.has(key))throw new Error('Unlinked verification endpoint');
+   seen.add(key);linked.add(link.runId);
+  }
+  for(const run of runs.values())if(!run.sessionId&&!linked.has(run.runId))throw new Error('Verification has no archived history link');
+  if(value.schemaVersion===3){
+   if(!Array.isArray(evidence)||evidence.length>2500)throw new Error('Invalid archived verification evidence');
+   const completed=new Set((entries as VerificationEntry[]).filter(e=>e.kind==='completed').map(e=>e.runId)),seenEvidence=new Set<string>();
+   for(const item of evidence){validateVerificationEvidence(item);if(item.workspaceId!==workspaceId||!completed.has(item.runId)||seenEvidence.has(item.runId))throw new Error('Unlinked archived verification evidence');seenEvidence.add(item.runId);}
+  }
+ }
+ if(value.schemaVersion===3&&value.verification===null)throw new Error('Verification evidence requires verification history');
+ const ids=new Set<string>();
+ if(value.memory!==null){
+  if(!Array.isArray(value.memory)||value.memory.length>500)throw new Error('Memory sidecar exceeds its limit');
+  for(const note of value.memory){
+   validateNote(note,workspaceId);
+   if(ids.has(note.id)||!(note.evidence.kind==='event'?memoryEventMatches(note.evidence):
+    note.evidence.kind==='verification'&&runs.has(note.evidence.runId)))throw new Error('Duplicate or unlinked memory');
+   ids.add(note.id);
+  }
+ }
+ const envelope=value as unknown as Envelope;
+ return {envelope,historyBytes,summary:{schemaVersion:value.schemaVersion as 2|3,digest:digest(bytes),history:history.summary,
+  limitations:envelope.verification?[RECOVERY_LINK_LIMITATION]:[],
+  verification:envelope.verification?{runs:[...runs.values()].map(r=>({runId:r.runId,profileId:r.profileId,result:r.result,status:r.status})),
+   entries:envelope.verification.entries,links:envelope.verification.links,...(envelope.verification.evidence?{evidence:envelope.verification.evidence}:{})}:null,memory:envelope.memory,omitted:envelope.omitted}};
+}
+
+/** Optional sidecars are limited to evidence linked to the selected complete history. */
+export async function prepareHistorySidecarArchive(config:InspectionConfig,selection:SidecarSelection,cancelled:()=>boolean=()=>false,readOnlyPreview=false,heldWriter?:HistoryStore){
+ if(!selection||typeof selection.verification!=='boolean'||typeof selection.memory!=='boolean'||
+  selection.verificationEvidence!==undefined&&typeof selection.verificationEvidence!=='boolean'||selection.verificationEvidence&&!selection.verification||
+  Object.keys(selection).some(k=>!['verification','memory','verificationEvidence'].includes(k))||!selection.verification&&!selection.memory)
+  throw new Error('Select at least one sidecar');
+ const check=()=>{if(cancelled())throw new Error('Sidecar archive cancelled');};
+ const base=await prepareHistoryArchive(config,cancelled,heldWriter,readOnlyPreview);check();
+ const {archive}=inspectHistoryArchive(base.bytes,config,config.workspaceId);
+ const sessions=new Map(archive.sessions.map(s=>[s.session.id,s]));
+ const matches=(id:string,seq:number,eventId?:string)=>{const e=sessions.get(id)?.events[seq-1];return !!e&&e.sequence===seq&&(eventId===undefined||e.id===eventId);};
+ const matchesMemory=(e:Extract<DevelopmentMemoryNote['evidence'],{kind:'event'}>)=>{
+  if(!matches(e.sessionId,e.sequence,e.eventId))return false;
+  const session=sessions.get(e.sessionId)!,event=session.events[e.sequence-1]!;
+  if(!memoryEventKindEligible(event))return false;
+  if(e.file&&(!['create','modify','save'].includes(event.kind)||event.path!==e.file.path||event.contentHash!==e.file.contentHash))return false;
+  if(e.checkpointId){const checkpoint=session.checkpoints.find(c=>c.id===e.checkpointId);
+   if(!checkpoint||!checkpointMatchesEvent(checkpoint,event))return false;}
+  return true;
+ };
+ let verification:VerificationSidecar|null=null,memory:DevelopmentMemoryNote[]|null=null;
+ const omitted={verification:0,memory:0};
+ if(selection.verification){
+  const dir=path.join(config.directory,'verification');
+  let entries:VerificationEntry[]=[],links:VerificationHistoryLink[]=[];
+  try{
+   const info=await fs.lstat(dir);if(!info.isDirectory()||info.isSymbolicLink()||
+    (process.platform==='win32'?(await fs.realpath(dir)).toLowerCase()!==dir.toLowerCase():await fs.realpath(dir)!==dir))
+    throw new Error('Unsafe verification directory');
+   entries=await readVerificationLines(dir,'verification-v1.jsonl',5000,validateVerificationEntry);
+   links=await readVerificationLines(dir,'verification-history-links-v1.jsonl',10000,validateVerificationHistoryLink);
+  }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  const runs=summarizeVerificationEntries(entries),validLinks=links.filter(l=>matches(l.sessionId,l.sequence));
+  const linked=new Set(validLinks.map(l=>l.runId)),keep=new Set(runs.filter(r=>
+   (!r.sessionId||sessions.has(r.sessionId))&&(!!r.sessionId||linked.has(r.runId))&&!privateText(r.profileId)).map(r=>r.runId));
+  omitted.verification=runs.length-keep.size;
+  verification={entries:entries.filter(e=>keep.has(e.runId)),links:validLinks.filter(l=>keep.has(l.runId))};
+  if(selection.verificationEvidence){
+   let evidence:VerificationEvidence[]=[];
+   try{evidence=await readVerificationLines(dir,'verification-evidence-v1.jsonl',2500,validateVerificationEvidence);}
+   catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+   const completed=new Set(entries.filter(e=>e.kind==='completed').map(e=>e.runId));
+   if(evidence.some(e=>e.workspaceId!==config.workspaceId))throw new Error('Foreign verification evidence');
+   verification.evidence=evidence.filter(e=>keep.has(e.runId)&&completed.has(e.runId));
+  }
+ }
+ if(selection.memory){
+  const listed=await new DevelopmentMemoryStore(config.directory,config.workspaceId).list();
+  const runIds=new Set(verification?.entries.filter(e=>e.kind==='started').map(e=>e.runId)??[]);
+  memory=[];
+  for(const note of listed.notes){
+   check();
+   try{
+    validateNote(note,config.workspaceId);
+    const e=note.evidence,linked=e.kind==='event'?matchesMemory(e):e.kind==='verification'&&runIds.has(e.runId);
+    if(linked)memory.push(note);else omitted.memory++;
+   }catch{omitted.memory++;}
+  }
+  omitted.memory+=listed.unavailable;
+ }
+ check();
+ const envelope:Envelope={schemaVersion:selection.verificationEvidence?3:2,kind:'parallax-history-sidecars',history:JSON.parse(base.bytes.toString('utf8')),verification,memory,omitted};
+ const bytes=Buffer.from(JSON.stringify(envelope),'utf8');
+ return {bytes,summary:inspectHistorySidecarArchive(bytes,config,config.workspaceId).summary};
+}
+
+export async function previewHistorySidecarImport(bytes:Buffer,policy:Policy,workspaceId:string,output:string,protectedStore:string){
+ const inspected=inspectHistorySidecarArchive(bytes,policy,workspaceId);
+ const base=await previewHistoryArchiveImport(inspected.historyBytes,policy,workspaceId,output,protectedStore);
+ const confirmation=digest(Buffer.from(JSON.stringify(['history-sidecar-import-v2',inspected.summary.digest,base.confirmation])));
+ return {...inspected.summary,output,confirmation,limitations:[...base.limitations,...inspected.summary.limitations]};
+}
+
+/** The history import marker stays in place until all staged sidecars have been checked. */
+export async function importHistorySidecarArchive(bytes:Buffer,policy:Policy,workspaceId:string,output:string,protectedStore:string,
+ confirmation:string,cancelled:()=>boolean=()=>false){
+ const preview=await previewHistorySidecarImport(bytes,policy,workspaceId,output,protectedStore);
+ if(confirmation!==preview.confirmation||cancelled())throw new Error('Sidecar import confirmation does not match or context changed');
+ const inspected=inspectHistorySidecarArchive(bytes,policy,workspaceId);
+ const base=await previewHistoryArchiveImport(inspected.historyBytes,policy,workspaceId,output,protectedStore);
+ if(digest(Buffer.from(JSON.stringify(['history-sidecar-import-v2',inspected.summary.digest,base.confirmation])))!==confirmation)
+  throw new Error('Sidecar import destination changed');
+ const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+ const beforeComplete=async(root:string)=>{
+  const rootInfo=await fs.lstat(root,{bigint:true});
+  const check=async(dir:string)=>{
+   if(cancelled())throw new Error('Sidecar import cancelled');
+   const r=await fs.lstat(root,{bigint:true}),d=await fs.lstat(dir,{bigint:true});
+   if(!r.isDirectory()||r.isSymbolicLink()||!sameVerificationFileIdentity(r,rootInfo)||
+    !d.isDirectory()||d.isSymbolicLink()||!same(await fs.realpath(dir),dir))throw new Error('Sidecar destination changed');
+  };
+  const write=async(dir:string,name:string,data:Buffer)=>{
+   await check(dir);const file=path.join(dir,name);
+   const handle=await fs.open(file,flags.O_WRONLY|flags.O_CREAT|flags.O_EXCL|(flags.O_NOFOLLOW??0),0o600);
+   try{
+    const opened=await handle.stat({bigint:true}),located=await fs.lstat(file,{bigint:true});await check(dir);
+    if(!opened.isFile()||!located.isFile()||located.isSymbolicLink()||opened.nlink!==1n||
+     !sameVerificationFileIdentity(opened,located)||!same(await fs.realpath(file),file)||
+     process.platform==='linux'&&!same(await fs.realpath('/proc/self/fd/'+handle.fd),file))throw new Error('Sidecar file changed');
+    await handle.writeFile(data);await handle.sync();
+   }finally{await handle.close();}
+  };
+  const {verification,memory}=inspected.envelope;
+  if(verification){
+   await check(root);const dir=path.join(root,'verification');await fs.mkdir(dir,{mode:0o700});await check(dir);
+   const lines=(values:readonly unknown[])=>Buffer.from(values.map(v=>JSON.stringify(v)+'\n').join(''),'utf8');
+   await write(dir,'verification-v1.jsonl',lines(verification.entries));
+   await write(dir,'verification-history-links-v1.jsonl',lines(verification.links));
+   if(verification.evidence)await write(dir,'verification-evidence-v1.jsonl',lines(verification.evidence));
+   const store=new VerificationStore(dir,workspaceId);
+   if(JSON.stringify(await store.entries())!==JSON.stringify(verification.entries)||
+    JSON.stringify(await store.historyLinks())!==JSON.stringify(verification.links)||
+    verification.evidence&&JSON.stringify(await store.evidenceRecords())!==JSON.stringify(verification.evidence))throw new Error('Staged verification validation failed');
+  }
+  if(memory){
+   await check(root);const dir=path.join(root,'memory-v1');await fs.mkdir(dir,{mode:0o700});await check(dir);
+   for(const note of memory)await write(dir,note.id+'.json',Buffer.from(JSON.stringify(note),'utf8'));
+   const listed=await new DevelopmentMemoryStore(root,workspaceId).list();
+   const ordered=(notes:readonly DevelopmentMemoryNote[])=>[...notes].sort((a,b)=>a.id.localeCompare(b.id));
+   if(listed.unavailable||JSON.stringify(ordered(listed.notes))!==JSON.stringify(ordered(memory)))
+    throw new Error('Staged memory validation failed');
+  }
+  await check(root);
+ };
+ await importHistoryArchive(inspected.historyBytes,policy,workspaceId,output,protectedStore,base.confirmation,cancelled,beforeComplete);
+ return preview;
+}

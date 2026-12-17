@@ -1,0 +1,12 @@
+# Catalog discovery measurements
+
+Run `npm run build:extension`, then `node --expose-gc scripts/benchmark-catalog-cold.cjs` from the repository root. Add `--full-migration` to measure migration to completion. Use `--count=1000` to limit that run to the smaller fixture. Full migration can take substantially longer on large catalogs.
+
+The 2026-12-17 Windows run used Node 24.16.0 and disposable, freshly written legacy session files. The first page and repeated fallback scans were measured before migration completed. The indexed measurements use a separately seeded catalog head and include source-name stamp revalidation. They do not represent a completed migration or a cold operating-system disk cache.
+
+| Sessions | First page | Three bounded migration calls | Repeated fallback pages | Seeded indexed pages |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1.01 s | 2.93 s | 1.00–1.06 s | 105–149 ms |
+| 5,000 | 4.98 s | 14.97 s | 5.27–6.62 s | 144–151 ms |
+
+Cancellation was observed in approximately 3 ms. A separate `--count=1000 --full-migration` run completed in 32 calls and 31.83 s. Indexed pages then took 98–105 ms. Memory deltas are recorded by the script and vary with garbage collection. Legacy fallback scans still scale with catalog size. The implementation bounds concurrent metadata reads to 16 and preserves cursor ordering. Real cold-disk activation and full 5,000-session migration remain unverified.

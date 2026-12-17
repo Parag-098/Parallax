@@ -1,0 +1,9 @@
+# Cline task hooks
+
+Cline documents task start, resume and cancellation hooks. The current hook reference also lists TaskComplete as coming soon, so completion is recorded only when Cline actually delivers it. The VS Code hook factory discovers executable extensionless files on Unix and explicit .ps1 files on Windows. See the [Cline hook reference](https://github.com/cline/cline/blob/main/.clinerules/hooks/README.md) and [hook factory](https://github.com/cline/cline/blob/main/apps/vscode/src/core/hooks/hook-factory.ts).
+
+Parallax's opt-in helper checks the exact single workspace root and a fresh local authorization control. It retains a workspace-scoped hash of the task ID, boundary kind, observation time and generated ID. Prompt text, user IDs, tool arguments, output and workspace paths are omitted. The helper always returns a neutral cancel=false response. Boundaries reflect Cline reports and do not establish file authorship or verification success.
+
+The setup command presents file contents for manual review. Save each file under the workspace's .clinerules/hooks directory using the indicated filename. Enable hooks in Cline's feature settings. On Unix, make the files executable. Review existing hooks before replacing anything. Remove the files and disable Parallax capture to stop recording. Hooks require a local Node executable. Workspace hooks can be shared by Git, so keep machine-specific paths private.
+
+Reports use a bounded 2,000-slot store in cline-task-boundaries-v1. Compaction and garbage collection coordinate its writer lock and preserve validated slot bytes. An abandoned .write-lock requires closing all writers before manual inspection and removal. Local tests exercise the helper and maintenance with synthetic payloads. No Cline runtime was available for genuine delivery testing, so provider delivery remains unverified.

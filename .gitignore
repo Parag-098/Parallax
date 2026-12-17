@@ -9,6 +9,7 @@ build/
 # VS Code extension packaging
 *.vsix
 .vscode-test/
+artifacts/
 
 # Environment and secrets
 .env
@@ -18,6 +19,10 @@ build/
 # Logs
 *.log
 npm-debug.log*
+
+# Python bytecode from local validation
+__pycache__/
+*.py[cod]
 
 # OS files
 .DS_Store

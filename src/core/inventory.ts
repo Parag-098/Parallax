@@ -1,18 +1,19 @@
 import * as fs from 'fs/promises';
-import { constants as fsConstants } from 'fs';
 import * as path from 'path';
-import { hashContent, isSupportedText } from './content';
+import { decodeUtf8Text, hashContent, isSupportedText } from './content';
 import { isExcluded } from './excludes';
+import { containsLikelySecret } from './secretDetection';
+import { readBoundedWorkspaceFile, workspaceFileMetadata, WorkspaceFileMetadata } from './boundedWorkspaceFile';
 
-export interface InventoryResult { files:Record<string,string>; contents:Record<string,string>; omittedPaths:string[]; omissionsTruncated:boolean; complete:boolean; filesRead:number; bytesRead:number; }
-interface Candidate { relative:string; absolute:string; realPath:string; size:number; mtimeMs:number; ctimeMs:number; }
+export interface InventoryResult { files:Record<string,string>; contents:Record<string,string>; omittedPaths:string[]; omissionsTruncated:boolean; complete:boolean; filesRead:number; bytesRead:number; filesInspected:number; bytesReserved:number; unsupportedFiles:number; }
+type Candidate = WorkspaceFileMetadata;
 const FILE_WORKERS=16;
 const READ_WORKERS=8;
 
 /** Capture a bounded eligible-text baseline. Enumeration stays ordered; bounded workers read independent files. */
-export async function inventoryWorkspace(rootPath:string,patterns:string[],options:{maxFiles?:number;maxBytes?:number;excludedStoragePath?:string}={}):Promise<InventoryResult>{
+export async function inventoryWorkspace(rootPath:string,patterns:string[],options:{maxFiles?:number;maxBytes?:number;excludedStoragePath?:string;includeContents?:boolean;secretDetectionEnabled?:boolean}={}):Promise<InventoryResult>{
  const root=await fs.realpath(rootPath),maxFiles=options.maxFiles??5000,maxBytes=options.maxBytes??64*1024*1024,candidates:string[]=[],files:Record<string,string>={},contents:Record<string,string>={},omittedPaths:string[]=[];
- let complete=true,omissionsTruncated=false,entriesVisited=0,filesRead=0,bytesRead=0;
+ let complete=true,omissionsTruncated=false,entriesVisited=0,filesRead=0,bytesRead=0,unsupportedFiles=0;
  if(!Number.isSafeInteger(maxFiles)||maxFiles<1||!Number.isSafeInteger(maxBytes)||maxBytes<1)throw new Error('Inventory limits must be positive safe integers');
  const excludedStorage=options.excludedStoragePath?await fs.realpath(options.excludedStoragePath).catch(()=>path.resolve(options.excludedStoragePath!)):undefined;
  const omit=(relative:string):void=>{if(omittedPaths.length<500)omittedPaths.push(relative);else omissionsTruncated=true;};
@@ -22,9 +23,9 @@ export async function inventoryWorkspace(rootPath:string,patterns:string[],optio
    entriesVisited++;if(entriesVisited>50000){complete=false;omissionsTruncated=true;return;}
    const absolute=path.join(directory,entry.name),relative=path.relative(root,absolute).split(path.sep).join('/');
    if(isExcluded(relative,patterns)||excludedStorage&&inside(excludedStorage,absolute))continue;
-   if(entry.isSymbolicLink()){omit(relative);continue;}
+   if(entry.isSymbolicLink()){complete=false;omit(relative);continue;}
    if(entry.isDirectory()){
-    try{const real=await fs.realpath(absolute);if(!inside(root,real)){omit(relative);continue;}}catch{complete=false;omit(relative);continue;}
+    try{const real=await fs.realpath(absolute);if(!inside(root,real)){complete=false;omit(relative);continue;}}catch{complete=false;omit(relative);continue;}
     await walk(absolute);if(entriesVisited>50000)return;continue;
    }
    if(entry.isFile())candidates.push(relative);
@@ -34,11 +35,8 @@ export async function inventoryWorkspace(rootPath:string,patterns:string[],optio
  if(candidates.length>maxFiles){complete=false;omissionsTruncated=true;candidates.length=maxFiles;}
 
  const inspected=await mapConcurrent(candidates,FILE_WORKERS,async relative=>{
-  const absolute=path.join(root,...relative.split('/'));
   try{
-   const stat=await fs.lstat(absolute);if(!stat.isFile()||stat.isSymbolicLink()){omit(relative);return undefined;}
-   const realPath=await fs.realpath(absolute);if(!inside(root,realPath))throw new Error('File resolves outside workspace');
-   return{relative,absolute,realPath,size:stat.size,mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs} satisfies Candidate;
+   return await workspaceFileMetadata(root,relative);
   }catch{complete=false;omit(relative);return undefined;}
  });
 
@@ -46,25 +44,20 @@ export async function inventoryWorkspace(rootPath:string,patterns:string[],optio
  const admitted:Candidate[]=[];let reservedBytes=0;
  for(const candidate of inspected){
   if(!candidate)continue;
-  if(candidate.size>10*1024*1024||candidate.size>maxBytes-reservedBytes){complete=false;omit(candidate.relative);continue;}
-  reservedBytes+=candidate.size;admitted.push(candidate);
+  if(candidate.size>10n*1024n*1024n||candidate.size>BigInt(maxBytes-reservedBytes)){complete=false;omit(candidate.relative);continue;}
+  reservedBytes+=Number(candidate.size);admitted.push(candidate);
  }
  await mapConcurrent(admitted,READ_WORKERS,async candidate=>{
   try{
-   const handle=await fs.open(candidate.realPath,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW??0));
-   let bytes:Buffer;
-   try{
-    const opened=await handle.stat();if(!opened.isFile()||opened.size!==candidate.size||opened.size>10*1024*1024)throw new Error('File changed after inventory metadata was read');
-    bytes=Buffer.alloc(opened.size);let offset=0;
-    while(offset<bytes.length){const result=await handle.read(bytes,offset,bytes.length-offset,offset);if(result.bytesRead===0)throw new Error('File shortened during inventory');offset+=result.bytesRead;}
-    const afterOpen=await handle.stat(),afterPath=await fs.realpath(candidate.absolute);
-    if(afterPath!==candidate.realPath||!inside(root,afterPath)||afterOpen.size!==opened.size||afterOpen.mtimeMs!==opened.mtimeMs||afterOpen.ctimeMs!==opened.ctimeMs)throw new Error('File changed during inventory');
-   }finally{await handle.close();}
-   if(!isSupportedText(bytes!)){omit(candidate.relative);return;}
-   const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes!);files[candidate.relative]=hashContent(text);contents[candidate.relative]=text;filesRead++;bytesRead+=bytes!.length;
+   const bytes=await readBoundedWorkspaceFile(root,candidate.relative,Number(candidate.size),candidate);
+   if(!isSupportedText(bytes!)){unsupportedFiles++;omit(candidate.relative);return;}
+   const text=decodeUtf8Text(bytes!);if(options.secretDetectionEnabled!==false&&containsLikelySecret(text)){complete=false;omissionsTruncated=true;return;}
+   Object.defineProperty(files,candidate.relative,{value:hashContent(text),enumerable:true,writable:true,configurable:true});
+   if(options.includeContents!==false)Object.defineProperty(contents,candidate.relative,{value:text,enumerable:true,writable:true,configurable:true});
+   filesRead++;bytesRead+=bytes!.length;
   }catch{complete=false;omit(candidate.relative);}
  });
- return{files,contents,omittedPaths,omissionsTruncated,complete,filesRead,bytesRead};
+ return{files,contents,omittedPaths,omissionsTruncated,complete,filesRead,bytesRead,filesInspected:candidates.length,bytesReserved:reservedBytes,unsupportedFiles};
 }
 
 async function mapConcurrent<T,R>(items:readonly T[],concurrency:number,work:(item:T)=>Promise<R>):Promise<R[]>{

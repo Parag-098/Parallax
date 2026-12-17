@@ -58,4 +58,4 @@ The automated suite exercises multi-file restore preflight and successful create
 - **Technical follow-up:** run two separate VS Code windows concurrently on the same project and simulate owner shutdown during active writes; add a deterministic restoration mid-apply rollback fault-injection test.
 - **Risk:** local malicious filesystem races cannot be fully closed with Node path-based rename operations; avoid describing restore as immune to a concurrent local attacker.
 - **Dependency follow-up:** decide whether to raise the development toolchain floor to Node 20.19+ and migrate Mocha 12, or adopt a separately validated compatible dependency remediation. Production dependencies remain audit-clean.
-- **External prerequisite:** project ownership must choose a license and provide the corresponding LICENSE file before publishing. No license has been selected.
+- **Historical note correction (2026-12-13):** the current checkout includes an MIT `LICENSE` and package metadata points to it. Confirm copyright and licensing ownership before publication; the earlier “no license selected” note is stale.

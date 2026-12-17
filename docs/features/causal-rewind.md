@@ -1,142 +1,48 @@
 # Feature: Causal Rewind
 
-- **Status:** Research / Planned. Not implemented.
-- **Working title:** Event-Level Regression Isolation Through Historical Workspace Reconstruction.
-- **Related architecture:** [Historical reconstruction](../../ARCHITECTURE.md#8-historical-reconstruction), [Planned verification and Causal Rewind](../../ARCHITECTURE.md#12-planned-architecture-verification-and-causal-rewind)
+- Status: Partial
+- Architecture: [ADR 0005](../architecture/decisions/0005-causal-experiment-isolation.md)
 
-## Problem
+## Scope
 
-A developer can make many uncommitted changes between a known-good test result and a failing result. Commit-based regression tools may not have a revision for each local edit. Manually reviewing every diff can be slow, especially when multiple changes interact.
+Parallax compares compatible passing and failing verification records and identifies file-level changes between their linked historical endpoints. This comparison describes observed differences. A controlled experiment can test whether a subset reproduces the selected failure under the available provider. The result is evidence about the tested files and conditions, and cannot establish a unique root cause.
 
-Causal Rewind aims to use Parallax's fine-grained local history to find a small set of recorded changes that is sufficient to reproduce a selected test failure.
+The first execution provider supports x86-64 Linux with an existing unprivileged bubblewrap installation, Python 3, and a writable delegated cgroup v2 subtree with memory and pids controllers and cgroup.kill. The extension must be able to place its child in that subtree. A Remote WSL workspace is eligible when its extension host runs on Linux with the WSL remote identity and a valid distribution name. VS Code presents native file URIs inside that host. Explicit remote URIs must also match the distribution authority. Other remote providers, architectures, Windows, macOS, and Linux hosts without those facilities refuse execution. The normal verification runner is never a fallback.
 
-## Product hypothesis
+For Remote WSL, configure the cgroup path in the remote machine settings. The path and all isolation facilities belong to that WSL distribution. Parallax does not create or delegate cgroups. Workspace trust, the single-root requirement, profile matching, confirmation, cancellation and cleanup checks apply on both local Linux and Remote WSL.
 
-A developer should be able to select a known-good verification state and a reproducibly failing state. Parallax should reconstruct the candidate change set, run controlled experiments in a disposable workspace, and report a minimal failure-inducing set with evidence and limitations.
+The extension host must be able to see the delegated subtree and migrate its child into it. A normal WSL-launched host can be outside the systemd service's cgroup namespace and unable to access a separately delegated service. In that case the probe refuses execution. A path in settings alone does not grant access. Arrange delegation and launch the host within the appropriate subtree using your system's administration tools.
 
-This is an engineering/product hypothesis. The underlying ideas of regression bisection and delta debugging are established. The potentially distinctive contribution to investigate is applying change-set minimization to Parallax's fine-grained local event history, including uncommitted changes, with explicit workspace-state provenance.
+## Evidence and source requirements
 
-## Goals
+The selected runs must have complete, linked, single-root endpoints from the same compatible session and matching recorded verification profile fingerprints. The configured command must be exactly /usr/bin/python3 -m unittest followed by the selected fully qualified test ID, with the workspace root as its working directory. A legacy record without the configuration fingerprint is ineligible for execution.
 
-- Use Verification Recorder evidence to identify suitable good and failing states.
-- Extract candidate changes between those states.
-- Reconstruct experiments without modifying the active workspace.
-- Apply candidate subsets and run a user-approved verification command.
-- Minimize the candidate set while preserving the selected failure.
-- Preserve experiment logs and report reproducibility limits.
+The materializer checks the original event prefix and complete initial baseline before reading content. Renames retain excluded-origin taint even after subsequent edits. Missing or pruned history, aliases, current exclusions, credential-like content, corrupt blobs, incomplete endpoints, and size violations block materialization. Limits are 5,000 files, 10 MiB per file, 64 MiB total content, and 8 MiB of snapshot reads.
 
-## Non-goals
+## Controlled execution
 
-- Guaranteeing a unique root cause.
-- Automatically running arbitrary recorded terminal commands.
-- Testing production systems or executing untrusted code outside a user-approved isolated environment.
-- Replacing Git Bisect for commit-level history.
-- Claiming results for flaky or non-reproducible failures.
-- Running experiments against cloud services or external systems by default.
+The user reviews the exact profile, target failure category, provider and resource limits before launching. A fresh investigation and source fingerprints are checked again at launch. The Linux supervisor stages verified files, uses separate namespaces with networking disabled and capabilities dropped, provides a read-only system runtime and a quota-limited writable tmpfs, clears the environment, and verifies cgroup process and memory limits. A seccomp filter denies socket operations, keyring access, io_uring and alternate file-descriptor acquisition. It checks the audit architecture and rejects x32 system calls. The runner verifies the filter before importing project code. A network namespace alone would leave pathname Unix sockets in read-only runtime mounts reachable. The runner disables dumpability, verifies inheritance across fork, and installs a second filter denying prctl, executable launches and credential changes. This prevents project code from restoring dumpability and triggering a host core-dump handler. Tests that launch executable subprocesses are unsupported. Missing facilities block execution. Runs are serial with bounded count, duration, cancellation and cleanup.
 
-## User workflow
+The Python unittest adapter discards test output and returns a bounded structured outcome for one named test. It distinguishes passing, the selected assertion or error category, and another failure. A target failure also carries a hash of its exception type and last project traceback location. The full candidate establishes the signature, which subsequent candidates must match. Messages and source text are never included in the signature payload. Different locations can conservatively prevent a match, and identical locations can represent different failures. This adapter runs in the test interpreter, so deliberately hostile test code can forge a result. Treat results as evidence from cooperative tests, not as an attestation.
 
-1. The user selects a known-good verification record.
-2. The user selects a failing verification record.
-3. Parallax validates that both states have reconstructable manifests and that the failure can be reproduced from the failing state.
-4. Parallax displays candidate recorded changes and asks the user to approve the test command, environment, resource limits, and isolation mode.
-5. Parallax creates a disposable workspace from the good state.
-6. The experiment runner applies a selected subset of changes and executes the approved test.
-7. The minimization algorithm repeats experiments until it finds a 1-minimal set within configured bounds, or reaches an inconclusive/resource-limit state.
-8. Parallax presents the candidate set, experiment log, diffs, and confidence/limitations.
+The minimizer confirms the empty and full sets, repeats observations, caches confirmed outcomes, tests subsets and complements, and checks individual removals before reporting a 1-minimal set. Bounded Python import hints from verified endpoint text group related changes for early experiments. Hints never prevent splitting a group or checking individual removals. Dynamic imports and unsupported syntax can escape these hints. Non-monotonic outcomes can yield a 1-minimal set that is larger than another possible set. Changed, unstable, masked or unavailable results, cancellation and exhausted budgets yield an inconclusive result. Generated files, external dependencies and network services can prevent reproduction.
 
-## Proposed algorithm
+Whole-file mode uses one unit per observed file change. Optional hunk mode derives bounded textual hunks from the verified passing and failing endpoint bytes. Added and removed files, oversized or unsupported text, and diffs that exceed their work limit remain whole-file units. A plan with more than 128 units is refused. Preview labels identify the path and original line range. The plan and endpoint identities are bound to confirmation and re-derived before execution. Each candidate is built in a disposable directory from verified endpoint bytes. Hunk results describe the tested textual units, with no proof of semantic causation.
 
-The first implementation should use a conservative, testable delta-debugging strategy rather than an opaque AI ranking system.
+Recovery maps selected observed units back to a failing endpoint and a partially reverted target. The existing three-way planner compares this target with the live file, preserving disjoint later edits and refusing conflicts. The caller must revalidate the investigation and plan, verify both endpoint hashes, and use the ordinary preview, confirmation, journal, and current-file checks. Saved reports include versioned unit metadata without source text. Existing version-one reports remain readable.
 
-1. Define atomic candidate change units. Initially, use file-level change groups or event groups that can be replayed consistently. Hunk-level units may follow after dependency handling is reliable.
-2. Verify the baseline: the selected known-good state passes and the selected failing state reproduces the target failure under the approved command.
-3. Partition the candidate set into subsets and complements.
-4. Apply each candidate subset to the known-good workspace and execute the test.
-5. Retain subsets that reproduce the target failure; otherwise test complements and refine the partition.
-6. Repeat until no individual remaining unit can be removed while preserving the failure, or until experiment/time limits are reached.
-7. Re-run the final minimized set to confirm reproducibility.
+## Privacy and limitations
 
-The exact algorithm, partition strategy, and handling of interacting changes require a separate technical design and benchmarks. The output must say **1-minimal under the tested units and conditions** when that is what has been established; do not claim globally smallest or uniquely causal.
+No recorded terminal command, setup command, raw output, output hash or inherited environment is used. The provider exposes read-only /usr and system library directories inside the sandbox, so administrators should consider the contents of those system locations. It does not install dependencies. The active workspace and Git state are not mounted writable. Candidate and endpoint copies are removed after use, and cleanup failures are surfaced. If the supervisor is forcibly terminated, its bounded startup record identifies the possible cgroup and temporary paths for manual inspection. Those paths may already be absent. Parallax does not automatically delete them.
 
-## Data requirements
+Results are saved in a bounded, versioned local sidecar after execution. Reports retain change IDs, outcomes, run references and cleanup status. Host cleanup paths are omitted. **Parallax: Show Causal Experiment History** opens saved evidence and offers confirmed deletion. Saved reports cannot authorize recovery. The store holds up to 32 reports and requires explicit deletion to make room. The CLI and MCP expose read-only report summaries.
 
-- A reconstructable known-good workspace manifest.
-- A reconstructable failing workspace manifest.
-- A mapping from candidate changes to replayable event/content references.
-- A VerificationRun record with outcome and test identity.
-- A reproducible or explicitly captured test command/configuration.
-- Experiment records containing candidate set, resulting workspace fingerprint, outcome, duration, and failure signature.
+The store uses a directory lock under the workspace's global storage folder, at `<workspace-id>/causal-results-v1/.write-lock`. If a process crashes while holding the lock, close every VS Code window and local CLI process using that storage before manually removing the empty lock directory. Keep report JSON files intact. Reopen a single window and inspect the reports before retrying. Unreadable regular report files can be reviewed and explicitly deleted from the history command. I/O errors do not authorize deletion. Cross-platform providers, dependency provisioning, semantic change units, and benchmark comparisons with manual investigation and Git Bisect remain open.
 
-## Safety and privacy requirements
+## Verification
 
-- Experiments run in a disposable directory or stronger isolation boundary, never in the active workspace.
-- The user explicitly approves the test command and any setup commands.
-- Recorded terminal commands are never replayed automatically.
-- Secrets and environment values are not copied by default. The user must explicitly provide any required safe environment configuration.
-- The runner has configurable limits for duration, disk, memory where enforceable, process count/concurrency, and total experiments.
-- Cancellation terminates child processes and cleans up temporary resources safely.
-- File paths are validated against the experiment root.
-- No experiment result is trusted if the workspace changes during the run or the test environment is materially different without disclosure.
-- Network access should be disabled by default where practical; any required network dependency must be explicit.
+Focused TypeScript tests cover profile binding, candidate integrity, excluded rename lineage, endpoint materialization, minimization and ownership metadata. The synthetic Linux integration harness in test/fixtures/linux-experiment-check.py exercises actual namespace and cgroup isolation, passing and distinct failure outcomes, disk limits, timeout, cancellation, unsafe inputs, and cleanup failures. Its pathname-socket test demonstrates the unfiltered exposure and verifies seccomp denial, including the x32 guard and a process-local keyring sentinel when available. The runner test verifies the dumpability lockdown and inherited restrictions. These namespace and runner checks can also run independently of cgroup delegation. The Linux fixture also demonstrates forged pass and target-failure messages from synthetic hostile test code. The provider accepts these messages, so a passing isolation check does not establish result authenticity. The full harness requires an already delegated cgroup and an unprivileged Linux user. No host configuration is changed by the harness.
 
-## Failure and inconclusive states
+The Remote WSL acceptance script at `scripts/remote-wsl-causal-acceptance.cjs` runs a private VS Code profile and server in a temporary delegated systemd service. It verifies host eligibility, extension activation, the production sandbox probe, passing and target-failing unittest runs, cancellation and cleanup. It uses a test-only same-user socket launcher to place the extension host in the delegated subtree. It requires an existing VS Code installation, WSL extension, matching server binaries and an installed Parallax template for dependencies. Set `PARALLAX_WSL_CODE`, `PARALLAX_WSL_REMOTE_EXTENSION`, `PARALLAX_WSL_SERVER_SOURCE` and `PARALLAX_WSL_PARALLAX_TEMPLATE` to their paths before running. The script requires WSL root access to create and stop its temporary service. It does not exercise the full interactive investigation and confirmation UI.
 
-The feature must distinguish at least:
-
-- Good baseline does not pass.
-- Failing state does not reproduce the selected failure.
-- Failure is flaky or nondeterministic.
-- Required content is missing or corrupt.
-- Candidate changes cannot be replayed independently.
-- Dependency or environment drift prevents a meaningful comparison.
-- Experiment limit or timeout reached.
-- User cancelled.
-- Isolation setup failed.
-
-An inconclusive investigation is a valid result. Do not fabricate a likely culprit.
-
-## Acceptance criteria
-
-- [ ] The user can select good and failing verification records from the same compatible workspace history.
-- [ ] Parallax refuses or clearly marks investigations when either state is not reconstructable.
-- [ ] The selected failure is reproduced from the failing state before minimization begins.
-- [ ] The known-good baseline passes the selected verification before minimization begins.
-- [ ] All experiments execute outside the active workspace.
-- [ ] No recorded command is executed without explicit user approval.
-- [ ] Every experiment records the tested change-unit set, resulting workspace fingerprint, test outcome, duration, and failure signature where available.
-- [ ] The minimization process returns a 1-minimal set under its documented change-unit model, or a clear inconclusive/resource-limit result.
-- [ ] The final candidate set reproduces the selected failure in a confirmation run.
-- [ ] The report distinguishes evidence of a failure-inducing set from proof of a unique root cause.
-- [ ] Flaky tests and workspace/environment changes are detected or explicitly surfaced as limitations.
-- [ ] The active workspace and its Git state remain unchanged by the investigation.
-- [ ] User cancellation terminates experiments and cleans up temporary workspaces safely.
-- [ ] The feature operates without cloud services or mandatory AI APIs.
-
-## Evaluation plan
-
-Before claiming research novelty or effectiveness, benchmark against:
-
-- Manual diff-based investigation.
-- Git Bisect where the relevant changes are committed.
-- A straightforward file-level delta-debugging baseline.
-
-Use reproducible regression fixtures with known failure-inducing changes. Report:
-
-- Correctness of the minimized set.
-- Number of test executions.
-- Wall-clock time and resource consumption.
-- Reconstruction accuracy.
-- Behavior under interacting changes.
-- Behavior with flaky tests and environment drift.
-
-Do not claim the method is faster or more accurate without measured results.
-
-## Open research questions
-
-- What is the right atomic change unit: file, event, edit episode, diff hunk, or AST node?
-- How should dependent edits, renames, generated files, and lockfiles be grouped?
-- How can test outcome equivalence be defined when failure messages vary?
-- Which isolation mechanism is practical across Windows, macOS, and Linux?
-- How should dependency installation and network-dependent tests be handled safely?
-- What exact capability is distinct from existing delta-debugging, regression-bisection, and agent-replay systems?
+The [environment validation record](../environment-validation.md#remote-wsl-causal-isolation-2026-12-17) includes the tested versions, commands and limitations.

@@ -33,7 +33,17 @@ Reconstructing a file by processing its entire event history can become expensiv
 7. Historical inspection is read-only.
 8. Snapshot corruption or missing data is surfaced and handled safely.
 
+## Checkpoint file browsing
+
+Checkpoint file lists use the same serialized, cancellable local worker as historical file reads. The worker validates the existing schema-v1 snapshot and returns up to 250 paths per page in deterministic order. Current workspace exclusions are applied before paging; excluded paths are absent from both the list and omission counts. The page key binds the snapshot sequence and fingerprint to the exclusion settings and workspace roots. A changed or missing snapshot or changed settings fail explicitly on a subsequent page. Paths longer than the webview request limit are omitted and the UI reports the omission. A checkpoint without a usable snapshot has an empty file list. Browsing does not write history or change workspace files.
+
+Historical file inspection, comparison, recovery, and the document provider check current path exclusions before reading and again before returning content. A document already opened in an editor may remain visible after settings change.
+
+The worker still parses the complete bounded snapshot. Paging limits messages and rendered rows; it does not establish a process memory bound. Full workspace operations retain their existing execution paths.
+
 ## Acceptance criteria
+
+- [ ] Checkpoint browsing pages validated paths in the worker, rejects stale snapshot cursors, and ignores responses for an older selection.
 
 - [ ] A periodic snapshot is created according to the configured interval while recording is active.
 - [ ] A user can create a named checkpoint and later locate it in the history UI.

@@ -1,45 +1,101 @@
 # Feature: Global History Search and Filtering
 
-- **Status:** Planned.
-- **Related architecture:** [Event model](../../ARCHITECTURE.md#4-logical-event-model), [Persistence](../../ARCHITECTURE.md#11-persistence-and-recovery)
+- **Status:** Partial.
+- **Related architecture:** [Event model](../../ARCHITECTURE.md#4-logical-event-model), [Persistence](../../ARCHITECTURE.md#11-persistence-and-recovery), [VS Code integration](../../ARCHITECTURE.md#10-vs-code-integration)
 
 ## Problem
 
-As history grows, navigating only by timeline position becomes slow. Developers need to locate events, files, checkpoints, and sessions using information Parallax has actually recorded.
+As local history grows, navigating only by timeline position becomes slow. Developers need to find files, event types, checkpoints, and sessions using information Parallax has actually recorded.
 
 ## Goals
 
-- Search recorded file paths, event types, checkpoint names, and session metadata.
-- Filter by date/time range, event type, file, and session.
-- Open results at the corresponding timeline position.
-- Keep search local and responsive.
+- Search recorded relative paths, event kinds, event names, checkpoint names, and basic session metadata.
+- Combine path, type, session, checkpoint, and UTC date/time filters.
+- Open a selected result at its session and historical sequence.
+- Keep search local, bounded, deterministic, and independent of source content.
 
 ## Non-goals
 
-- Semantic or AI-powered code search in the initial version.
-- Searching excluded files or unrecorded content.
-- Indexing secrets or terminal output.
+- Semantic, AI-powered, or source-content search.
+- Searching files that the current exclusion patterns hide.
+- Indexing terminal output, verification output, or arbitrary event metadata.
+- Claiming completeness when the configured bounded scan did not cover all history.
 
-## Functional requirements
+## User experience
 
-1. Search operates only on locally recorded and permitted metadata.
-2. Results identify the session and historical position that produced the match.
-3. Filters can be combined and cleared independently.
-4. Search results use deterministic ordering and pagination/virtualization for large histories.
-5. Indexes are rebuildable from durable source records or safely versioned.
-6. Search errors or incomplete indexes are visible to the user.
+**Parallax: Search History** opens an input with this query grammar:
+
+- Free text matches the recorded path, old path, event kind/name, session ID/workspace ID, or session start time.
+- `path:<text>` matches either recorded path by case-insensitive substring.
+- `kind:<event-kind>` or `type:<event-kind>` matches one exact supported event kind.
+- `session:<text>` matches a session ID by case-insensitive substring.
+- `checkpoint:<text>` matches checkpoint names by case-insensitive substring.
+- `after:<ISO-date-or-timestamp>` and `before:<ISO-date-or-timestamp>` filter inclusive event/checkpoint times. A date without a time means a UTC day; `before` includes the full day.
+- Put values containing whitespace in double quotes, for example `path:"src/my file.ts"`.
+- All terms are combined with AND. Repeating a filter adds another condition.
+
+Selecting an event, checkpoint, or session result focuses the timeline on the matching session and sequence. The command initially displays 200 ordered results. A **Load next 200 results** item reveals more rows from the same completed scan without reading history again. At most 5,000 result records are retained in memory while the picker is open; the query reports when catalog, scan, or result bounds may omit matches.
+
+## Data and integration changes
+
+- No event schema or content hash changes in this increment. A checksummed, rebuildable `catalog-v1/state.json` sidecar stores at most the newest 1,000 timestamp/ID pairs for sessions and checkpoints; source JSON records remain authoritative.
+- A completed catalog records a source-directory change stamp. If the stamp changes, the catalog becomes incomplete and bounded backfill restarts, including when an older extension wrote source metadata without updating the sidecar. Unrelated top-level store writes can also trigger conservative revalidation; the source stamp is not refreshed after known writes because no cross-version write barrier prevents masking concurrent legacy writes.
+- Search reads bounded session/checkpoint pages and bounded JSONL ranges through `HistoryStore` and its regenerable sparse event index. It opens at most 1,000 source rows of each metadata type per query.
+- Missing or corrupt sparse indexes are rebuilt by the existing store reader from event history.
+- Search results contain only navigation metadata; content blobs are never opened.
+- Event result rows associated with a path excluded by the current `parallax.excludePatterns` are omitted.
+- Results and paging state exist only in extension-host memory for the lifetime of the command; there is no persisted cursor or cache.
+
+## Privacy and security
+
+- Search runs in the extension host against local extension storage; it makes no network requests.
+- Search never reads or searches stored file contents or content hashes.
+- The current exclusion patterns are applied to event paths before a result is returned.
+- Existing `HistoryStore` path and event validation remains authoritative.
+- Search terms are bounded to 2,048 query characters, 32 clauses, and 256 characters per value.
+- Cancellation is checked while migrating catalog source records, between catalog page source reads, and between event-page reads. A cancelled query returns no partial result list and does not change authoritative history. Index state is replaced atomically under a local cross-window lock; interrupted backfill restarts if its persisted source-directory stamp no longer matches.
+
+## Failure behavior and current bounds
+
+- Invalid filters and dates are reported in the query input before search starts.
+- Storage or index-rebuild errors are shown as a search error; source history is not modified.
+- If an event result's sequence (including legacy sequence zero) or another positive result sequence is no longer present when selected, the timeline keeps its current position and reports that the historical position is unavailable.
+- A query reads at most 1,000 session records and 1,000 checkpoint records from the catalog head, scans at most 25,000 sequence slots across those sessions, prioritizes newer sessions and newer sequence ranges, retains up to 5,000 ordered result records, and reveals them in 200-result UI pages. If the legacy catalog is still backfilling, the 1,000-row head overflowed, or another bound omits possible matches, the UI labels the result set incomplete.
+- Date filters apply to the scanned portion. An old date may return no matches while the UI reports that older history was not scanned.
+- Cancellation takes effect between storage operations; it cannot interrupt a file read already in progress. Legacy backfill opens at most 32 source metadata records per call and advances a filename cursor; the implementation streams the flat storage directory to discover the next batch, so migration discovery time still grows with the number of root entries. Warm catalog queries read a compact state file and only the requested source page.
+- The UI can page through the retained result list without rescanning. It does not continue beyond the 25,000-sequence scan cap or 5,000-result retention cap; narrower filters are needed when either cap is reached.
 
 ## Acceptance criteria
 
-- [ ] Searching a recorded relative file path returns matching events.
-- [ ] Filtering by event type and date range returns only matching records.
-- [ ] Checkpoint-name and session metadata searches return the correct result.
-- [ ] Selecting a result opens the corresponding historical position.
-- [ ] Excluded paths and unrecorded contents do not appear in results.
-- [ ] Search remains local and works without network access.
-- [ ] An interrupted or outdated index can be rebuilt without losing source history.
-- [ ] Large result sets do not freeze the extension host or webview.
+- [x] Searching a recorded relative path returns matching events, including an old path in a rename.
+- [x] Event kind and inclusive UTC date filters can be combined.
+- [x] Checkpoint-name and session-ID searches return their recorded positions.
+- [x] Selecting a search result focuses the timeline's matching session and sequence.
+- [x] Paths excluded by the configured patterns and unrecorded source contents do not appear as search results.
+- [x] Search reads only local history and does not require a network connection.
+- [x] A missing or corrupt sparse event index is rebuilt without rewriting event history.
+- [x] Results are revealed in user-driven pages without rescanning, and an in-progress bounded scan can be cancelled between storage reads.
+- [x] A checksummed catalog index is rebuilt from legacy source records in 32-row batches; pages cap source reads, revalidate source-directory changes, and expose incomplete migration/overflow coverage.
+- [x] A reproducible 25,000-slot fixture records query latency and retained heap use. Snapshot retention also streams checkpoint metadata and snapshot filenames; a 1,200-checkpoint fixture verifies newest-20, current-write, event-anchor, and checkpoint-anchor preservation plus stale cleanup. Maintenance scans remain linear in store entries and skip pruning when the event prefix cannot be validated safely.
 
 ## Test strategy
 
-Test query parsing, filter composition, index rebuilding, result ordering, pagination, exclusion behavior, and navigation targets. Include large synthetic event histories and corrupted-index recovery.
+Automated coverage tests query parsing and validation, filter composition, path exclusions, content non-search, checkpoint/session matches, sequence-zero legacy events, deterministic ordering, scan/result caps, bounded catalog pages, incremental legacy backfill, catalog checksum recovery, cancellation between catalog/event reads, sparse-index rebuilding, exact and missing webview result navigation, and Extension Host command contribution/registration. A standalone benchmark exercises a reproducible 25,000-slot local JSONL fixture and reports latency and heap use. Manual QuickPick paging and end-to-end search navigation remain unverified.
+
+The benchmark command is `npm run benchmark:history-search`. The fixture's recorded measurements are maintained in `ARCHITECTURE.md` and `RELEASE_ACCEPTANCE.md`. It enforces p95 limits of 500 ms and 8 MiB for a one-session, 25,000-slot warm-cache query. A separate large-catalog performance fixture remains open; this benchmark does not measure cold storage or user interaction.
+
+## Rollout and compatibility
+
+The feature adds one command and reads existing records without migration. Older event and content records remain unchanged. The command can be removed without affecting history.
+
+## Open questions
+
+- Add paging beyond the newest 1,000 indexed session/checkpoint records and measure large catalogs. During legacy backfill, finding each bounded source batch still streams the flat storage root. The snapshot-retention benchmark measures a 10,000-checkpoint/1,001-snapshot fixture, but larger stores and cold storage remain unmeasured; streaming scan time remains linear in store entries.
+- Consider a separate rebuildable metadata index only after its storage cost, crash recovery, and exclusion refresh behavior are specified.
+
+
+## Catalog traversal and older sessions
+
+The sidebar loads sessions in 100-row pages through **Load older sessions**, retaining previously loaded choices when switching sessions. The list stops at 5,000 entries. Requests use validated timestamp/ID cursors and reject stale workspace responses.
+
+Metadata search traverses up to 5,000 session rows and 5,000 checkpoint rows. Results still report truncation when a catalog or event limit is reached. Content search traverses up to 3,000 catalog sessions before applying its separate 100-session processing limit. Incomplete or stale indexes and pages beyond the 1,000-row index head use a bounded read-only directory scan of authoritative records. Directory scans stop at 100,000 entries and may fail on larger stores. Concurrent directory changes make the result incomplete. The scan can be expensive for large stores.

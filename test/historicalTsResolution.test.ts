@@ -1,0 +1,62 @@
+import { strict as assert } from 'assert';
+import { historicalTsResolver } from '../src/core/historicalTsResolution';
+import { analyzeImpactSources } from '../src/core/changeImpact';
+
+describe('historical TypeScript project aliases', () => {
+ it('resolves JSONC paths and baseUrl inside the nearest recorded project', () => {
+  const resolver=historicalTsResolver({
+   'tsconfig.json':'{ // recorded config\n "compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}} }',
+   'src/core.ts':'export const run=1;',
+   'src/use.ts':"import {run} from '@app/core';",
+   'packages/other/tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["lib/*"]}}}',
+   'packages/other/lib/core.ts':'export const run=2;',
+   'packages/other/use.js':"import {run} from '@app/core';",
+  });
+  assert.deepEqual(resolver.resolve('src/use.ts','@app/core'),{path:'src/core.ts',incomplete:false});
+  assert.deepEqual(resolver.resolve('src/use.ts','src/core'),{path:'src/core.ts',incomplete:false});
+  assert.deepEqual(resolver.resolve('packages/other/use.js','@app/core'),{path:'packages/other/lib/core.ts',incomplete:false});
+  assert.deepEqual(resolver.resolve('src/use.ts','@app/missing'),{incomplete:true});
+  assert.deepEqual(resolver.resolve('src/use.ts','external-package'),{incomplete:false});
+ });
+
+ it('fails closed on inherited, escaping, unsupported or malformed configurations', () => {
+  for(const config of [
+   '{"extends":"../base.json","compilerOptions":{"paths":{"@x":["src/x"]}}}',
+   '{"compilerOptions":{"baseUrl":"../../outside"}}',
+   '{"compilerOptions":{"paths":{"@x":["../../outside"]}}}',
+   '{"compilerOptions":{"moduleResolution":"nodenext"}}',
+   '{"compilerOptions":{"rootDirs":["src","generated"]}}',
+   '{"include":["src/**"]}',
+   '{"exclude":["src/use.ts"]}',
+   '{"files":["src/x.ts"]}',
+   '{broken',
+  ]){
+   const resolver=historicalTsResolver({'tsconfig.json':config,'src/x.ts':'export const x=1;','src/use.ts':''});
+   assert.equal(resolver.incomplete,true,config);
+   assert.deepEqual(resolver.resolve('src/use.ts','@x'),{incomplete:true});
+   assert.deepEqual(resolver.resolve('src/use.ts','./x'),{incomplete:true});
+  }
+ });
+
+ it('links changed exports and transitive dependents through recorded aliases', async () => {
+  const result=await analyzeImpactSources({target:'src/core.ts',before:'export function run(){return 1;}',files:{
+   'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}',
+   'src/core.ts':'export function run(){return 2;}',
+   'src/use.ts':"import {run as execute} from '@app/core';\nexecute();",
+   'src/other.ts':"import './use';",
+  }});
+  assert.deepEqual(result.dependents.map(d=>d.path),['src/use.ts','src/other.ts']);
+  assert.deepEqual(result.references?.entries,[{symbol:'run',path:'src/use.ts',line:2,column:1}]);
+  assert.equal(result.incomplete,false);
+ });
+
+ it('marks unresolved explicit aliases incomplete', async () => {
+  const result=await analyzeImpactSources({target:'src/core.ts',files:{
+   'tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["src/*"]}}}',
+   'src/core.ts':'export const run=1;',
+   'src/use.ts':"import '@app/missing';",
+  }});
+  assert.equal(result.incomplete,true);
+  assert.equal(result.unresolvedImports,1);
+ });
+});

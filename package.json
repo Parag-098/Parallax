@@ -1,5 +1,5 @@
 {
-  "name": "parallax",
+  "name": "parallax-chronicle",
   "displayName": "Parallax",
   "description": "Local-first development history for VS Code",
   "version": "0.1.0",
@@ -29,11 +29,52 @@
       "parallax": [
         {
           "id": "parallax.timeline",
-          "name": "History"
+          "name": "History",
+          "type": "webview"
         }
       ]
     },
     "commands": [
+      {
+        "command": "parallax.addDevelopmentNote",
+        "title": "Parallax: Add Development Note"
+      },
+      {
+        "command": "parallax.startManualAgentTask",
+        "title": "Parallax: Start Manual Agent Task"
+      },
+      {
+        "command": "parallax.exportFileHistory",
+        "title": "Parallax: Export File History Archive"
+      },
+      {
+        "command": "parallax.importFileHistory",
+        "title": "Parallax: Stage File History Archive"
+      },
+      {
+        "command": "parallax.exportBugBundle",
+        "title": "Parallax: Export Reproduction Bundle"
+      },
+      {
+        "command": "parallax.importBugBundle",
+        "title": "Parallax: Create Workspace from Reproduction Bundle"
+      },
+      {
+        "command": "parallax.showManualAgentTasks",
+        "title": "Parallax: Review or Finish Manual Agent Tasks"
+      },
+      {
+        "command": "parallax.exportDevelopmentMemory",
+        "title": "Parallax: Export Development Memory"
+      },
+      {
+        "command": "parallax.pruneDevelopmentMemory",
+        "title": "Parallax: Prune Development Memory"
+      },
+      {
+        "command": "parallax.showDevelopmentNotes",
+        "title": "Parallax: Show Development Notes"
+      },
       {
         "command": "parallax.startRecording",
         "title": "Parallax: Start Recording"
@@ -43,12 +84,156 @@
         "title": "Parallax: Stop Recording"
       },
       {
+        "command": "parallax.auditStorage",
+        "title": "Parallax: Audit Content Storage"
+      },
+      {
+        "command": "parallax.getStarted",
+        "title": "Parallax: Get Started"
+      },
+      {
         "command": "parallax.openTimeline",
         "title": "Parallax: Open Timeline"
       },
       {
         "command": "parallax.createCheckpoint",
         "title": "Parallax: Create Checkpoint"
+      },
+      {
+        "command": "parallax.runVerification",
+        "title": "Parallax: Run Verification Profile"
+      },
+      {
+        "command": "parallax.showVerificationHistory",
+        "title": "Parallax: Show Verification History"
+      },
+      {
+        "command": "parallax.locateLastKnownWorkingState",
+        "title": "Parallax: Locate Last Known Working State"
+      },
+      {
+        "command": "parallax.cleanupLastKnownWorkingStatePreview",
+        "title": "Parallax: Clean Up Isolated Last Known Working State"
+      },
+      {
+        "command": "parallax.showTaskActivityHistory",
+        "title": "Parallax: Show Task Activity History"
+      },
+      {
+        "command": "parallax.copyCodexHookSetup",
+        "title": "Parallax: Copy Codex Hook Setup"
+      },
+      {
+        "command": "parallax.copyClaudeHookSetup",
+        "title": "Parallax: Copy Claude Code Hook Setup"
+      },
+      {
+        "command": "parallax.showClaudeSessionBoundaries",
+        "title": "Parallax: Show Claude Code Session Boundaries"
+      },
+      {
+        "command": "parallax.copyCopilotHookSetup",
+        "title": "Parallax: Copy Copilot CLI Hook Setup"
+      },
+      {
+        "command": "parallax.copyClineHookSetup",
+        "title": "Parallax: Copy Cline Hook Files"
+      },
+      {
+        "command": "parallax.copyCursorHookSetup",
+        "title": "Parallax: Copy Cursor Hook Setup"
+      },
+      {
+        "command": "parallax.showAdditionalAgentBoundaries",
+        "title": "Parallax: Show Copilot, Cline and Cursor Boundaries"
+      },
+      {
+        "command": "parallax.recoverInterruptedRestore",
+        "title": "Parallax: Recover Interrupted Workspace Restore"
+      },
+      {
+        "command": "parallax.investigateRegression",
+        "title": "Parallax: Investigate Failed Verification"
+      },
+      {
+        "command": "parallax.showDependencyGraph",
+        "title": "Parallax: Explore Historical Dependency Graph"
+      },
+      {
+        "command": "parallax.analyzeChangeImpact",
+        "title": "Parallax: Analyze Historical Change Impact"
+      },
+      {
+        "command": "parallax.structuralSymbolHistory",
+        "title": "Parallax: Explore Structural Symbol History"
+      },
+      {
+        "command": "parallax.semanticSymbolHistory",
+        "title": "Parallax: Trace Semantic Symbol History"
+      },
+      {
+        "command": "parallax.compareDeclarationMoves",
+        "title": "Parallax: Compare Declaration Move Candidates"
+      },
+      {
+        "command": "parallax.summarizeDevelopmentSession",
+        "title": "Parallax: Summarize Development Session"
+      },
+      {
+        "command": "parallax.explainDevelopmentSession",
+        "title": "Parallax: Explain Development Session with Local AI"
+      },
+      {
+        "command": "parallax.explainDevelopmentMemory",
+        "title": "Parallax: Explain Development Memory with Local AI"
+      },
+      {
+        "command": "parallax.explainHistoricalArchitecture",
+        "title": "Parallax: Explain Historical Architecture with Local AI"
+      },
+      {
+        "command": "parallax.localAiHistorySearch",
+        "title": "Parallax: Search History with Local AI"
+      },
+      {
+        "command": "parallax.summarizeDevelopmentDay",
+        "title": "Parallax: Summarize Development Day"
+      },
+      {
+        "command": "parallax.compareHistoricalSessions",
+        "title": "Parallax: Compare Historical Sessions"
+      },
+      {
+        "command": "parallax.createExperimentWorkspace",
+        "title": "Parallax: Create Experiment Workspace"
+      },
+      {
+        "command": "parallax.manageExperimentWorkspaces",
+        "title": "Parallax: Manage Experiment Workspaces"
+      },
+      {
+        "command": "parallax.searchHistory",
+        "title": "Parallax: Search History"
+      },
+      {
+        "command": "parallax.searchHistoricalContent",
+        "title": "Parallax: Search Historical Content"
+      },
+      {
+        "command": "parallax.searchHistoricalSymbol",
+        "title": "Parallax: Search Historical Symbol"
+      },
+      {
+        "command": "parallax.configurationHistory",
+        "title": "Parallax: Review Dependency, Configuration and Migration History"
+      },
+      {
+        "command": "parallax.causalExperimentHistory",
+        "title": "Parallax: Show Causal Experiment History"
+      },
+      {
+        "command": "parallax.reviewSessionRiskSignals",
+        "title": "Parallax: Review Session Risk Signals"
       }
     ],
     "configuration": {
@@ -76,12 +261,27 @@
             "**/.parallax/**",
             "**/.env",
             "**/.env.*",
+            "**/.npmrc",
             "**/*.pem",
             "**/*.key",
             "**/id_rsa",
             "**/id_ed25519",
             "**/secrets/**"
           ]
+        },
+        "parallax.secretDetectionEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": true,
+          "description": "User-scoped privacy control: skip likely credentials in supported text files before their contents or hashes enter history. Detection is heuristic; exclusions still apply when this is disabled."
+        },
+        "parallax.contentQuotaMiB": {
+          "type": "integer",
+          "scope": "machine",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 16384,
+          "description": "Logical local content storage quota in MiB. Zero disables the quota; positive values below 16 use 16 MiB. Existing content is never deleted to meet the quota."
         },
         "parallax.maxEventsPerSession": {
           "type": "number",
@@ -92,28 +292,393 @@
           "type": "number",
           "default": 1000,
           "minimum": 0
+        },
+        "parallax.verificationEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Allow manually confirmed verification profiles to run and store local result metadata."
+        },
+        "parallax.suggestVerifiedCheckpoints": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Suggest a checkpoint after a passing verification with matching recorded endpoints. Creation requires acceptance."
+        },
+        "parallax.automaticCheckpointTriggers": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "before-recovery",
+              "after-recovery",
+              "before-experiment",
+              "interval"
+            ]
+          },
+          "description": "Opt in to automatically saving local checkpoints at the selected transitions."
+        },
+        "parallax.checkpointIntervalMinutes": {
+          "type": "number",
+          "scope": "machine",
+          "default": 60,
+          "minimum": 5,
+          "maximum": 1440,
+          "description": "Interval in minutes for automatic checkpoints when file activity has been recorded."
+        },
+        "parallax.localAiModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Optional local Ollama GGUF model name. Empty disables local AI explanations."
+        },
+        "parallax.localAiPort": {
+          "type": "number",
+          "scope": "machine",
+          "default": 11434,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Loopback port of the local Ollama service used for explicitly confirmed explanations."
+        },
+        "parallax.verificationProfiles": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "description": "User-configured direct executables and argument arrays. Commands are never run automatically or through a shell.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "program"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                "description": "A non-secret identifier used in local verification history."
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "program": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "description": "Executable name or path; it is started without a shell."
+              },
+              "args": {
+                "type": "array",
+                "default": [],
+                "maxItems": 128,
+                "items": {
+                  "type": "string",
+                  "maxLength": 2048
+                }
+              },
+              "cwd": {
+                "type": "string",
+                "default": ".",
+                "description": "Working directory relative to the selected workspace folder."
+              },
+              "timeoutMs": {
+                "type": "number",
+                "default": 120000,
+                "minimum": 1000,
+                "maximum": 3600000
+              },
+              "evidence": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Optional local verification evidence. Jest reports require one {parallaxReport} argument placeholder.",
+                "properties": {
+                  "environment": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Store fingerprints of the extension host OS, architecture, release and Node version."
+                  },
+                  "jestReport": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Read a configured Jest JSON report and store hashed test IDs and statuses locally."
+                  },
+                  "mutations": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Count delivered workspace file and document change notifications during verification. Silence does not establish an unchanged workspace."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parallax.experimentWorkspaceBudget": {
+          "type": "object",
+          "scope": "machine",
+          "default": {
+            "maxCopies": 8,
+            "maxFiles": 5000,
+            "maxBytes": 67108864
+          },
+          "description": "Upper limits for creating local experiment copies. Limits cannot exceed the built-in safety caps.",
+          "additionalProperties": false,
+          "properties": {
+            "maxCopies": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            },
+            "maxFiles": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5000
+            },
+            "maxBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 67108864
+            }
+          }
+        },
+        "parallax.experimentPerformanceProfiles": {
+          "type": "array",
+          "scope": "machine",
+          "default": [],
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+          },
+          "description": "Verification profile IDs whose recorded elapsed times appear in experiment comparisons."
+        },
+        "parallax.linuxExperimentCgroupPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Existing delegated Linux cgroup v2 directory for isolated regression experiments. Leave empty to disable experiments. Parallax does not configure system privileges."
+        },
+        "parallax.blackBoxTerminalCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Record terminal shell execution boundaries and exit codes when VS Code shell integration is available. Command text and output are omitted."
+        },
+        "parallax.blackBoxTaskCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Capture supported VS Code task start/end metadata locally. Task names, commands, arguments, process IDs, and output are never saved."
+        },
+        "parallax.blackBoxDiagnosticsCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Capture bounded diagnostic severity counts from local workspace URIs. Paths, messages, sources, codes, ranges, and related information are never saved."
+        },
+        "parallax.blackBoxAgentCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Allow user-installed local Codex, Claude Code, Copilot CLI, Cline and Cursor boundary hooks. Prompt/response text, tool payloads, transcript paths, workspace paths, commands, and process IDs are omitted."
+        },
+        "parallax.riskSignals.expectedPathGlobs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "scope": "machine",
+          "default": [],
+          "description": "Optional expected relative paths for task-window risk review. Applies to all observed tasks."
+        },
+        "parallax.riskSignals.testProfileIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "scope": "machine",
+          "default": [],
+          "description": "Verification profile IDs to treat as test runs when reviewing test-path removals."
+        },
+        "parallax.riskSignals.massDeletionThreshold": {
+          "type": "integer",
+          "scope": "machine",
+          "default": 10,
+          "minimum": 2,
+          "maximum": 500,
+          "description": "Number of distinct deleted paths that produce a session risk signal. This local advisory scans only recent retained events."
+        },
+        "parallax.riskSignals.largeChangeThreshold": {
+          "type": "integer",
+          "scope": "machine",
+          "default": 40,
+          "minimum": 10,
+          "maximum": 1000,
+          "description": "Number of distinct changed paths that produce a session risk signal. This local advisory scans only recent retained events."
+        },
+        "parallax.riskSignals.massDeletionSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "high",
+          "description": "Severity for the distinct-path deletion pattern. This is an advisory, not proof of damage."
+        },
+        "parallax.riskSignals.largeChangeSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for the distinct-path change-set pattern."
+        },
+        "parallax.riskSignals.testRemovalSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for deletion or rename-away of paths matching documented test-like patterns."
+        },
+        "parallax.riskSignals.dependencyChangeSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "info",
+          "description": "Severity for changes to recognized dependency manifests and lockfiles."
+        },
+        "parallax.riskSignals.securityConfigSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for changes to configured security-sensitive path patterns; this does not identify vulnerabilities."
+        },
+        "parallax.riskSignals.migrationSqlSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for potentially destructive SQL in recorded migration versions. The lexical heuristic does not establish deployment impact."
+        },
+        "parallax.riskSignals.migrationPathSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for changes to paths matching documented migration conventions. This path-only heuristic does not inspect migration contents or determine whether a change is destructive."
+        },
+        "parallax.riskSignals.repairProfileIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "scope": "machine",
+          "default": [],
+          "description": "Verification profile IDs to review for three consecutive exact linked failures. No agent authorship is inferred."
+        },
+        "parallax.riskSignals.repeatedFailureSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for repeated failures of explicitly configured repair verification profiles."
+        },
+        "parallax.riskSignals.secretExposureSeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": [
+            "off",
+            "info",
+            "warning",
+            "high"
+          ],
+          "default": "warning",
+          "description": "Severity for credential-like patterns in verified text versions inspected by the manual session risk review. Current exclusions and read bounds apply; matching values are never shown or stored by the review."
         }
       }
     }
   },
   "scripts": {
     "build": "npm run build:extension && npm run build:webview",
+    "demo": "npm run build && node scripts/demo.cjs all",
+    "demo:regression": "npm run build && node scripts/regression-workflow.cjs",
     "build:extension": "tsc -p .",
     "build:webview": "webpack --mode production",
     "watch": "tsc -watch -p .",
     "watch:webview": "webpack --mode development --watch",
     "compile-tests": "tsc -p tsconfig.test.json",
+    "lint": "eslint src test --ext .ts,.tsx --max-warnings 0",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.webview.json && tsc --noEmit -p tsconfig.test.json",
+    "test:accessibility": "node scripts/webview-acceptance.cjs",
+    "test:accessibility:native": "node scripts/native-webview-acceptance.cjs",
     "test": "npm run compile-tests && mocha \"out/test/**/*.test.js\" --timeout 10000",
+    "benchmark:snapshot-retention": "npm run compile-tests && node --expose-gc out/test/snapshotRetention.bench.js",
+    "benchmark:snapshot-read-bound": "npm run compile-tests && node --expose-gc --max-old-space-size=2048 out/test/snapshotReadBound.bench.js",
+    "benchmark:snapshot-manifest-bound": "npm run compile-tests && node --expose-gc --max-old-space-size=3072 out/test/snapshotManifestBound.bench.js",
+    "benchmark:snapshot-host": "npm run build && npm run compile-tests && node out/test/integration/runSnapshotBenchmark.js",
+    "benchmark:history-search": "npm run compile-tests && node --expose-gc out/test/historySearch.bench.js",
+    "benchmark:historical-content-search": "npm run compile-tests && node --expose-gc out/test/historicalContentSearch.bench.js",
+    "benchmark:workspaces": "npm run build:extension && node --expose-gc scripts/benchmark-workspaces.cjs",
+    "benchmark:temporal-parser": "npm run compile-tests && node --expose-gc out/test/temporalParser.bench.js",
     "test:integration": "npm run build && npm run compile-tests && node out/test/integration/run.js",
     "package": "npx --yes @vscode/vsce@4.1.0 package",
-    "test:package-host": "npm run compile-tests && node out/test/integration/run-installed.js"
+    "test:package-host": "npm run compile-tests && node out/test/integration/run-installed.js",
+    "test:vsix": "npm run compile-tests && node out/test/integration/run-vsix.js"
   },
   "dependencies": {
+    "@lezer/python": "1.1.19",
     "diff": "^9.0.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "typescript": "5.9.3"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/jsdom": "^21.1.7",
     "@types/mocha": "^10.0.10",
     "@types/node": "^20.17.0",
@@ -121,10 +686,13 @@
     "@types/react-dom": "^18.3.1",
     "@types/vscode": "^1.85.0",
     "@vscode/test-electron": "^2.5.2",
+    "axe-core": "4.14.1",
+    "eslint": "10.17.0",
     "jsdom": "^26.1.0",
     "mocha": "^12.0.3",
+    "playwright-core": "1.66.0",
     "ts-loader": "^9.5.1",
-    "typescript": "^5.7.2",
+    "typescript-eslint": "8.76.0",
     "webpack": "^5.97.1",
     "webpack-cli": "^6.0.1"
   },

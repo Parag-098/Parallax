@@ -1,0 +1,60 @@
+{
+  "node": "v24.16.0",
+  "platform": "win32",
+  "results": [
+    {
+      "files": 100,
+      "bytesPerFile": "approximately 1 KiB",
+      "snapshot": {
+        "ms": 64.27,
+        "rssDelta": 4235264
+      },
+      "events100": {
+        "ms": 273.6,
+        "rssDelta": -73728
+      },
+      "storage": {
+        "seededBytes": 103535,
+        "snapshotGrowthBytes": 8615,
+        "eventGrowthBytes": 28993,
+        "finalBytes": 141143
+      }
+    },
+    {
+      "files": 1000,
+      "bytesPerFile": "approximately 1 KiB",
+      "snapshot": {
+        "ms": 352.25,
+        "rssDelta": 6725632
+      },
+      "events100": {
+        "ms": 245.89,
+        "rssDelta": 888832
+      },
+      "storage": {
+        "seededBytes": 1031435,
+        "snapshotGrowthBytes": 85115,
+        "eventGrowthBytes": 28993,
+        "finalBytes": 1145543
+      }
+    },
+    {
+      "files": 5000,
+      "bytesPerFile": "approximately 1 KiB",
+      "snapshot": {
+        "ms": 1666.13,
+        "rssDelta": 6754304
+      },
+      "events100": {
+        "ms": 248.6,
+        "rssDelta": 7684096
+      },
+      "storage": {
+        "seededBytes": 5159435,
+        "snapshotGrowthBytes": 429115,
+        "eventGrowthBytes": 28993,
+        "finalBytes": 5617543
+      }
+    }
+  ]
+}

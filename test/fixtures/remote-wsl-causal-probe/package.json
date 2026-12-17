@@ -1,0 +1,9 @@
+{
+  "name": "wsl-causal-probe",
+  "publisher": "parallax-test",
+  "version": "0.0.1",
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["workspace"],
+  "activationEvents": ["*"],
+  "main": "./extension.cjs"
+}

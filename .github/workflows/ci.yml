@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check changed files for whitespace errors
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            git diff --check "origin/$BASE_REF...HEAD"
+          else
+            git show --format= --check HEAD
+          fi
+
+      - name: Set up Python for package inspection
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build extension and webview
+        run: npm run build
+
+      - name: Lint and type check
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Run unit and webview tests
+        run: npm test
+
+      - name: Run Extension Development Host integration on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:integration
+
+      - name: Run Extension Development Host integration on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:integration
+
+      - name: Package VS Code extension
+        run: npm run package -- --out parallax-ci.vsix
+
+      - name: Install and validate the packaged VSIX on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:vsix -- parallax-ci.vsix
+
+      - name: Install and validate the packaged VSIX on Windows
+        if: runner.os == 'Windows'
+        run: npm run test:vsix -- parallax-ci.vsix
+
+      - name: Inspect package and generate dependency inventory
+        run: |
+          python scripts/inspect-vsix.py parallax-ci.vsix --report vsix-inspection.json
+          python scripts/scan-credential-patterns.py --vsix parallax-ci.vsix --report credential-scan.json --fail-on-package
+          npm sbom --omit=dev --sbom-format=cyclonedx > sbom.cdx.json
+
+      - name: Save VSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: parallax-vsix-${{ runner.os }}
+          path: |
+            parallax-ci.vsix
+            vsix-inspection.json
+            credential-scan.json
+            sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+
+  dependency-audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Audit production and development dependencies
+        run: npm audit --audit-level=moderate

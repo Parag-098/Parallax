@@ -1,43 +1,21 @@
-# Parallax Documentation and Agent Workflow Pack
+# Parallax Documentation Map
 
-This pack adds project guidance for developers and compatible coding agents.
+This file describes the documentation currently maintained in this repository. It supersedes the original “workflow pack” installation instructions; no copying or merging step is required for this checkout.
 
-## Included files
+## Source of truth
 
-```text
-AGENTS.md
-ARCHITECTURE.md
-README-DOCS.md
-docs/
-  features/
-    README.md
-    event-capture-and-recording.md
-    content-storage-and-reconstruction.md
-    snapshots-checkpoints-and-replay.md
-    git-awareness.md
-    session-explorer.md
-    history-search.md
-    safe-workspace-recovery.md
-    verification-recorder.md
-    causal-rewind.md
-  review/
-    INDEPENDENT_REVIEWER.md
-.agents/
-  skills/
-    feature-implementation/SKILL.md
-    bug-investigation/SKILL.md
-    architecture-change/SKILL.md
-    independent-review/SKILL.md
-```
+- [`AGENTS.md`](AGENTS.md) defines the engineering rules and product safety boundaries.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) describes verified current architecture and explicitly labeled planned designs.
+- [`docs/features/README.md`](docs/features/README.md) is the feature status index. A spec is not evidence that a feature is implemented.
+- [`MASTER_SPECIFICATION.md`](MASTER_SPECIFICATION.md), [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md), and [`TASKS.md`](TASKS.md) define the authorized target and staged work.
+- [`REPOSITORY_AUDIT.md`](REPOSITORY_AUDIT.md) and [`TEST_MATRIX.md`](TEST_MATRIX.md) contain observed baseline evidence and gaps.
+- [`docs/review/INDEPENDENT_REVIEWER.md`](docs/review/INDEPENDENT_REVIEWER.md) governs separate read-only reviews.
+- [`PROGRESS.md`](PROGRESS.md) is the concise resumption checkpoint.
 
-## How to use it
+## Skills
 
-1. Copy `AGENTS.md` and `ARCHITECTURE.md` into the repository root.
-2. Copy `docs/` into the repository's existing `docs/` directory, merging carefully if one already exists. Do not overwrite existing project documentation without reviewing it.
-3. Copy `.agents/skills/` into the repository root. These follow the Agent Skills `SKILL.md` convention; confirm that your coding agent supports the `.agents/skills/` discovery location. If it uses a different location, copy the skill directories there without changing their contents.
-4. Keep `docs/review/INDEPENDENT_REVIEWER.md` and use it when asking a separate agent to review substantial changes.
-5. Update statuses and acceptance criteria after checking the real source code. The pack was authored from the project's supplied README and description, not from a full repository inspection.
+Reusable workflows live under `.agents/skills/`: feature implementation, bug investigation, architecture changes, and independent review. Follow repository instructions first and verify current source before relying on any historical note.
 
-## Important accuracy note
+## Accuracy
 
-The feature statuses reflect the supplied Parallax description. Some architectural details are logical descriptions, not verified source-level module names or exact interfaces. In particular, Causal Rewind, verification recording, session browsing, global search, and safe workspace restoration are documented as planned/research work, not current functionality.
+History capture, sessions, snapshots, reconstruction, Git observation, timeline, and guarded restore have partial implementations. Verification recording is partial and limited to manually confirmed, machine-configured direct executables; a profile-aware Last Known Working State flow also supports bounded isolated opening and guarded recovery preview. Development Black Box is partial: machine-scoped opt-ins capture supported VS Code task lifecycle metadata and pathless diagnostic severity counts in separate bounded local sidecars, with exact-session overlays and local task/severity filters. Arbitrary test-run attribution, terminal output, debugger/agent activity, verified state binding, and causal file attribution remain unsupported. Causal Rewind remains Research / Planned: endpoint-linking and bounded single-root materialization prerequisites are implemented, but no experiment execution or minimization exists. Search, agent recording, parallel experiments, temporal memory, CLI, MCP, and bug-package export remain unimplemented unless a later feature-index update is backed by source and test evidence.

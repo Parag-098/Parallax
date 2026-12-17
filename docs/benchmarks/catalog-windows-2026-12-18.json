@@ -1,0 +1,44 @@
+{
+  "node": "v24.16.0",
+  "platform": "win32",
+  "results": [
+    {
+      "sessions": 1000,
+      "firstPageMs": 467.63,
+      "firstPageComplete": true,
+      "indexComplete": true,
+      "migrationCalls": 32,
+      "migrationMs": 13722.59,
+      "repeatPageMode": "indexed",
+      "repeatPages": [
+        {
+          "ms": 63.56,
+          "rssDelta": 1175552
+        },
+        {
+          "ms": 65.41,
+          "rssDelta": -319488
+        },
+        {
+          "ms": 65.5,
+          "rssDelta": 987136
+        }
+      ],
+      "seededIndexedPages": [
+        {
+          "ms": 63.25,
+          "rssDelta": 1458176
+        },
+        {
+          "ms": 63.69,
+          "rssDelta": -270336
+        },
+        {
+          "ms": 61.92,
+          "rssDelta": -696320
+        }
+      ],
+      "cancellationMs": 1.99
+    }
+  ]
+}

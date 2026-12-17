@@ -1,0 +1,76 @@
+import { strict as assert } from 'assert';
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
+import { regressionMutationAttribution } from '../src/core/mutationAttributionSources';
+import type { HistoryStore } from '../src/core/store';
+import { attributeMutation, describeMutationAttribution, prepareMutationAttribution } from '../src/core/mutationAttribution';
+import type { HistoryEvent } from '../src/core/model';
+import type { GenericAgentReport } from '../src/core/genericAgentReports';
+import type { AgentTurnSummary } from '../src/core/agentActivity';
+import type { CopilotSessionBoundary } from '../src/core/copilotSessionBoundaries';
+import type { CursorSessionBoundary } from '../src/core/cursorSessionBoundaries';
+import type { ClineTaskBoundary } from '../src/core/clineTaskBoundaries';
+
+const event:HistoryEvent={schemaVersion:1,id:'event',workspaceId:'workspace',sessionId:'session',
+ sequence:4,timestamp:150,kind:'save',path:'src/file.ts'};
+const report=(agent:string,taskKey:string):GenericAgentReport=>({schemaVersion:1,source:'generic-reporter',
+ workspaceId:'workspace',observationId:taskKey,agent,taskKey,kind:'change-reported',observedAt:160,
+ evidence:{sessionId:'session',eventId:'event',sequence:4,path:'src/file.ts'}});
+const turn=(key:string,start:number,end?:number):AgentTurnSummary=>({providerSessionKey:'provider',turnKey:key,
+ startedAt:start, ...(end===undefined?{}:{endedAt:end}),state:end===undefined?'open':'interrupted'});
+const empty={reports:[],codex:[],claude:[],manual:[]};
+
+describe('mutation attribution',()=>{
+ it('keeps observed saves separate from authorship and matches exact event references',()=>{
+  const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a')]});
+  assert.equal(attributeMutation(event,evidence)?.status,'reported');
+  assert.equal(attributeMutation({...event,id:'other'},evidence)?.status,'unknown');
+  assert.equal(attributeMutation({...event,path:'other.ts'},evidence)?.status,'unknown');
+  assert.equal(attributeMutation({...event,kind:'git-head'},evidence),undefined);
+  assert.match(describeMutationAttribution(attributeMutation(event,evidence)!),/Recorded save.*Reported by Agent.*unverified/);
+ });
+ it('labels overlapping tasks ambiguous and never turns time overlap into authorship',()=>{
+  const one=prepareMutationAttribution({...empty,codex:[turn('a',100,200)]});
+  assert.equal(attributeMutation(event,one)?.status,'temporal');
+  const overlap=prepareMutationAttribution({...empty,codex:[turn('a',100,200),turn('b',140,180)]});
+  assert.equal(attributeMutation(event,overlap)?.status,'ambiguous');
+  assert.equal(attributeMutation({...event,kind:'modify'},prepareMutationAttribution(empty))?.status,'unknown');
+  const competing=prepareMutationAttribution({...empty,reports:[report('Agent','a'),report('Other','b')]});
+  assert.equal(attributeMutation(event,competing)?.status,'ambiguous');
+ });
+ it('marks interrupted or missing boundaries and incomplete source coverage conservatively',()=>{
+  const open=prepareMutationAttribution({...empty,codex:[turn('a',100)],incomplete:true});
+  assert.equal(attributeMutation(event,open)?.incomplete,true);
+  assert.equal(attributeMutation({...event,timestamp:4_000_000},open)?.status,'unknown');
+  const invalid=prepareMutationAttribution({...empty,codex:[turn('b',200,100)]});
+  assert.equal(attributeMutation(event,invalid)?.status,'unknown');
+  assert.equal(attributeMutation(event,invalid)?.incomplete,true);
+ });
+ it('deduplicates repeated reports from the same task',()=>{
+  const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a'),report('Agent','a')]});
+  assert.equal(attributeMutation(event,evidence)?.status,'reported');
+ });
+ it('treats overlapping provider sessions and resumed tasks as temporal evidence',()=>{
+  const common={schemaVersion:1 as const,workspaceId:'workspace',observationId:'id',sessionKey:'key'};
+  const copilot:CopilotSessionBoundary[]=[{...common,adapter:'copilot-cli',kind:'session-started',observedAt:100},
+   {...common,adapter:'copilot-cli',kind:'session-ended',observedAt:200}];
+  const cursor:CursorSessionBoundary[]=[{...common,adapter:'cursor',kind:'session-started',observedAt:120},
+   {...common,adapter:'cursor',kind:'session-ended',observedAt:180}];
+  const cline:ClineTaskBoundary[]=[{schemaVersion:1,adapter:'cline',workspaceId:'workspace',observationId:'id',taskKey:'task',kind:'task-resumed',observedAt:130},
+   {schemaVersion:1,adapter:'cline',workspaceId:'workspace',observationId:'id2',taskKey:'task',kind:'task-cancelled',observedAt:170}];
+  assert.equal(attributeMutation(event,prepareMutationAttribution({...empty,copilot}))?.status,'temporal');
+  const overlap=attributeMutation(event,prepareMutationAttribution({...empty,copilot,cursor,cline}));
+  assert.equal(overlap?.status,'ambiguous');assert.deepEqual(new Set(overlap?.overlapping),new Set(['Copilot CLI','Cursor','Cline']));
+ });
+ it('omits rename evidence when the original path is currently excluded',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-attribution-'));
+  try{
+   const renamed:HistoryEvent={...event,kind:'rename',oldPath:'private.ts',contentHash:'hash'};
+   const history={workspaceId:'a'.repeat(64),storageDirectory:root,eventPage:async()=>[renamed]} as unknown as HistoryStore;
+   const changes=[{id:'change',path:'src/file.ts',kind:'modified' as const,afterHash:'hash'}];
+   assert.deepEqual(await regressionMutationAttribution(history,path.join(root,'black-box'),'session',1,4,changes,p=>p!=='private.ts'),{});
+   assert.equal((await regressionMutationAttribution(history,path.join(root,'black-box'),'session',1,4,changes,()=>true)).change?.status,'unknown');
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+});

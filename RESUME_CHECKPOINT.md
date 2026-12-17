@@ -1,0 +1,221 @@
+# Final execution state - 2026-12-17
+
+The local candidate is `artifacts/final-acceptance/continuation-20261217/acceptance-final/parallax-chronicle-final.vsix`, SHA-256 `3d28a4b12ea347a862e1116f096d6cbd5c6a1335fc0893a7f9508c7c7ebb8ff7`. Windows passed 608 tests with 7 pending and clean WSL passed 603 with 12 pending. Installed hosts, Remote WSL, native UI, real hook, isolation, AI and MCP fixtures passed within their documented scope. The candidate remains release-blocked for the full directive.
+
+The worktree remains on main with existing changes preserved. No commit, push or publication was performed. See [release acceptance](RELEASE_ACCEPTANCE.md), [test matrix](TEST_MATRIX.md), [requirements](docs/REQUIREMENT_MATRIX.md) and [remaining validation](docs/RELEASE_VALIDATION.md) for evidence and outstanding product and external gates.
+
+## Earlier execution checkpoint - 2026-12-17
+
+The previous candidate below is superseded by ongoing source changes. Work remains on bounded semantic symbol lineage and closed-store sidecar maintenance in parallel. Remote WSL causal acceptance is running in an isolated fixture. Claude session hooks, bounded catalog reads and catalog measurements are integrated. Preserve the dirty tree and do not commit, push or publish.
+
+The current preflight log is `artifacts/final-acceptance/continuation-20261217/security-final/validation-preflight.log`. Once the workstreams freeze, run build, lint, typecheck and full tests, then clean WSL validation, coverage, final packaging and installed-host acceptance. Update the requirement matrix and release evidence after observing results.
+
+## Previous verified candidate
+
+Workspace <workspace> remains on main with the existing dirty tree preserved. No commit, push or publication was performed.
+
+The unpublished candidate is artifacts/final-acceptance/continuation-20261217/security-final/parallax-chronicle-final.vsix, SHA-256 15bc27b02fbfc7002d8a916d1f8af9c9eee29ab199dc398f23acd73cc8f7b8b0. Windows passed 589 tests with 5 pending. Clean WSL passed 583 with 11 pending. Windows and Linux installed hosts, Remote WSL lifecycle and native accessibility passed. Real Codex, Linux isolation, Ollama consent and MCP SDK fixture checks passed. Build, lint, typecheck, demos, package inspection and scoped review passed.
+
+Full product acceptance remains partial. Broader causal providers and runners, semantic identity, additional agent integrations, complete mutation attribution and in-place sidecar collection remain open. Windows pathname checks and existing-file restore retain concurrent filesystem race limitations. Hosted CI, macOS, manual accessibility and legal review remain open.
+
+See RELEASE_ACCEPTANCE.md, TEST_MATRIX.md, docs/REQUIREMENT_MATRIX.md and docs/RELEASE_VALIDATION.md for evidence and remaining gates. Preserve all user changes when continuing.
+
+## Earlier records
+
+# Final execution state - 2026-12-17
+
+## Current checkpoint · 2026-12-17
+
+The worktree remains on `main` with user changes preserved. The full directive remains partial and release-blocked. No commit, push or publication was performed.
+
+The unpublished candidate is `artifacts/final-acceptance/parallax-chronicle-current.vsix`, SHA-256 `eace0811ac5ba9386c8528a55bf0aac104fc35ae65e55e2d7bf9d07cd1bebf91`. Windows passed 524 tests with 3 pending. Clean WSL Node 22 validation passed 516 with 11 pending. Build, lint and type checks passed on both. The exact candidate passed installed Windows 1.85 and 1.150 and Linux 1.108 host suites.
+
+The current source adds journaled additive closed-history merging into a stopped store, evidence-linked file and checkpoint notes, bounded syntactic declaration move candidates and SQL risk checks. The parser now separates a 15-second startup deadline from the 3-second file deadline. Scoped independent review passed. Evidence and remaining gates are in [release acceptance](RELEASE_ACCEPTANCE.md), [the test matrix](TEST_MATRIX.md) and [the requirement matrix](docs/REQUIREMENT_MATRIX.md).
+
+## Earlier records
+
+
+The working tree remains on `main` with user changes preserved. No commit, push
+or publication was performed. The full directive remains release-blocked.
+
+The final local candidate is `artifacts/final-acceptance/parallax-chronicle-final.vsix`
+with SHA-256 `62193557a54090fab1abb106fde66afe27ea8c73bf8add7301711e9bec77e82b`.
+Windows passed 489 tests with 3 pending and WSL passed 481 with 11 pending.
+Installed Windows and Linux host suites passed. Remote WSL recording and Git
+events passed in a real installed-extension window. Native sidebar accessibility
+checks reported zero violations with incomplete checks requiring human review.
+Official Ollama passed network-isolated provider fixtures and installed Windows
+consent decline and confirmation checks against the local service.
+
+The final safety changes bind WSL paths to the active distribution and use the
+bounded restore reader for single-file previews and confirmation rechecks.
+See `docs/review/independent-review-wsl-and-preview-2026-12.md` for the scoped
+review and the remaining ancestor-swap risk.
+
+Outstanding implementation and external gates are tracked in
+`docs/REQUIREMENT_MATRIX.md`, `RELEASE_ACCEPTANCE.md` and
+`docs/RELEASE_VALIDATION.md`. Preserve the dirty tree when continuing.
+
+## Previous checkpoint - 2026-12-17
+
+The worktree remains on main with existing user changes preserved. No commit, push or publication was performed. The full directive remains partial and release-blocked.
+
+- Windows and WSL clean installation, build, lint, typecheck and full tests passed. Windows 486 passing and 3 pending. WSL 478 passing and 11 pending.
+- Windows VS Code 1.85 and 1.150 source hosts passed. Windows 1.150 and Linux 1.108 installed-VSIX hosts passed for SHA-256 8d7729b7134d2f8344de100b6b65a4217c9b4b093bce2612ea5fd08e4adb3d4c. The first Windows installed-host run hit a parser timeout and passed on retry.
+- The local VSIX is artifacts/final-acceptance/parallax-chronicle-0.1.0.vsix. Inspection verified 158 entries and 151 matching runtime files. The installed native sidebar and simulated accessibility checks passed with the limitations in TEST_MATRIX.md.
+- Scoped independent review findings were fixed or documented. See docs/review/independent-review-final-acceptance-2026-12.md.
+
+Remaining product gaps and external acceptance are tracked in docs/REQUIREMENT_MATRIX.md and docs/RELEASE_VALIDATION.md. Preserve the dirty tree. Earlier checkpoints below are historical.
+
+# Active execution checkpoint
+
+## Current execution · 2026-12-17
+
+The full product remains partial and release-blocked. Final local validation is complete in `<workspace>` on `main`. Preserve the dirty tree. No push or publication is authorized.
+
+- Windows clean offline install, build, lint, type checks and 449 tests passed with 3 pending. Windows source hosts passed on VS Code 1.85 and 1.150.
+- Isolated WSL Node 22 clean install, build, lint, type checks and 444 tests passed with 8 pending. Linux VS Code 1.108 source and installed-VSIX host suites passed.
+- The Windows installed-VSIX host suite passed. The inspected package is `artifacts/final-acceptance/parallax-chronicle-0.1.0.vsix`, SHA-256 `31adf4d6e114aefc6994b28900cf2c30ae09b678306cb60359be3b13658f7d8c`.
+- Real Codex start/stop delivery, delegated Linux isolation and local llama.cpp SmolLM2 1.7B search and explanation fixtures passed. Simulated webview accessibility passed 24 axe audits. The real Windows development and installed-VSIX sidebars passed keyboard checks and four axe states after correcting a missing webview contribution, document metadata and contrast.
+- Hosted CI, macOS, Remote WSL, native wide-layout and screen-reader review, official Ollama, interactive consent and Codex interrupt/permission behavior remain unverified. Active-store merging, safe garbage collection and broader mandatory capabilities remain incomplete.
+- Independent review approved the corrected scoped changes. See `docs/review/independent-review-final-2026-12.md`, `TEST_MATRIX.md`, `RELEASE_ACCEPTANCE.md` and `docs/REQUIREMENT_MATRIX.md` for evidence and remaining work.
+
+Earlier checkpoints and candidate evidence below are historical.
+
+Updated 2026-12-16, Asia/Calcutta. Continue the original master directive and continuation directive. The complete product remains partial and is not release-ready. Workspace <workspace>, branch main. Preserve the existing dirty tree and untracked user files, including square-image.jpg. No commit, push, publication or system configuration change was made.
+
+## Current integrated work
+
+- Regression investigation links verification to historical states. The opt-in Linux x86-64 causal provider requires Python, bubblewrap, delegated cgroup v2 and syscall restrictions. Full delegated-cgroup validation remains unavailable on this host. A WSL user-service attempt returned EBUSY. The bounded minimizer produces file-level evidence.
+- Multi-file selective recovery uses three-way planning, preview, conflict checks and durable journals. Recovery now prepares both content endpoints before changing a workspace file. Experiment copies support naming, archive, cleanup, comparison and selective merges.
+- Unified activity, historical search, structural history, Python and TypeScript/JavaScript syntax analysis, local dependency graphs, configuration history, cross-session comparisons, smart checkpoint policies and categorized development memory are integrated.
+- Project knowledge summaries use up to ten sessions and 5,000 event positions each. Explicit manual agent tasks capture start/end checkpoints and user-reported outcomes. Risk review links three consecutive exact failures for configured repair profiles. A Codex fixture and offline discovery exist; real hook delivery failed.
+- Selected-file reproduction bundles support digest-confirmed export, validation and new-directory materialization. The sidebar can open an editable issue draft with bounded heuristic log redaction. Offline file-history archives preserve bounded closed sessions and checkpoints in a new isolated store. Active-history merging and sidecar import remain open. Windows ACLs are inherited and hostile concurrent pathname changes remain a limitation.
+- Optional loopback AI explains aggregate session, recovery, risk, project knowledge and architecture evidence and proposes reviewed search terms. Real Ollama operation remains unverified.
+- Structured user-authored decisions preserve rationale, alternatives and consequences with evidence links. Read-only CLI/MCP operations expose bounded historical content, passing states and experiment metadata. Historical content is limited to 64 KiB and checks provenance through renames. Passing states use completion-time ordering.
+- Experiment archive and restore are available through a separate preview-confirmed CLI. The catalog lock rechecks ownership and the requested state. The command changes catalog metadata only.
+- A repeatable workspace benchmark measured inventory, reconstruction and event append at 100, 1,000 and 5,000 files. Raw samples and provisional investigation budgets are in docs/benchmarks.
+- File-history archives have CLI and VS Code preview/confirmation workflows. Import validates staged content and keeps an incomplete marker until verification completes. An interrupted store is refused by readers and writers. The format excludes auxiliary sidecars and requires a complete original prefix.
+
+- The opt-in content quota counts logical content bytes and refuses new blobs at the limit. It excludes metadata and staging overhead and does not garbage-collect blobs. Recorder mutations and lease release are serialized. Failed baseline state is cleared. Abandoned recorder reclaim claims fail closed and require documented manual recovery after all writers close.
+- Sidebar navigation includes investigation, recovery, experiment, memory, code intelligence, manual tasks and reproduction. A synthetic narrow-panel preview was visually inspected and layout overlap and keyboard handling corrected. Native visual and accessibility acceptance remain open.
+
+## Verification and review
+
+The latest build, full tests (403 passing, 2 pending), demos, regression workflow and matrix check passed. Windows VS Code source hosts 1.85.0 and 1.150.0 passed on the preceding integrated source state. The final catalog ownership and staging corrections were verified by focused tests and the full suite. An earlier 1.150.0 run timed out on post-close watcher capture and passed on an isolated retry. See TEST_MATRIX.md for durations and scope. Native visual, platform and release gates remain open.
+
+Independent review identified and prompted fixes for risk evidence navigation, quota normalization, failed baseline cleanup, recovery endpoint preparation, queued lease release, and abandoned recorder reclaim claims. The latest recorder-lock correction has focused regression tests. See docs/review for earlier review records. Full integrated security and architectural review remains a release gate.
+
+## Remaining work
+
+1. Complete native VS Code visual, accessibility and live webview acceptance, including light and high-contrast themes.
+2. Broaden temporal and memory coverage, evidence types, and migration-content risk analysis.
+3. Verify delegated Linux isolation, real Codex delivery and additional supported agent integrations. Claude documentation was rechecked, but no Claude executable is available on PATH and the documented prompt/stop examples lack a shared turn ID. Complete platform and remote acceptance.
+4. Broaden CLI management, active-history merging and sidecar import, reproduction evidence and safe retention. Content garbage collection is not implemented.
+5. Verify a real local AI model and broaden optional explanations.
+6. Finish representative performance, privacy and security checks, hosted cross-platform CI, legal and showcase review. Complete clean install, package/archive inspection and isolated packaged-host acceptance only after mandatory implementation is ready.
+
+## Remaining-time estimate
+
+These are engineering work hours including implementation, tests and review. They are planning estimates and do not guarantee elapsed wall time.
+
+| Area | Estimated hours |
+|---|---:|
+| Integrated UI and accessibility | 2-7 |
+| Temporal analysis and structured memory | 2-6 |
+| Isolation, agents and platform verification | 4-12 |
+| CLI management and bundle workflows | 2-6 |
+| Optional AI breadth and real-model checks | 2-5 |
+| Performance, security and release acceptance | 4-14 |
+| Total | 16-50 |
+
+The latest build and test took 9.21 and 71.98 seconds. Demos, regression and matrix checks took 7.87 seconds combined. The preceding Windows host checks took 103.00 seconds combined. The benchmark build and run took 43.54 seconds. These measured command durations inform validation overhead. The remaining range reflects estimated implementation and review scope. Access to delegated Linux isolation, provider runtimes, hosted CI and native visual review can extend elapsed time without a reliable upper bound.
+
+## Resume procedure
+
+Read this checkpoint, TASKS.md, docs/REQUIREMENT_MATRIX.md and TEST_MATRIX.md. Inspect git status without resetting or cleaning. Continue the next independent implementation area, run focused tests during changes and full regression at milestones. Update the checkpoint with actual evidence. Avoid release packaging until mandatory functionality and final gates are ready.
+
+## Superseded checkpoint
+
+The following records describe the earlier paused state and its historical estimates.
+
+# Paused execution checkpoint
+
+Updated 2026-12-15, Asia/Calcutta. The user asked to save and pause. Resume only when the user asks. The master directive is in the attached `Pasted text.txt`; repository instructions are in `AGENTS.md`. Workspace: `<workspace>`, branch `main`. Preserve all existing changes, including untracked `square-image.jpg`. No commit, push, publication or deployment was made or authorized. No development command is intentionally left running.
+
+## Current state
+
+The full directive is **partial, not release ready**. The 40-row acceptance map is a checklist, not a measure of effort. The current map contains 8 Implemented, 30 Partial, 1 Research and 1 Planned. These counts do not measure percentage complete: the remaining Research and Planned items include major features, and Partial spans very different amounts of work. Do not infer completion from a passing build.
+
+Recent work:
+
+- CORE-003: Windows VS Code host benchmark measured a 256 MiB synthetic snapshot with 925,000 paths. Direct 4,525 ms, largest heartbeat gap 2,335 ms, peak external memory 1,208,123,392 bytes; worker 11,369 ms, gap 181 ms, peak 1,238,589,440 bytes. One run per mode; full streaming validation and other workloads remain open. See `docs/research/snapshot-reconstruction-resource-review-2026-12.md`.
+- Historical search and inspection respect current exclusions; watcher baseline retries transient changes and rechecks policy, with safe handling of prototype-named paths. The internal causal minimizer is bounded and tested with an injected oracle; no isolated experiment provider or user-facing Causal Rewind exists.
+- Local CLI and optional stdio MCP inspect selected stores, with bounded reads, explicit policy and no mutation. Portable bundles require selection and digest confirmation, validate content and stage outside the selected history directory without overwrite. Inspection replays at most 5,000 events from the start to prevent excluded rename provenance from leaking. Import stages a copy only. Independent review: `docs/review/independent-review-portable-reproduction-bundles-2026-12.md`.
+- Local user notes link to events or verification runs; VS Code commands support creation and removal. The latest CLI/MCP `memory` operation returns only notes with currently available evidence. This latest addition still needs independent review and full validation.
+- Opt-in `parallax.suggestVerifiedCheckpoints` prompts after a passing verification with an exact linked endpoint. Acceptance creates a checkpoint at that point. Review `docs/review/independent-review-verified-checkpoints-demo-2026-12.md` approved with follow-ups; the stop guard, warning after a saved checkpoint and feature documentation were corrected. Interactive acceptance remains unverified.
+- `scripts/demo.cjs` runs lost code, recovery safety and development memory demonstrations in a newly created temporary directory. The memory demo runs real failing and passing Node verification processes, then reads notes, outcomes and changes via the CLI. All three passed in the latest build. The other three mandatory demonstrations remain open.
+
+## Verification at pause
+
+- Full `npm test` passed with **265 passing, 1 POSIX-only pending** before the latest checkpoint suggestion and CLI/MCP memory changes. The prior focused bundle, baseline and inspection suites passed; the reviewer independently checked 17 tests.
+- Source Extension Host runs passed on Windows with VS Code 1.85 and 1.150 before those latest changes. Each host exited 0. The temporary `parallax-resume-host-32820.log` was reused for the second run. VS Code 1.150 emitted Agent Host policy warnings.
+- Latest `npm run build` passed after the latest source changes. `node scripts/demo.cjs all` exited 0 and printed all three results. Latest build log: temporary `parallax-slices-build-35332.log`.
+- Latest new tests and CLI/MCP memory changes have **not** had a full test run or independent review yet. Re-run source hosts on the final code and package validation. rc73 is the newest local VSIX, but it predates recent changes; do not use it as the current candidate. No rc74 exists at this checkpoint.
+
+## First actions on resume
+
+1. Read this checkpoint, `PROGRESS.md`, `TASKS.md`, `RELEASE_ACCEPTANCE.md` and the master directive. Check `git status` and any new user changes. Do not overwrite them.
+2. Arrange an independent read-only review of the latest `memory` inspection operation and checkpoint follow-up; review evidence visibility, cancellation, pagination, stop races and failure wording. Fix findings and recheck.
+3. Run `npm test` and `npm run build`; then run source hosts sequentially with `PARALLAX_VSCODE_VERSION=1.85.0` and `1.150.0` via `node out/test/integration/run.js`. Run `node scripts/demo.cjs all` again if related code changes.
+4. Create a new local VSIX after validation, inspect archive and runtime hashes, and run the isolated packaged host using `npm run test:package-host` with the environment described in `test/integration/run-installed.ts`. Do not publish. Update the tracking documents and record actual results.
+5. Continue the remaining directive work, including the isolation feasibility gate, rather than treating the next candidate as final. If the required isolation cannot be verified on this host, record the blocker and continue independent work.
+
+## Remaining work and time estimate
+
+These are rough **engineering work hours**, not a promise of wall time. They assume continued access to this checkout and a capable execution environment. The wide range includes implementation, tests, review and fixes. Some tasks depend on external systems and can take longer or remain blocked.
+
+| Remaining area | Estimated hours |
+|---|---:|
+| Current slice review, fixes, full tests, host runs and new package | 1–3 |
+| Remaining demos and documentation evidence | 2–5 |
+| Safe isolated experiment provider, failure reproduction, causal integration and reporting | 12–30 |
+| Broader selective recovery, smart checkpoints, summaries and history workflows | 5–12 |
+| Remaining agent/risk integrations and real Codex runtime validation | 3–8 |
+| UI polish, keyboard and visual accessibility checks | 3–8 |
+| Cross-platform CI, packaging and compatibility evidence | 4–12 |
+| Security, performance, storage and final acceptance work | 4–10 |
+| Optional AI provider architecture and consent controls | 2–6 |
+| **Total** | **36–94** |
+
+Planning range: **about 35–95 hours**, or roughly **1–3 full working weeks** at 40 hours/week. This is an extrapolation, not a measured completion percentage. Actual elapsed time may be longer for provider access, legal review, hosted CI, manual visual checks or a missing safe isolation mechanism. The causal and experiment work has the greatest uncertainty; there is no reliable upper bound for an unavailable external prerequisite.
+
+### Basis for the estimate
+
+- The bundle implementation file was created at 13:20 and its independent review record at 13:28 (about 9 minutes elapsed, including fixes and overlapping validation). This was one bounded slice, not a proxy for a full isolation provider.
+- The demo and checkpoint work began around 13:30; the latest build and three demos finished around 13:39 (about 9 minutes elapsed). Memory inspection work overlapped this interval.
+- A full suite reported about 1 minute of test runtime; the two source host runs together took about 110 seconds in the latest log. The latest build log covered about 8 seconds, excluding the demo process. Repeated reviews, troubleshooting and packaging add time.
+- These are approximate file/log timestamps in Asia/Calcutta and observed command results. They do not measure uninterrupted agent effort. The estimate includes larger unfinished work and external validation, which cannot be predicted from small slices alone.
+# Active continuation — 2026-12-17
+
+Work is continuing in the existing dirty checkout on `main`. Preserve all changes and do not push or publish. The project remains short of final release acceptance.
+
+This continuation added read-only content auditing, first-use onboarding, keyboard and paging accessibility, bounded TypeScript reference resolution, symbol-aware selective recovery labels, explicit reproduction evidence, confirmed CLI memory management, real MCP SDK interoperability coverage, and exclusive history maintenance coordination. Focused tests passed. Independent reviews identified and prompted fixes for shorthand references, CommonJS coverage, bundle instruction screening, private-key redaction and lock acquisition failure cleanup.
+
+Real delegated Linux isolation passed through a WSL systemd transient service. Real Codex 0.169.0 discovered hooks but failed to deliver observations. Local inference validation and sidecar archive staging are in progress. A VS Code native visual attempt was blocked by the computer-use window ownership check. Hosted CI remains unexecuted. Garbage collection and active-store merging remain unavailable pending safe coordination.
+
+Before final acceptance, finish the in-flight work, review the integrated changes, run clean install, build, full tests, demos, matrix check, Windows source hosts, package inspection and isolated packaged host. Record exact results in `TEST_MATRIX.md` and `RELEASE_ACCEPTANCE.md`. No release is authorized.
+
+# Active execution checkpoint · 2026-12-17
+
+The worktree on `main` contains the preserved implementation and user changes. No push or publication has been performed. Catalog pagination and scoped recovery work are integrated. Causal hunk planning, result persistence and manual recovery preview are integrated in the extension. Historical TypeScript alias resolution is being hardened for changed or unavailable configuration. A Windows lock creation retry handles transient deletion sharing errors.
+
+Current validation is running in command session 46440. Logs are under `artifacts/final-acceptance/*-current.log`. These checks precede the latest in-progress edits and must be rerun after the agents finish. Next run build, lint, typecheck and full tests, then sync to the isolated WSL workspace and run Linux checks. Package once, inspect the archive, and run isolated installed-host and native accessibility acceptance. Update the requirement matrix and release records with actual results. The existing VSIX is superseded.
+
+# Active continuation · 2026-12-17
+
+The current worktree contains the integrated verification evidence, task-linked memory, bounded semantic rename recovery, storage maintenance and filesystem identity changes. Preserve all existing changes. Independent safety reviews identified live semantic inventory and filesystem identity issues, and focused fixes are in progress. The previous `parallax-chronicle-current.vsix` is obsolete for these changes.
+
+Windows clean installation, build, lint, typecheck, 571 tests and automated accessibility passed. Clean WSL Node 22 validation passed 563 tests. The first packaged VSIX `continuation-20261217/parallax-chronicle-release.vsix` failed the strict installed-host dense parser timeout twice. A parser performance correction is in progress. Rebuild and revalidate after that correction, then package and test the replacement. The original VSIX and logs remain as evidence of the failure.
+
+After fixes, run clean installation, build, lint, typecheck, full tests, demos, isolated WSL validation, then package and inspect one final VSIX and exercise installed hosts. Record actual results and update the acceptance documents. Do not commit, push or publish.

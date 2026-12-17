@@ -1,0 +1,186 @@
+import * as assert from 'assert';
+import * as fs from 'fs/promises';
+import { existsSync } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { randomUUID } from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { HistoryStore } from '../src/core/store';
+import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
+import { hashContent } from '../src/core/content';
+import { createVerificationState, VerificationStore } from '../src/core/verification';
+import { TaskActivityStore } from '../src/core/taskActivity';
+import { importHistorySidecarArchive, inspectHistorySidecarArchive, prepareHistorySidecarArchive,
+ previewHistorySidecarImport } from '../src/core/historySidecarArchive';
+import { inspectHistoryArchive } from '../src/core/historyArchive';
+const exec=promisify(execFile);
+
+describe('opt-in history sidecar archives',()=>{
+ const workspaceId='a'.repeat(64);
+ let root:string,source:string,config:{directory:string;workspaceId:string;patterns:string[];rootPrefixes:string[]};
+ let sessionId:string,eventId:string,runId:string;
+ beforeEach(async()=>{
+  root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-sidecar-'));source=path.join(root,'source');await fs.mkdir(source);
+  config={directory:source,workspaceId,patterns:[],rootPrefixes:[]};
+  const store=new HistoryStore(source,workspaceId);await store.acquireWriterLease();
+  try{
+   const session=await store.startSession();sessionId=session.id;
+   const hash=await store.storeContent('initial\n');
+   const append=async(sequence:number,kind:'session-start'|'workspace-baseline'|'create'|'session-end',extra:object={})=>{
+    const id=randomUUID();await store.append({schemaVersion:1,id,workspaceId,sessionId,sequence,timestamp:Date.now(),kind,...extra},100);return id;
+   };
+   await append(1,'session-start');await append(2,'workspace-baseline',{metadata:{files:'1',complete:'true'}});
+   await store.snapshot(sessionId,2,{'src/a.ts':hash},true);
+   const next=await store.storeContent('changed\n');eventId=await append(3,'create',{path:'src/b.ts',contentHash:next});
+   await append(4,'session-end');await store.endSession(session);
+  }finally{await store.releaseWriterLease();}
+  const verification=new VerificationStore(path.join(source,'verification'),workspaceId),state=createVerificationState({},true,0);
+  runId=randomUUID();
+  await verification.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId,profileId:'unit',startedAt:10,before:state});
+  await verification.append({schemaVersion:1,kind:'completed',runId,workspaceId,profileId:'unit',endedAt:20,durationMs:10,
+   result:'passed',exitCode:0,after:state,stateRelation:'exact'});
+  await verification.appendHistoryLink({schemaVersion:1,kind:'endpoint-link',workspaceId,runId,phase:'before',sessionId,
+   sequence:2,rootCount:1,fingerprint:state.fingerprint,linkedAt:10});
+  const memory=new DevelopmentMemoryStore(source,workspaceId);
+  await memory.add('A verified decision',{kind:'verification',runId},async()=>true,'decision',
+   {rationale:'Bound memory',alternatives:'Streaming',consequences:'More reads'});
+  await memory.add('A recorded event',{kind:'event',sessionId,sequence:3,eventId},async()=>true);
+  await memory.add('Unavailable evidence',{kind:'verification',runId:randomUUID()},async()=>true);
+ });
+ afterEach(async()=>{await fs.rm(root,{recursive:true,force:true});});
+ it('round trips exact file evidence and rejects altered content references',async()=>{
+  const memory=new DevelopmentMemoryStore(source,workspaceId);
+  await memory.add('File evidence',{kind:'event',sessionId,sequence:3,eventId,file:{path:'src/b.ts',contentHash:hashContent('changed\n')}},async()=>true);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:false,memory:true});
+  assert.equal(prepared.summary.memory?.length,2);
+  const parsed=JSON.parse(prepared.bytes.toString()) as {memory:{text:string;evidence:{file?:{contentHash:string}}}[]};
+  parsed.memory.find(n=>n.text==='File evidence')!.evidence.file!.contentHash='b'.repeat(64);
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/unlinked/);
+ });
+ it('links retrospective checkpoints and omits ineligible generic events',async()=>{
+  const history=new HistoryStore(source,workspaceId),checkpoint=await history.checkpoint(sessionId,'Earlier state',2);
+  const file=path.join(source,`events-${sessionId}.jsonl`),lines=(await fs.readFile(file,'utf8')).trimEnd().split('\n');
+  const end=JSON.parse(lines[3]!) as {id:string;sequence:number;kind:string;name?:string;metadata?:Record<string,string>};
+  const checkpointEventId=randomUUID();
+  lines[3]=JSON.stringify({...end,id:checkpointEventId,kind:'checkpoint',name:checkpoint.name,metadata:{checkpointId:checkpoint.id}});
+  lines.push(JSON.stringify({...end,id:randomUUID(),sequence:5}));
+  await fs.writeFile(file,lines.join('\n')+'\n');
+  const memory=new DevelopmentMemoryStore(source,workspaceId);
+  await memory.add('Earlier checkpoint',{kind:'event',sessionId,sequence:4,eventId:checkpointEventId,checkpointId:checkpoint.id},async()=>true);
+  await memory.add('Ineligible start',{kind:'event',sessionId,sequence:1,eventId:JSON.parse(lines[0]!).id as string},async()=>true);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:false,memory:true});
+  assert.ok(prepared.summary.memory?.some(note=>note.text==='Earlier checkpoint'));
+  assert.ok(!prepared.summary.memory?.some(note=>note.text==='Ineligible start'));
+  const parsed=JSON.parse(prepared.bytes.toString()) as {memory:{text:string;evidence:{eventId:string;sequence:number}}[]};
+  const note=parsed.memory.find(n=>n.text==='A recorded event')!;
+  note.evidence.eventId=JSON.parse(lines[0]!).id as string;note.evidence.sequence=1;
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/unlinked/);
+  const invalid=JSON.parse(lines[3]!) as {metadata:{checkpointId:string}};invalid.metadata.checkpointId=randomUUID();
+  lines[3]=JSON.stringify(invalid);await fs.writeFile(file,lines.join('\n')+'\n');
+  await assert.rejects(prepareHistorySidecarArchive(config,{verification:false,memory:true}),/checkpoint event/);
+ });
+ it('round trips selected sidecars into a new staged store and preserves v1 history',async()=>{
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true});
+  assert.equal(prepared.summary.verification?.runs.length,1);assert.equal(prepared.summary.memory?.length,2);
+  assert.ok(prepared.summary.limitations.some(item=>item.includes('omit selective recovery associations')));
+  assert.equal(prepared.summary.omitted.memory,1);
+  const inspected=inspectHistorySidecarArchive(prepared.bytes,config,workspaceId);
+  assert.equal(inspectHistoryArchive(inspected.historyBytes,config,workspaceId).summary.sessions,1);
+  const output=path.join(root,'staged'),preview=await previewHistorySidecarImport(prepared.bytes,config,workspaceId,output,source);
+  assert.ok(preview.limitations.some(item=>item.includes('omit selective recovery associations')));
+  await assert.rejects(importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,'0'.repeat(64)),/confirmation/);
+  await importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,preview.confirmation);
+  const staged=new VerificationStore(path.join(output,'verification'),workspaceId);
+  assert.equal((await staged.runs())[0]?.runId,runId);assert.equal((await staged.historyLinks()).length,1);
+  assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes.length,2);
+  assert.ok(!(await fs.readdir(output)).includes('.parallax-history-import-incomplete'));
+  await assert.rejects(previewHistorySidecarImport(prepared.bytes,config,workspaceId,output,source),/already exists/);
+ });
+ it('exports verification evidence only with explicit consent and validates v3 on import',async()=>{
+  const store=new VerificationStore(path.join(source,'verification'),workspaceId);
+  const evidence={schemaVersion:1 as const,runId,workspaceId,environment:{basis:'extension-host' as const,before:hashContent('host'),after:hashContent('host')},
+   tests:{basis:'configured-jest-json' as const,complete:true,cases:[{id:hashContent('test identity'),status:'passed' as const}]},
+   mutations:{basis:'vscode-file-events' as const,coverage:'observed-only' as const,fileEvents:1,documentChanges:0}};
+  await store.appendEvidence(evidence);
+  const old=await prepareHistorySidecarArchive(config,{verification:true,memory:false});
+  assert.equal(old.summary.schemaVersion,2);assert.equal(old.summary.verification?.evidence,undefined);
+  await assert.rejects(()=>prepareHistorySidecarArchive(config,{verification:false,memory:true,verificationEvidence:true}),/Select/);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:false,verificationEvidence:true});
+  assert.equal(prepared.summary.schemaVersion,3);assert.deepStrictEqual(prepared.summary.verification?.evidence,[evidence]);
+  const parsed=JSON.parse(prepared.bytes.toString()) as {verification:{evidence:typeof evidence[]}};
+  parsed.verification.evidence[0]!.runId=randomUUID();
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/Unlinked/);
+  parsed.verification.evidence[0]!.runId=runId;Object.assign(parsed.verification.evidence[0]!,{privateText:'secret'});
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/Invalid verification evidence/);
+  const output=path.join(root,'evidence-staged'),preview=await previewHistorySidecarImport(prepared.bytes,config,workspaceId,output,source);
+  await importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,preview.confirmation);
+  assert.deepStrictEqual(await new VerificationStore(path.join(output,'verification'),workspaceId).evidence(runId),evidence);
+ });
+ it('omits task-linked notes because task sidecars are not selected for archives',async()=>{
+  const taskStore=new TaskActivityStore(path.join(source,'black-box'),workspaceId),taskId=randomUUID();
+  await taskStore.append({schemaVersion:1,kind:'started',workspaceId,runId:taskId,sessionId,taskCategory:'npm',startedAt:10});
+  await taskStore.append({schemaVersion:1,kind:'completed',workspaceId,runId:taskId,endedAt:20,durationMs:10,outcome:'passed',exitCode:0});
+  await new DevelopmentMemoryStore(source,workspaceId).add('Task note',{kind:'task',sessionId,runId:taskId},async()=>true,'task');
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true});
+  assert.ok(!prepared.summary.memory?.some(note=>note.text==='Task note'));assert.equal(prepared.summary.omitted.memory,2);
+ });
+ it('omits unselected sidecars and rejects tampered references, private notes and foreign workspaces',async()=>{
+  const {bytes,summary}=await prepareHistorySidecarArchive(config,{verification:false,memory:true});
+  assert.equal(summary.verification,null);assert.equal(summary.memory?.length,1);assert.equal(summary.omitted.memory,2);
+  const parsed=JSON.parse(bytes.toString()) as {memory:{text:string;evidence:{eventId:string}}[]};
+  parsed.memory[0]!.evidence.eventId='wrong';
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/unlinked/);
+  parsed.memory[0]!.evidence.eventId=eventId;parsed.memory[0]!.text='Authorization: Bearer abcdefghijklmnopqrstuvwxyz';
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(parsed)),config,workspaceId),/private/);
+  assert.throws(()=>inspectHistorySidecarArchive(bytes,config,'b'.repeat(64)));
+  await assert.rejects(prepareHistorySidecarArchive(config,{verification:false,memory:false}),/Select/);
+ });
+ it('runs CLI preview, export, inspection and import through the compiled entry point',async()=>{
+  const policy=path.join(root,'policy.json');await fs.writeFile(policy,JSON.stringify({excludePatterns:[],rootPrefixes:[]}));
+  const cli=path.join(__dirname,'../src/historyArchive.js'),common=['--store',source,'--workspace',workspaceId,'--policy',policy];
+  const preview=JSON.parse((await exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','verification,memory'])).stdout) as {digest:string};
+  const archive=path.join(root,'archive.json');
+  await exec(process.execPath,[cli,'sidecar-export',...common,'--include','verification,memory','--output',archive,'--confirm',preview.digest]);
+  const inspected=JSON.parse((await exec(process.execPath,[cli,'sidecar-inspect',...common,'--archive',archive])).stdout) as {digest:string};
+  assert.equal(inspected.digest,preview.digest);
+  const output=path.join(root,'cli-staged'),args=[...common,'--archive',archive,'--output',output];
+  const staged=JSON.parse((await exec(process.execPath,[cli,'sidecar-import-preview',...args])).stdout) as {confirmation:string};
+  await exec(process.execPath,[cli,'sidecar-import',...args,'--confirm',staged.confirmation]);
+  assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes.length,2);
+ });
+ it('keeps a failed sidecar import marked incomplete',async()=>{
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true}),output=path.join(root,'cancelled');
+  const plan=await previewHistorySidecarImport(prepared.bytes,config,workspaceId,output,source);
+  await assert.rejects(importHistorySidecarArchive(prepared.bytes,config,workspaceId,output,source,plan.confirmation,
+   ()=>existsSync(path.join(output,'verification'))),/cancelled|context changed/);
+  assert.ok(await fs.stat(path.join(output,'.parallax-history-import-incomplete')));
+  await assert.rejects(new HistoryStore(output,workspaceId,true).getSession(sessionId),/incomplete/);
+ });
+ it('rejects oversized verification files and endpoint links before export',async()=>{
+  for(const name of ['verification-v1.jsonl','verification-history-links-v1.jsonl']){
+   const file=path.join(source,'verification',name),original=await fs.readFile(file);
+   await fs.truncate(file,8*1024*1024+1);
+   await assert.rejects(prepareHistorySidecarArchive(config,{verification:true,memory:false}),/Unsafe verification sidecar/);
+   await fs.writeFile(file,original);
+  }
+ });
+ it('rejects linked verification files and endpoint links before export',async function(){
+  for(const name of ['verification-v1.jsonl','verification-history-links-v1.jsonl']){
+   const file=path.join(source,'verification',name),target=path.join(root,name);
+   await fs.rename(file,target);
+   try{await fs.symlink(target,file,'file');}
+   catch(error){if(['EPERM','EACCES'].includes((error as NodeJS.ErrnoException).code??''))this.skip();throw error;}
+   await assert.rejects(prepareHistorySidecarArchive(config,{verification:true,memory:false}),/Unsafe verification sidecar/);
+   await fs.unlink(file);await fs.rename(target,file);
+  }
+ });
+ it('rejects hard-linked verification files and endpoint links before export',async()=>{
+  for(const name of ['verification-v1.jsonl','verification-history-links-v1.jsonl']){
+   const file=path.join(source,'verification',name),target=path.join(root,name);
+   await fs.link(file,target);
+   try{await assert.rejects(prepareHistorySidecarArchive(config,{verification:true,memory:false}),/Unsafe verification sidecar/);}
+   finally{await fs.unlink(target);}
+  }
+ });
+});

@@ -1,0 +1,12 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "codex-session-fixture-raw",
+  "turn_id": "codex-turn-fixture-raw",
+  "cwd": "WORKSPACE_ROOT_SENTINEL",
+  "transcript_path": "private/transcript/TRANSCRIPT_PATH_SENTINEL.jsonl",
+  "model": "MODEL_IDENTIFIER_SENTINEL",
+  "permission_mode": "bypassPermissions",
+  "prompt": "PARALLAX_PROMPT_SENTINEL",
+  "tool_input": { "command": "PARALLAX_TOOL_SENTINEL" },
+  "last_assistant_message": "PARALLAX_RESPONSE_SENTINEL"
+}

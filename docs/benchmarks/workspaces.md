@@ -1,0 +1,59 @@
+# Workspace benchmark
+
+Run `npm run benchmark:workspaces` from the repository root. It builds the extension host and creates a private temporary workspace. The script removes its own fixture directory after checking its resolved location. The benchmark warms each operation once and reports the median of three measured runs, with a five-millisecond RSS sampler. Run it on an otherwise idle machine for more useful comparisons.
+
+## Integrated measurements, 2026-12-18
+
+Windows x64, Node 24.16.0, Intel Core i7-13620H, approximately 16 GiB RAM. Three measured runs after one warmup. The fixture uses repeated text blobs and warm filesystem caches. [Raw samples](workspaces-windows-2026-12-18.json) include sampled RSS.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 75.73 ms | 75.57 ms | 27.28 ms | 208.05 ms |
+| 1,000 | 740.94 ms | 757.63 ms | 261.52 ms | 231.53 ms |
+| 5,000 | 4,421.30 ms | 4,555.17 ms | 1,431.01 ms | 243.53 ms |
+
+The 5,000-file inventory is a local fixture measurement. Cold disks, distinct large content, antivirus and concurrent editing can change results. See the [timeline](timeline-windows-2026-12-18.json), [publication](publication-windows-2026-12-18.json) and [catalog](catalog-windows-2026-12-18.json) samples. The synthetic 100/1,000/5,000-event narrow timeline rendered in median 85/116/105 ms. Snapshot publication for 100/1,000/5,000 approximately 1 KiB blobs took 64/352/1,666 ms. Full migration of 1,000 legacy sessions took 13.72 s across 32 calls. These measurements do not establish cold-start behavior or extension-exclusive memory.
+
+The [storage measurement](publication-storage-windows-2026-12-18.json) counted logical file bytes. Snapshot growth was 8,615/85,115/429,115 bytes for 100/1,000/5,000 files. Appending 100 events added 28,993 bytes in each case. Run `node --expose-gc scripts/benchmark-publication.cjs` to reproduce.
+
+The [installed host sample](host-activation-windows-2026-12-18.json) measured 522.67 ms for extension activation on Windows VS Code 1.150. The shared extension host used 245.8 MiB RSS after a three-second idle period. This includes VS Code and other host services. It is a single sample, not extension-exclusive memory. Run `node scripts/benchmark-extension-host.cjs <vsix>` with `PARALLAX_VSCODE_EXECUTABLE` set to the absolute VS Code executable.
+
+## Continuation measurements, 2026-12-17
+
+The latest Windows Node 24.16.0 run measured the following medians. [Raw samples](workspaces-windows-continuation-2026-12-17.json) include the individual runs and sampled RSS. The fixture uses warm caches and repeated blobs.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 175.05 ms | 183.58 ms | 59.42 ms | 352.01 ms |
+| 1,000 | 1,569.46 ms | 1,665.57 ms | 458.93 ms | 341.25 ms |
+| 5,000 | 8,332.82 ms | 8,361.14 ms | 2,296.60 ms | 325.00 ms |
+
+The inventory results approach the provisional 10-second investigation threshold at 5,000 files. Filesystem and background load can change these values. Cold-cache performance remains unverified.
+
+## Earlier Windows measurements, 2026-12-17
+
+Windows x64, Node v24.16.0. [Raw samples](workspaces-windows-2026-12-17.json) include the current writer-lease implementation.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 55.14 ms | 53.12 ms | 37.17 ms | 173.29 ms |
+| 1,000 | 504.59 ms | 518.80 ms | 344.98 ms | 169.34 ms |
+| 5,000 | 2,676.34 ms | 2,727.08 ms | 1,977.35 ms | 181.74 ms |
+
+The largest sampled RSS increase for 5,000 files was 37.37 MiB. The fixture uses warm filesystem caches and repeating blobs. Background activity was present during this run.
+
+## Windows measurements, 2026-12-16
+
+Windows x64, Node v24.16.0, explicit garbage collection before each measured run. The build and benchmark took 43.54 seconds. [Raw samples](workspaces-windows-2026-12-16.json) contain the individual timings and sampled RSS deltas.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 41.70 ms | 40.02 ms | 28.37 ms | 118.45 ms |
+| 1,000 | 438.50 ms | 449.30 ms | 280.12 ms | 122.72 ms |
+| 5,000 | 2,379.79 ms | 2,501.46 ms | 1,475.64 ms | 131.53 ms |
+
+The 5,000-file fixture contains 3,042,500 bytes. Its largest sampled RSS increase across the measured operations was 36.97 MiB. The fixture uses 20 repeating text blobs, warm filesystem caches and sequential event appends to a fresh two-event history per sample. Content setup is outside the timed append section. Reconstruction verifies content for every path. Real projects with distinct large blobs, cold disks, antivirus activity or concurrent editor work can behave differently. The sampler can miss synchronous peaks. These measurements do not include VS Code activation, UI rendering or search. Search and parser measurements are recorded in [TEST_MATRIX.md](../../TEST_MATRIX.md).
+
+## Initial investigation budgets
+
+For this fixture on a comparable laptop, investigate median inventory above 500 ms / 2 s / 10 s for 100 / 1,000 / 5,000 files, reconstruction above 500 ms / 2 s / 10 s, or 100 sequential appends above 1 s. Investigate a sampled RSS increase above 64 MiB for the 5,000-file fixture. These are provisional investigation thresholds, not guarantees or automated pass criteria. Compare multiple runs on the same machine before attributing a change to the code.

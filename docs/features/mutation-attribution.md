@@ -1,0 +1,14 @@
+# Mutation attribution
+
+Parallax displays the observed file operation alongside evidence about possible sources in Development Activity and regression investigation. A recorded save can originate from recovery or editor activity. It does not establish a human author.
+
+## Evidence levels
+
+- **Reported** identifies an unverified statement from a generic agent reporter, bound to the exact visible session, sequence, event ID and path.
+- **Temporal** identifies a single overlapping agent or manual task interval. It provides timing evidence only.
+- **Ambiguous** identifies competing reports or overlapping task intervals.
+- **Unknown** means the available observations do not identify an author.
+
+Codex turn boundaries, Claude session boundaries and manual task checkpoints have different semantics. Open intervals are capped at one hour and mark evidence as incomplete. Missing or invalid sidecars leave file history available with partial coverage. A human editing during an agent session can produce the same temporal association.
+
+Reports are local and optional. The generic reporter uses explicit preview and confirmation as described in [generic agent reporting](generic-agent-reporting.md). Current path exclusions apply before evidence is displayed. Investigations attach evidence to the latest matching recorded endpoint change, within a 5,000-event scan bound. Rename deletions and other changes without a matching event may have no attribution.

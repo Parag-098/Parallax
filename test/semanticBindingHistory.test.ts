@@ -1,0 +1,86 @@
+import { strict as assert } from 'assert';
+import { analyzeImpactSources } from '../src/core/changeImpact';
+import { historicalSemanticBindings } from '../src/core/semanticBindingHistory';
+import { hashContent } from '../src/core/content';
+
+describe('historical semantic binding evidence',()=>{
+ it('withholds evidence when project membership is ambiguous',()=>{
+  const before={'core.ts':'export function oldName() { return 1; }','use.ts':"import { oldName as run } from './core';"};
+  const after={'core.ts':'export function newName() { return 1; }','use.ts':"import { newName as run } from './core';"};
+  const cases:Record<string,string>[]=[
+   {'tsconfig.json':'{}','probe.js':"import { oldName } from './core';"},
+   {'nested/tsconfig.json':'{}'},
+   {'tsconfig.json':'{"compilerOptions":{"outDir":"./dist"}}'},
+   {'.hidden/probe.ts':"import { oldName } from '../core';"},
+  ];
+  for(const extra of cases)assert.equal(historicalSemanticBindings({...before,...extra},{...after,...extra},'core.ts').status,'unavailable');
+ });
+ it('withholds consumers excluded by unsupported project selectors',()=>{
+  const before={'tsconfig.json':'{"exclude":["use.ts"]}','core.ts':'export function oldName() { return 1; }',
+   'use.ts':"import { oldName as run } from './core';"};
+  const after={...before,'core.ts':'export function newName() { return 1; }','use.ts':"import { newName as run } from './core';"};
+  const result=historicalSemanticBindings(before,after,'core.ts');
+  assert.equal(result.status,'unavailable');assert.deepEqual(result.entries,[]);
+ });
+ it('links a rename only through a resolved stable consumer binding and exact declaration text',async()=>{
+  const beforeFiles={'src/core.ts':'export function oldName() { return 1; }',
+   'src/use.ts':"import { oldName as run } from './core';\nrun();",
+   'src/other.ts':"export function oldName() { return 1; }"};
+  const files={'src/core.ts':'export function newName() { return 1; }',
+   'src/use.ts':"import { newName as run } from './core';\nrun();",'src/other.ts':beforeFiles['src/other.ts']};
+  const result=await analyzeImpactSources({target:'src/core.ts',before:beforeFiles['src/core.ts'],beforeFiles,files});
+  assert.equal(result.semanticBindings?.status,'bounded');
+  assert.deepEqual(result.semanticBindings?.entries,[{before:{name:'oldName',line:1,column:17,contentHash:hashContent(beforeFiles['src/core.ts'])},
+   after:{name:'newName',line:1,column:17,contentHash:hashContent(files['src/core.ts'])},consumer:'src/use.ts',localName:'run',
+   beforeImportLine:1,afterImportLine:1,beforeConsumerHash:hashContent(beforeFiles['src/use.ts']),afterConsumerHash:hashContent(files['src/use.ts']),relation:'rename-candidate'}]);
+ });
+ it('does not infer a rename across changed bodies, unrelated imports, or changed local bindings',()=>{
+  const before={'core.ts':'export function oldName() { return 1; }','use.ts':"import { oldName as run } from './core';"};
+  const after={'core.ts':'export function newName() { return 2; }','use.ts':"import { newName as run } from './core';"};
+  const result=historicalSemanticBindings(before,after,'core.ts');assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+  const moved=historicalSemanticBindings(before,{...after,'use.ts':"import { newName as other } from './core';"},'core.ts');
+  assert.deepEqual(moved.entries,[]);
+ });
+ it('reports same-name bindings for modified declarations and rejects incomplete projects',()=>{
+  const before={'core.ts':'export const value = 1;','use.ts':"import { value } from './core';"};
+  const result=historicalSemanticBindings(before,{...before,'core.ts':'export const value = 2;'},'core.ts');
+  assert.equal(result.entries[0]?.relation,'same-export-name');
+  assert.equal(historicalSemanticBindings({...before,'tsconfig.json':'{"extends":"./other"}'},before,'core.ts').status,'unavailable');
+  assert.equal(historicalSemanticBindings({...before,...Object.fromEntries(Array.from({length:75},(_,i)=>[`x${i}.ts`,'']))},before,'core.ts').status,'unavailable');
+ });
+ it('withholds ambiguous local names and indirect re-export bindings',()=>{
+  const core='export function value() {}';
+  const files={'core.ts':core,'other.ts':'export function value() {}','barrel.ts':"export { value } from './core';",
+   'use.ts':"import { value as local } from './core'; import { value as local } from './other';",
+   'indirect.ts':"import { value } from './barrel';"};
+  const result=historicalSemanticBindings(files,{...files,'core.ts':'export function value() { return 1; }'},'core.ts');
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+ });
+ it('withholds imports that conflict with a local declaration at either endpoint',()=>{
+  const before={'core.ts':'export function oldName() { return 1; }',
+   'use.ts':"import { oldName as run } from './core'; const run=3;"};
+  const after={'core.ts':'export function newName() { return 1; }',
+   'use.ts':"import { newName as run } from './core'; const run=3;"};
+  const result=historicalSemanticBindings(before,after,'core.ts');
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+  const oneConflict=historicalSemanticBindings({...before,'use.ts':"import { oldName as run } from './core';"},after,'core.ts');
+  assert.deepEqual(oneConflict.entries,[]);
+ });
+ it('does not treat directory index fallback as a resolved historical binding',()=>{
+  const before={'pkg/index.ts':'export function oldName() { return 1; }',
+   'use.ts':"import { oldName as run } from './pkg';"};
+  const after={'pkg/index.ts':'export function newName() { return 1; }',
+   'use.ts':"import { newName as run } from './pkg';"};
+  const result=historicalSemanticBindings(before,after,'pkg/index.ts');
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+  const explicit=historicalSemanticBindings({...before,'use.ts':"import { oldName as run } from './pkg/index';"},
+   {...after,'use.ts':"import { newName as run } from './pkg/index';"},'pkg/index.ts');
+  assert.equal(explicit.entries[0]?.relation,'rename-candidate');
+ });
+ it('withholds all evidence when either target endpoint has syntax errors',()=>{
+  const before={'core.ts':'export function oldName() { return 1; }','use.ts':"import { oldName as run } from './core';"};
+  const after={'core.ts':'export function newName() { return 1; }\nconst = ;','use.ts':"import { newName as run } from './core';"};
+  const result=historicalSemanticBindings(before,after,'core.ts');
+  assert.equal(result.status,'unavailable');assert.deepEqual(result.entries,[]);
+ });
+});
