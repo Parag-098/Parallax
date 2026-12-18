@@ -34,8 +34,15 @@ export function prepareMutationAttribution(input: {
 }): AttributionEvidence {
   const reports = new Map<string, string[]>(), windows: Window[] = [];
   let incomplete = !!input.incomplete;
+  const genericTasks = new Map<string, GenericAgentReport[]>();
   for (const report of input.reports) {
-    if (report.kind !== 'change-reported' || !report.evidence) continue;
+    if (report.kind !== 'change-reported') {
+      const taskKey = report.agent + ':' + report.taskKey;
+      const rows = genericTasks.get(taskKey) ?? [];
+      rows.push(report); genericTasks.set(taskKey, rows);
+      continue;
+    }
+    if (!report.evidence) { incomplete = true; continue; }
     const e = report.evidence, key = eventKey(e.sessionId, e.sequence, e.eventId, e.path);
     const label = report.agent + ':' + report.taskKey;
     const labels = reports.get(key) ?? [];
@@ -49,6 +56,14 @@ export function prepareMutationAttribution(input: {
     windows.push({ id, label, start, end: end ?? start + MAX_WINDOW, ...(sessionId ? { sessionId } : {}) });
     if (end === undefined) incomplete = true;
   };
+  // Generic task boundaries are reporter statements. A reused task key,
+  // duplicate boundary or missing start cannot establish a unique interval.
+  for (const [key, rows] of genericTasks) {
+    const starts = rows.filter(row => row.kind === 'started');
+    const ends = rows.filter(row => ['completed', 'failed', 'interrupted'].includes(row.kind));
+    if (starts.length !== 1 || ends.length > 1) { incomplete = true; continue; }
+    add('generic:' + key, 'Unverified task · ' + starts[0]!.agent, starts[0]!.observedAt, ends[0]?.observedAt);
+  }
   for (const t of input.codex) add('codex:' + t.turnKey, 'Codex', t.startedAt, t.endedAt);
   for (const t of input.manual) {
     if (t.end && t.end.end.sessionId !== t.task.start.sessionId) { incomplete = true; continue; }
@@ -94,12 +109,16 @@ export function attributeMutation(event: HistoryEvent, evidence: AttributionEvid
   if (!event.path || !['create','modify','delete','rename','save'].includes(event.kind)) return undefined;
   const labels = evidence.reports.get(eventKey(event.sessionId,event.sequence,event.id,event.path)) ?? [];
   const reporters = labels.map(label => label.split(':',1)[0]!).sort();
-  const overlapping = evidence.windows.filter(w => (!w.sessionId || w.sessionId === event.sessionId) &&
+  // A report and its own task boundary share the same reporter/task key.
+  // Other windows have no established link to the report or the file event.
+  const ownWindows = new Set(labels.map(label => 'generic:' + label));
+  const overlapping = evidence.windows.filter(w => !ownWindows.has(w.id) &&
+    (!w.sessionId || w.sessionId === event.sessionId) &&
     w.start <= event.timestamp && event.timestamp <= w.end).map(w => w.label);
   const recovery=event.metadata?.operation==='parallax-recovery'&&Object.keys(event.metadata).length===1&&
     (event.kind==='delete'&&event.contentHash===undefined||
       (event.kind==='create'||event.kind==='modify')&&typeof event.contentHash==='string'&&/^[a-f0-9]{64}$/.test(event.contentHash));
-  const status = recovery ? 'observed' : labels.length > 1 || overlapping.length > 1 ? 'ambiguous'
+  const status = recovery ? 'observed' : labels.length > 1 || overlapping.length > 1 || labels.length > 0 && overlapping.length > 0 ? 'ambiguous'
     : labels.length === 1 ? 'reported' : overlapping.length === 1 ? 'temporal' : 'unknown';
   return { status, observation: event.kind === 'save' ? 'recorded-save' : 'file-event',
     reporters: reporters.slice(0,3), overlapping: overlapping.slice(0,3), incomplete: evidence.incomplete };

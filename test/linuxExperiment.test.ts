@@ -5,13 +5,24 @@ import * as path from 'path';
 import { createLinuxTerminationGuard, LinuxExperimentProvider, parseLinuxExperimentOwnership, validateExperimentTarget } from '../src/core/linuxExperiment';
 
 describe('Python experiment targets',()=>{
-  it('accepts bounded unittest and pytest identifiers',()=>{
+  it('accepts bounded unittest, pytest and doctest identifiers',()=>{
     validateExperimentTarget({testId:'test_module.Case.test_value',category:'assertion'});
     validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value',category:'error',framework:'pytest'});
+    validateExperimentTarget({testId:'example.py',category:'assertion',framework:'doctest'});
+    for(const testId of ['../example.py','tests/example.py','-v','example.py::test_value','example'])
+      assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'doctest'}));
     for(const testId of ['../test_example.py::test_value','/test_example.py::test_value',
       'tests//test_example.py::test_value','test_example.py::test_value[one]','-q','test_example.py'])
       assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'pytest'}));
     assert.throws(()=>validateExperimentTarget({testId:'test_example.py::test_value',category:'assertion'}));
+  });
+  it('requires the selected doctest module in the verified manifest',()=>{
+    const provider=new LinuxExperimentProvider({helperPath:path.join(os.tmpdir(),'helper.py'),
+      cgroupPath:'/sys/fs/cgroup/delegated',limits:{diskBytes:16*1024*1024,memoryBytes:128*1024*1024,tasks:32,timeoutMs:10000,maxRuns:1}});
+    const input={sourceRoot:os.tmpdir(),files:{'example.py':'a'.repeat(64)},
+      testId:'example.py',category:'assertion' as const,framework:'doctest' as const};
+    assert.match(provider.describe(input),/^[a-f0-9]{64}$/);
+    assert.throws(()=>provider.describe({...input,files:{}}),/manifest/);
   });
   it('requires the selected pytest file in the verified manifest',()=>{
     const provider=new LinuxExperimentProvider({helperPath:path.join(os.tmpdir(),'helper.py'),

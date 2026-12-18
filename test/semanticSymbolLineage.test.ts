@@ -4,6 +4,7 @@ import { historicalSemanticLineages, SemanticHistoryEndpoint } from '../src/core
 import { analyzeHistoricalSemanticLineages } from '../src/core/changeImpact';
 import { HistoryStore } from '../src/core/store';
 import { HistoryEvent } from '../src/core/model';
+import { semanticRenameRecoverySelections } from '../src/core/semanticRenameRecovery';
 
 const endpoint=(sequence:number,target:string,source:string,name:string):SemanticHistoryEndpoint=>({
  sequence,target,files:{[target]:source,'src/use.ts':`import { ${name} as run } from './${target.slice(4,-3)}';\nrun();`}
@@ -53,6 +54,45 @@ describe('recorded semantic lineage service',()=>{
 });
 
 describe('bounded semantic symbol lineage',()=>{
+ it('reports a changed-body rename candidate only with independent stable consumer anchors',()=>{
+  const a={sequence:1,target:'core.ts',files:{'core.ts':'export function oldName(x:number){return x+1;}',
+   'first.ts':"import { oldName as run } from './core'; run(1);",
+   'second.ts':"import { oldName as check } from './core'; check(2);"}};
+  const b={sequence:2,target:'core.ts',files:{'core.ts':'export function newName(x:number){return x*2;}',
+   'first.ts':"import { newName as run } from './core'; run(1);",
+   'second.ts':"import { newName as check } from './core'; check(2);"}};
+  const c={...b,sequence:3,files:{...b.files,'core.ts':'export function newName(x:number){return x*3;}'}};
+  const result=historicalSemanticLineages([a,b,c]);
+  assert.equal(result.status,'bounded');
+  assert.deepEqual(result.lineages[0]?.basis,['same-consumers','same-binding']);
+  assert.equal(result.lineages[0]?.witnesses.length,2);
+  assert.deepEqual(semanticRenameRecoverySelections(b.files,a.files,'core.ts'),[]);
+  const single=(files:Record<string,string>)=>Object.fromEntries(Object.entries(files).filter(([name])=>name!=='second.ts'));
+  assert.deepEqual(historicalSemanticLineages([{...a,files:single(a.files)},{...b,files:single(b.files)}]).lineages,[]);
+ });
+ it('withholds changed-body candidates for copied consumers, retained exports and competing mappings',()=>{
+  const oldUse="import { oldName as run } from './core'; run();";
+  const newUse="import { newName as run } from './core'; run();";
+  const a={sequence:1,target:'core.ts',files:{'core.ts':'export function oldName(){return 1;}',
+   'a.ts':oldUse,'b.ts':oldUse}};
+  const b={sequence:2,target:'core.ts',files:{'core.ts':'export function newName(){return 2;}',
+   'a.ts':newUse,'b.ts':newUse}};
+  assert.deepEqual(historicalSemanticLineages([a,b]).lineages,[]);
+  const distinctA={...a,files:{...a.files,'b.ts':oldUse.replace('run','check').replace('run()','check()'),
+   'c.ts':oldUse.replace('run','third').replace('run()','third()')}};
+  const distinctB={...b,files:{...b.files,'b.ts':newUse.replace('run','check').replace('run()','check()'),
+   'c.ts':"import { other as third } from './core'; third();",
+   'core.ts':'export function newName(){return 2;} export function other(){return 3;}'}};
+  const competing=historicalSemanticLineages([distinctA,distinctB]);
+  assert.equal(competing.status,'incomplete');assert.deepEqual(competing.lineages,[]);
+  const retained={...distinctB,files:{...distinctB.files,'c.ts':distinctB.files['a.ts']!,
+   'core.ts':distinctB.files['core.ts']+' export function oldName(){return 4;}'}};
+  assert.deepEqual(historicalSemanticLineages([distinctA,retained]).lineages,[]);
+  const defaults=(sequence:number,name:string,value:number):SemanticHistoryEndpoint=>({sequence,target:'core.ts',
+   files:{'core.ts':`export default function ${name}(){return ${value};}`,
+    'a.ts':"import run from './core'; run();",'b.ts':"import check from './core'; check();"}});
+  assert.deepEqual(historicalSemanticLineages([defaults(1,'oldName',1),defaults(2,'newName',2)]).lineages,[]);
+ });
  it('traces a checker-resolved binding across a move and rename',()=>{
   const a=endpoint(2,'src/old.ts','export function value() { return 1; }','value');
   const b=endpoint(5,'src/new.ts','export function value() { return 1; }','value');

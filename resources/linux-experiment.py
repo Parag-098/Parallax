@@ -95,7 +95,7 @@ def lock_down():
 # The test shares this interpreter and can forge the outcome. This is evidence
 # from cooperative tests, never an attestation of test execution or causation.
 RUNNER = r'''
-import ctypes, errno, hashlib, json, os, shutil, socket, sys, unittest
+import ctypes, errno, hashlib, json, os, resource, shutil, socket, sys, unittest
 result_fd = os.dup(1)
 os.set_inheritable(result_fd, False)
 null = os.open(os.devnull, os.O_RDWR)
@@ -106,11 +106,23 @@ def emit(value):
     os.write(result_fd, json.dumps(value, separators=(',', ':')).encode('ascii'))
 def ns(name):
     return os.stat('/proc/self/ns/' + name).st_ino
+def constrain(resource_id, ceiling):
+    # Preserve stricter inherited hard limits and prohibit raising them.
+    _, hard = resource.getrlimit(resource_id)
+    limit = ceiling if hard == resource.RLIM_INFINITY else min(ceiling, hard)
+    resource.setrlimit(resource_id, (limit, limit))
+    if resource.getrlimit(resource_id) != (limit, limit):
+        raise RuntimeError('process limit unavailable')
 try:
     with open('/parallax/request.json', 'r', encoding='utf8') as stream:
         request = json.load(stream)
     with open('/parallax/lockdown.py', 'rb') as stream:
         exec(compile(stream.read(), '/parallax/lockdown.py', 'exec'))
+    # Cgroups bound aggregate memory and task count. These inherited limits
+    # additionally bound each process's CPU time and open descriptors.
+    constrain(resource.RLIMIT_CORE, 0)
+    constrain(resource.RLIMIT_CPU, (request['timeoutMs'] + 999) // 1000)
+    constrain(resource.RLIMIT_NOFILE, 128)
     lock_down()
     disk = os.statvfs('/work')
     # Verify the filter before loading any project code. A network namespace
@@ -139,7 +151,43 @@ try:
             with open(source, 'rb') as incoming, open(dest, 'xb') as outgoing:
                 shutil.copyfileobj(incoming, outgoing, 65536)
         os.chdir('/work')
-        if request.get('framework', 'unittest') == 'pytest':
+        if request.get('framework', 'unittest') == 'doctest':
+            # Match the supported `python -m doctest module.py` invocation.
+            import doctest, importlib.util, hashlib
+            target = request['testId']
+            sys.path.insert(0, '/work')
+            spec = importlib.util.spec_from_file_location(target[:-3], '/work/' + target)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[target[:-3]] = module
+            spec.loader.exec_module(module)
+            cases = doctest.DocTestFinder().find(module)
+            if (len(cases) > 1000 or sum(len(case.examples) for case in cases) > 10000 or not cases
+                or any(example.options.get(doctest.SKIP) for case in cases for example in case.examples)):
+                emit({'version': 1, 'kind': 'test', 'outcome': 'other-failure'})
+            else:
+                class EvidenceRunner(doctest.DocTestRunner):
+                    def __init__(self):
+                        super().__init__()
+                        self.evidence = []
+                    def record(self, category, test, example, typ=None):
+                        identity = (test.name, example.lineno,
+                                    (typ.__module__, typ.__qualname__) if typ else None)
+                        signature = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+                        self.evidence.append((category, signature))
+                    def report_failure(self, out, test, example, got):
+                        self.record('assertion', test, example)
+                    def report_unexpected_exception(self, out, test, example, exc_info):
+                        self.record('error', test, example, exc_info[0])
+                runner = EvidenceRunner()
+                for case in cases:
+                    runner.run(case, out=lambda _text: None)
+                response = {'version': 1, 'kind': 'test', 'outcome': 'other-failure'}
+                if not runner.evidence:
+                    response['outcome'] = 'pass'
+                elif len(runner.evidence) == 1 and runner.evidence[0][0] == request['category']:
+                    response.update(outcome='target-failure', signature=runner.evidence[0][1])
+                emit(response)
+        elif request.get('framework', 'unittest') == 'pytest':
             # Resolve the system pytest before exposing workspace imports.
             adapter = {}
             with open('/parallax/causal-pytest.py', 'rb') as stream:
@@ -284,10 +332,12 @@ def validate(req):
             raise ValueError('source')
         framework = req.get('framework', 'unittest')
         target = req.get('testId', '')
-        if not isinstance(target, str) or len(target) > 256 or framework not in ('unittest', 'pytest'):
+        if not isinstance(target, str) or len(target) > 256 or framework not in ('unittest', 'pytest', 'doctest'):
             raise ValueError('test id')
-        pattern = (r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}' if framework == 'unittest'
-                   else r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}')
+        patterns = {'unittest': r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}',
+                    'pytest': r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}',
+                    'doctest': r'[A-Za-z_][A-Za-z0-9_]*\.py'}
+        pattern = patterns[framework]
         if not re.fullmatch(pattern, target):
             raise ValueError('test id')
         if req.get('category') not in ('assertion', 'error'):
@@ -422,6 +472,8 @@ def execute(req):
         os.mkdir(control, 0o700)
         if req['mode'] == 'test':
             stage(req['source'], req['files'], source)
+            if req.get('framework') == 'doctest' and req['testId'] not in {entry['path'] for entry in req['files']}:
+                raise ValueError('doctest target missing from manifest')
             if req.get('framework') == 'pytest':
                 if req['testId'].split('::')[0] not in {entry['path'] for entry in req['files']}:
                     raise ValueError('pytest target missing from manifest')
@@ -434,12 +486,12 @@ def execute(req):
             stream.write(LOCKDOWN)
         with open(os.path.join(control, 'lockdown.bpf'), 'xb') as stream:
             stream.write(lockdown_bytes)
-        request = {key: req[key] for key in ('mode', 'diskBytes', 'files')}
+        request = {key: req[key] for key in ('mode', 'diskBytes', 'timeoutMs', 'files')}
         request.update(hostNet=os.stat('/proc/self/ns/net').st_ino, hostPid=os.stat('/proc/self/ns/pid').st_ino)
         if req['mode'] == 'test':
             request.update(testId=req['testId'], category=req['category'])
-            if req.get('framework') == 'pytest':
-                request['framework'] = 'pytest'
+            if req.get('framework') in ('pytest', 'doctest'):
+                request['framework'] = req['framework']
         with open(os.path.join(control, 'request.json'), 'x', encoding='utf8') as stream:
             json.dump(request, stream, separators=(',', ':'))
         args = sandbox_args(req, source, control)

@@ -9,7 +9,7 @@ import { materializeVerificationEndpoint } from './causalRewind';
 import { applyCausalHunks, assertCausalPlanInvestigation, buildCausalChangePlan, CausalChangePlan } from './causalChangePlan';
 import { CausalMinimizationResult, minimizeCausalChanges } from './causalMinimizer';
 import { causalDependencyGroups } from './causalDependencyGroups';
-import { LinuxExperimentProvider, LinuxExperimentTarget, validateExperimentTarget } from './linuxExperiment';
+import { CausalTestFramework, LinuxExperimentProvider, LinuxExperimentTarget, validateExperimentTarget } from './linuxExperiment';
 import { resolveWslCausalProfile, WslExperimentProvider } from './wslExperiment';
 import { assertSafeRestorePath } from './pathSafety';
 import { buildRegressionInvestigation, RegressionInvestigation } from './regressionInvestigation';
@@ -20,10 +20,10 @@ import { VerificationProfile, verificationProfileFingerprint } from './verificat
 
 /** Resolve only the exact Python command supported by the selected isolation provider. */
 export function resolveCausalPythonProfile(profile:VerificationProfile,provider:LinuxExperimentProvider):
- {framework:'unittest'|'pytest';testId:string}|undefined{
+ {framework:CausalTestFramework;testId:string}|undefined{
  if(provider instanceof WslExperimentProvider)return resolveWslCausalProfile(profile,provider.descriptor.distribution);
  if(profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||profile.args.length!==3||profile.args[0]!=='-m'||
-  !(profile.args[1]==='unittest'||profile.args[1]==='pytest')||!profile.args[2])return undefined;
+  !(profile.args[1]==='unittest'||profile.args[1]==='pytest'||profile.args[1]==='doctest')||!profile.args[2])return undefined;
  return {framework:profile.args[1],testId:profile.args[2]};
 }
 
@@ -236,8 +236,9 @@ export async function runRegressionExperiment(history:HistoryStore,verification:
       catch(error){if(error instanceof CandidateCleanupError){cleanup='incomplete';cleanupPath=error.root;}return 'inconclusive';}
       try{
         const input={sourceRoot:candidate.root,files:candidate.files,testId:target.testId,category:target.category,
-          ...(target.framework==='pytest'?{framework:target.framework}:{})};
+          ...(target.framework==='pytest'||target.framework==='doctest'?{framework:target.framework}:{})};
         if(target.framework==='pytest'&&!Object.hasOwn(candidate.files,target.testId.split('::')[0]!))return 'inconclusive';
+        if(target.framework==='doctest'&&!Object.hasOwn(candidate.files,target.testId))return 'inconclusive';
         const run=await provider.run(input,provider.describe(input),()=>shouldStop()||cleanup!=='complete');
         if(run.cleanup!=='complete'){cleanup=run.cleanup;cleanupPath=run.cleanupPath;return 'inconclusive';}
         if(run.outcome==='target-failure'){

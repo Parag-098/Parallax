@@ -16,7 +16,8 @@ export interface LinuxExperimentConfiguration {
   cgroupPath:string;
   limits:LinuxExperimentLimits;
 }
-export interface LinuxExperimentTarget { testId:string; category:'assertion'|'error'; framework?:'unittest'|'pytest'; }
+export type CausalTestFramework='unittest'|'pytest'|'doctest';
+export interface LinuxExperimentTarget { testId:string; category:'assertion'|'error'; framework?:CausalTestFramework; }
 export interface LinuxExperimentInput extends LinuxExperimentTarget {
   sourceRoot:string;
   files:Record<string,string>;
@@ -63,6 +64,7 @@ export function createLinuxTerminationGuard(child:Pick<ChildProcess,'kill'>,onSt
 const HASH=/^[a-f0-9]{64}$/;
 const TEST=/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}$/;
 const PYTEST=/^(?:[A-Za-z_][A-Za-z0-9_-]*\/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}$/;
+const DOCTEST=/^[A-Za-z_][A-Za-z0-9_]*\.py$/;
 const digest=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function checkLimits(l:LinuxExperimentLimits):void {
   for(const [value,min,max] of [[l.diskBytes,16*1024*1024,512*1024*1024],
@@ -78,7 +80,7 @@ function safeFile(file:string):boolean {
 export function validateExperimentTarget(target:LinuxExperimentTarget):void {
   const framework=target.framework??'unittest';
   if(typeof target.testId!=='string'||target.testId.length>256||
-    !(framework==='unittest'?TEST.test(target.testId):framework==='pytest'&&PYTEST.test(target.testId))||
+    !(framework==='unittest'?TEST.test(target.testId):framework==='pytest'?PYTEST.test(target.testId):framework==='doctest'&&DOCTEST.test(target.testId))||
     !['assertion','error'].includes(target.category))throw new Error('Invalid Python test target');
 }
 
@@ -106,8 +108,9 @@ export class LinuxExperimentProvider {
     const files=Object.entries(input.files).sort(([a],[b])=>a<b?-1:a>b?1:0);
     if(files.some(([name,hash])=>!safeFile(name)||!HASH.test(hash)))throw new Error('Invalid experiment manifest');
     if(input.framework==='pytest'&&!Object.hasOwn(input.files,input.testId.split('::')[0]!))throw new Error('Pytest target is not in the experiment manifest');
+    if(input.framework==='doctest'&&!Object.hasOwn(input.files,input.testId))throw new Error('Doctest target is not in the experiment manifest');
     return digest({version:1,provider:this.config,sourceRoot:input.sourceRoot,files,
-      testId:input.testId,category:input.category,...(input.framework==='pytest'?{framework:input.framework}:{})});
+      testId:input.testId,category:input.category,...(input.framework==='pytest'||input.framework==='doctest'?{framework:input.framework}:{})});
   }
   async probe(isCancelled:()=>boolean=()=>false):Promise<LinuxExperimentResult> {
     if(this.stuck)return {...this.stuck,reason:'busy'};
@@ -126,7 +129,7 @@ export class LinuxExperimentProvider {
     try{
       return await this.invoke({version:1,mode:'test',...this.controls(),source:input.sourceRoot,
         files:Object.entries(input.files).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([name,hash])=>({path:name,hash})),
-        testId:input.testId,category:input.category,...(input.framework==='pytest'?{framework:input.framework}:{})},isCancelled,false);
+        testId:input.testId,category:input.category,...(input.framework==='pytest'||input.framework==='doctest'?{framework:input.framework}:{})},isCancelled,false);
     }finally{this.busy=false;}
   }
   private controls() {

@@ -81,14 +81,14 @@ function executable():string{
 }
 /** Only an explicit system WSL executable and the configured distribution qualify. */
 export function resolveWslCausalProfile(profile:VerificationProfile,distribution:string):
- {framework:'unittest'|'pytest';testId:string}|undefined{
+ {framework:'unittest'|'pytest'|'doctest';testId:string}|undefined{
  if(process.platform!=='win32'||!validDistro(distribution)||profile.cwd!=='.')return undefined;
  let systemWsl:string;
  try{systemWsl=executable();}catch{return undefined;}
  const args=profile.args;
  if(!path.win32.isAbsolute(profile.program)||!sameWindowsPath(profile.program,systemWsl)||args.length!==7||
   args[0]!=='--distribution'||args[1]!==distribution||args[2]!=='--exec'||args[3]!=='/usr/bin/python3'||
-  args[4]!=='-m'||!(args[5]==='unittest'||args[5]==='pytest')||!args[6])return undefined;
+  args[4]!=='-m'||!(args[5]==='unittest'||args[5]==='pytest'||args[5]==='doctest')||!args[6])return undefined;
  return {framework:args[5],testId:args[6]};
 }
 function callWsl(distro:string,args:string[],timeout:number):Promise<string>{
@@ -167,7 +167,7 @@ export class WslExperimentProvider extends LinuxExperimentProvider {
   const header={version:1,mode:input?'test':'probe',nonce,diskBytes,memoryBytes,tasks,timeoutMs,
    files:entries.map(([name,hash])=>({path:name,hash})),
    scripts:scripts.map((data,i)=>({name:i?'causal-pytest.py':'linux-experiment.py',size:data.length,hash:sha(data)})),
-   ...(input?{testId:input.testId,category:input.category,...(input.framework==='pytest'?{framework:'pytest'}:{})}:{})};
+   ...(input?{testId:input.testId,category:input.category,...(input.framework==='pytest'||input.framework==='doctest'?{framework:input.framework}:{})}:{})};
   const line=Buffer.from(JSON.stringify(header)+'\n');
   if(line.length>1024*1024)return {outcome:'inconclusive',reason:'error',cleanup:'complete'};
   let child:ChildProcess;

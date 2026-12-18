@@ -21,10 +21,16 @@ from unittest import mock
 
 HELPER, CGROUP = sys.argv[1:]
 FIXTURE = """
-import ctypes, errno, os, socket, time, unittest
+import ctypes, errno, os, resource, socket, time, unittest
 
 class Example(unittest.TestCase):
     def test_isolation(self):
+        for kind, maximum in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_CPU, 10),
+                              (resource.RLIMIT_NOFILE, 128)):
+            soft, hard = resource.getrlimit(kind)
+            self.assertTrue(0 <= soft <= hard <= maximum)
+            with self.assertRaises((ValueError, OSError)):
+                resource.setrlimit(kind, (hard + 1, hard + 1))
         self.assertNotIn('PARALLAX_HOST_SECRET', os.environ)
         self.assertFalse(os.path.exists('/etc/passwd'))
         self.assertFalse(os.path.exists('/sys/fs/cgroup'))
@@ -203,7 +209,7 @@ def check_runner_lockdown(module, root):
             stream.write(content)
     with open(os.path.join(control, 'lockdown.bpf'), 'wb') as stream:
         stream.write(module.seccomp_program(locked=True))
-    request = dict(mode='test', diskBytes=16*1024*1024,
+    request = dict(mode='test', diskBytes=16*1024*1024, timeoutMs=10000,
                    files=[dict(path='test_example.py', hash=hashlib.sha256(data).hexdigest())],
                    hostNet=os.stat('/proc/self/ns/net').st_ino, hostPid=os.stat('/proc/self/ns/pid').st_ino,
                    testId='test_example.Example.test_isolation', category='assertion')
@@ -247,6 +253,51 @@ def check_missing_pytest():
     spec.loader.exec_module(adapter)
     with mock.patch.dict(sys.modules, {'pytest': None}):
         assert adapter.run_pytest({'testId': 'test_example.py::test_value'}) == {'version': 1, 'kind': 'error'}
+
+def check_doctest_runner(module, root):
+    source, control = os.path.join(root, 'doc-input'), os.path.join(root, 'doc-control')
+    os.mkdir(source)
+    os.mkdir(control)
+    for name, content in (('runner.py', module.RUNNER), ('lockdown.py', module.LOCKDOWN)):
+        with open(os.path.join(control, name), 'w', encoding='utf8') as stream:
+            stream.write(content)
+    with open(os.path.join(control, 'lockdown.bpf'), 'wb') as stream:
+        stream.write(module.seccomp_program(locked=True))
+    cases = [
+        ('"""\n>>> 2 + 2\n4\n"""\n', 'assertion', 'pass'),
+        ('"""\n>>> 2 + 2\n5\n"""\n', 'assertion', 'target-failure'),
+        ('"""\n>>> 1 / 0\n0\n"""\n', 'error', 'target-failure'),
+        ('"""\n>>> 1 / 0\n0\n"""\n', 'assertion', 'other-failure'),
+        ('"""\n>>> 1\n2\n>>> 3\n4\n"""\n', 'assertion', 'other-failure'),
+        ('"""\n>>> 1  # doctest: +SKIP\n1\n"""\n', 'assertion', 'other-failure'),
+        ('value = 1\n', 'assertion', 'other-failure'),
+    ]
+    signatures = []
+    for content, category, outcome in cases:
+        data = content.encode()
+        with open(os.path.join(source, 'example.py'), 'wb') as stream:
+            stream.write(data)
+        request = dict(mode='test', framework='doctest', testId='example.py', category=category,
+                       diskBytes=16*1024*1024, timeoutMs=10000,
+                       files=[dict(path='example.py', hash=hashlib.sha256(data).hexdigest())],
+                       hostNet=os.stat('/proc/self/ns/net').st_ino, hostPid=os.stat('/proc/self/ns/pid').st_ino)
+        with open(os.path.join(control, 'request.json'), 'w', encoding='utf8') as stream:
+            json.dump(request, stream)
+        with tempfile.TemporaryFile() as filter_file:
+            filter_file.write(module.seccomp_program())
+            filter_file.flush()
+            filter_file.seek(0)
+            args = module.sandbox_args(request, source, control)
+            args[1:1] = ['--seccomp', str(filter_file.fileno())]
+            result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                                    pass_fds=(filter_file.fileno(),), timeout=10)
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        response = json.loads(result.stdout)
+        assert response['outcome'] == outcome, (content, response)
+        if outcome == 'target-failure':
+            assert len(response['signature']) == 64
+            signatures.append(response['signature'])
+    assert len(set(signatures)) == len(signatures)
 
 
 def check_pytest(module):
@@ -340,6 +391,7 @@ def check():
     os.environ['PARALLAX_HOST_SECRET'] = 'synthetic-only'
     with tempfile.TemporaryDirectory(prefix='parallax-provider-check-') as root:
         check_runner_lockdown(module, root)
+        check_doctest_runner(module, root)
         file = os.path.join(root, 'test_example.py')
         data = FIXTURE.encode()
         with open(file, 'wb') as output:

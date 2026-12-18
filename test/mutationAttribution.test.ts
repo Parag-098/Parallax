@@ -20,6 +20,9 @@ const report=(agent:string,taskKey:string):GenericAgentReport=>({schemaVersion:1
  evidence:{sessionId:'session',eventId:'event',sequence:4,path:'src/file.ts'}});
 const turn=(key:string,start:number,end?:number):AgentTurnSummary=>({providerSessionKey:'provider',turnKey:key,
  startedAt:start, ...(end===undefined?{}:{endedAt:end}),state:end===undefined?'open':'interrupted'});
+const boundary=(agent:string,taskKey:string,kind:'started'|'completed'|'failed'|'interrupted',observedAt:number):GenericAgentReport=>({
+ schemaVersion:1,source:'generic-reporter',workspaceId:'workspace',observationId:kind,agent,taskKey,kind,observedAt
+});
 const empty={reports:[],codex:[],claude:[],manual:[]};
 
 describe('mutation attribution',()=>{
@@ -56,13 +59,54 @@ describe('mutation attribution',()=>{
   const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a'),report('Agent','a')]});
   assert.equal(attributeMutation(event,evidence)?.status,'reported');
  });
+ it('uses unique generic task boundaries only as unverified timing evidence',()=>{
+  const start=boundary('Agent','a','started',100),end=boundary('Agent','a','completed',200);
+  const evidence=prepareMutationAttribution({...empty,reports:[start,end]});
+  const temporal=attributeMutation(event,evidence)!;
+  assert.equal(temporal.status,'temporal');assert.equal(temporal.incomplete,false);
+  assert.match(describeMutationAttribution(temporal),/Time overlap.*Unverified task.*Agent/);
+  assert.equal(attributeMutation({...event,timestamp:201},evidence)?.status,'unknown');
+  const own=prepareMutationAttribution({...empty,reports:[start,end,report('Agent','a')]});
+  assert.equal(attributeMutation(event,own)?.status,'reported');
+  assert.deepEqual(attributeMutation(event,own)?.overlapping,[]);
+  const other=prepareMutationAttribution({...empty,reports:[start,end,report('Other','b')]});
+  const mixed=attributeMutation(event,other)!;
+  assert.equal(mixed.status,'ambiguous');
+  assert.match(describeMutationAttribution(mixed),/report unverified.*time overlap/);
+  const provider=prepareMutationAttribution({...empty,reports:[report('Agent','a')],codex:[turn('b',100,200)]});
+  assert.equal(attributeMutation(event,provider)?.status,'ambiguous');
+ });
+ it('withholds ambiguous generic boundaries and caps unfinished tasks',()=>{
+  const start=boundary('Agent','a','started',100),end=boundary('Agent','a','failed',200);
+  for(const reports of [[end],[start,start,end],[start,end,end],[start,boundary('Agent','a','interrupted',99)]]){
+   const attribution=attributeMutation(event,prepareMutationAttribution({...empty,reports}))!;
+   assert.equal(attribution.status,'unknown');assert.equal(attribution.incomplete,true);
+  }
+  const open=prepareMutationAttribution({...empty,reports:[start]});
+  assert.equal(attributeMutation(event,open)?.status,'temporal');assert.equal(attributeMutation(event,open)?.incomplete,true);
+  assert.equal(attributeMutation({...event,timestamp:3_600_101},open)?.status,'unknown');
+ });
+ it('reads generic task boundaries from the local sidecar for investigation',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-attribution-boundaries-'));
+  try{
+   const workspaceId='a'.repeat(64),reports=new GenericAgentReportStore(root,workspaceId);
+   const start=await reports.append({agent:'Agent',taskKey:'b'.repeat(64),kind:'started'},async()=>true);
+   await reports.append({agent:'Agent',taskKey:'b'.repeat(64),kind:'completed'},async()=>true);
+   const mutation:HistoryEvent={...event,workspaceId,kind:'modify',timestamp:start.observedAt,contentHash:'hash'};
+   const history={workspaceId,storageDirectory:root,eventPage:async()=>[mutation]} as unknown as HistoryStore;
+   const changes=[{id:'change',path:'src/file.ts',kind:'modified' as const,afterHash:'hash'}];
+   const attribution=(await regressionMutationAttribution(history,path.join(root,'black-box'),'session',1,4,changes,()=>true)).change;
+   assert.equal(attribution?.status,'temporal');
+   assert.match(describeMutationAttribution(attribution!),/Time overlap.*Unverified task.*Agent/);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
  it('distinguishes a recorded Parallax recovery from unverified reports and time overlap',()=>{
   const evidence=prepareMutationAttribution({...empty,reports:[report('Agent','a')],codex:[turn('turn',100,200)]});
   const recovery:HistoryEvent={...event,kind:'modify',contentHash:'a'.repeat(64),metadata:{operation:'parallax-recovery'}};
   const attribution=attributeMutation(recovery,evidence)!;
   assert.equal(attribution.status,'observed');
   assert.match(describeMutationAttribution(attribution),/Parallax recovery recorded.*unverified/);
-  assert.equal(attributeMutation({...recovery,kind:'save'},evidence)?.status,'reported');
+  assert.equal(attributeMutation({...recovery,kind:'save'},evidence)?.status,'ambiguous');
   assert.equal(attributeMutation({...recovery,contentHash:undefined},prepareMutationAttribution(empty))?.status,'unknown');
   assert.equal(attributeMutation({...recovery,metadata:{operation:'other'}},prepareMutationAttribution(empty))?.status,'unknown');
   assert.equal(attributeMutation({...recovery,kind:'delete',contentHash:undefined},prepareMutationAttribution(empty))?.status,'observed');

@@ -99,7 +99,7 @@ function couldAliasTarget(files:Record<string,string>,config:string,spec:string,
  return !matched;
 }
 
-function projectBindings(files:Record<string,string>,target:string,anchor=target):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>}|undefined{
+function projectBindings(files:Record<string,string>,target:string,anchor=target):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>;exportedNames:Set<string>}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
  const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name));
  // JavaScript inclusion and output-directory rules remain outside the bounded model.
@@ -176,13 +176,15 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
   const source=program.getSourceFile(ROOT+'/'+target),module=source&&checker.getSymbolAtLocation(source);
   // A potential consumer can be excluded by its project selectors and never
   // enter the program. In that case there is no cross-project witness.
-  if(externalTarget&&!source)return {items:new Map(),incomplete:false,uniqueConsumers};
+  if(externalTarget&&!source)return {items:new Map(),incomplete:false,uniqueConsumers,exportedNames:new Set()};
   if(!source||!module||program.getSyntacticDiagnostics(source).length)return undefined;
   const targetHash=digest(source.text);
   const canonical=(symbol:ts.Symbol)=>checker.getExportSymbolOfSymbol(symbol.flags&ts.SymbolFlags.Alias?checker.getAliasedSymbol(symbol):symbol);
   const exports=new Map<ts.Symbol,Declaration>();const targetNames=new Map<string,{symbol:ts.Symbol;typeOnly:boolean}>();
   const bodyCounts=new Map<string,number>();let incomplete=false;
-  for(const symbol of checker.getExportsOfModule(module)){
+  const moduleExports=checker.getExportsOfModule(module);
+  const exportedNames=new Set(moduleExports.map(symbol=>symbol.name));
+  for(const symbol of moduleExports){
    const resolved=canonical(symbol),declarations=resolved.declarations??[];
    if(declarations.length!==1||declarations[0]!.getSourceFile()!==source){incomplete=true;continue;}
    const node=declarations[0]!;
@@ -307,7 +309,7 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
     }
    }
   }
-  return {items,incomplete,uniqueConsumers};
+  return {items,incomplete,uniqueConsumers,exportedNames};
  }catch{return undefined;}
 }
 
@@ -428,10 +430,10 @@ export interface SemanticHistoryEndpoint {
  /** The observed declaration file at this endpoint, including a verified rename destination. */
  target:string;
 }
-export type SemanticContinuityBasis='same-binding'|'same-declaration'|'same-body';
+export type SemanticContinuityBasis='same-binding'|'same-declaration'|'same-body'|'same-consumers';
 export interface SemanticHistoryLineage {
  kind:string;
- /** One evidence basis per adjacent endpoint. Same-body is a weaker candidate. */
+ /** One evidence basis per adjacent endpoint. Body and consumer matches are candidates. */
  basis:SemanticContinuityBasis[];
  versions:{sequence:number;path:string;name:string;line:number;column:number;contentHash:string}[];
  /** Paths and aliases identify the observed consumer at each endpoint. */
@@ -443,9 +445,10 @@ export interface SemanticHistoryResult {
 }
 
 /** Trace compiler-resolved imports through up to six recorded project states.
- * This is continuity evidence, not proof of identity. Moving or renaming a
- * declaration requires identical text after removing its declared name. A stable
- * consumer binding must resolve at every endpoint; conflicting mappings are withheld.
+ * This is continuity evidence, not proof of identity. A stable consumer binding
+ * must resolve at every endpoint; conflicting mappings are withheld. Changed
+ * declaration text can also be traced through two independent consumers when
+ * a named export is replaced in the same file.
  * Call from a bounded worker when processing untrusted historical source.
  */
 export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEndpoint[],isCancelled:()=>boolean=()=>false):SemanticHistoryResult {
@@ -458,12 +461,34 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
  const maps=analyses.map(a=>a!.items);
  let incomplete=analyses.some(a=>a!.incomplete);
  const declarationId=(b:Binding)=>JSON.stringify([b.declaration.kind,b.declaration.name]);
+ // A changed body cannot establish declaration identity. Two independently
+ // recorded consumers can nevertheless support a weaker rename candidate.
+ // Require stable local anchors and a removed/introduced export in one file.
+ const consumerCandidates=maps.slice(1).map((right,index)=>{
+  const witnesses=new Map<string,{path:string;before:string;after:string}[]>();
+  if(endpoints[index]!.target!==endpoints[index+1]!.target)return new Set<string>();
+  const left=maps[index]!;
+  for(const [anchor,a] of left){
+   const b=right.get(anchor);if(!b)continue;
+   const x=a.declaration,y=b.declaration;
+   if(x.kind!==y.kind||x.name===y.name||!analyses[index]!.exportedNames.has(x.name)||
+    !analyses[index+1]!.exportedNames.has(y.name)||analyses[index+1]!.exportedNames.has(x.name)||
+    analyses[index]!.exportedNames.has(y.name))continue;
+   const id=JSON.stringify([x.kind,x.name,y.name]),list=witnesses.get(id)??[];
+   list.push({path:a.consumer,before:a.consumerHash,after:b.consumerHash});witnesses.set(id,list);
+  }
+  const supported=new Set<string>();
+  for(const [id,list] of witnesses)if(list.some((a,i)=>list.slice(i+1).some(b=>
+   a.path!==b.path&&a.before!==b.before&&a.after!==b.after)))supported.add(id);
+  return supported;
+ });
  const evidenceBasis=(a:Binding,b:Binding,index:number):SemanticContinuityBasis|undefined=>{
   const x=a.declaration,y=b.declaration;
   if(x.kind!==y.kind)return undefined;
   if(endpoints[index-1]!.target===endpoints[index]!.target&&x.name===y.name)return 'same-binding';
   if(x.fingerprint===y.fingerprint)return 'same-declaration';
   if(x.kind==='function'&&x.bodyFingerprint&&x.bodyFingerprint===y.bodyFingerprint)return 'same-body';
+  if(consumerCandidates[index-1]!.has(JSON.stringify([x.kind,x.name,y.name])))return 'same-consumers';
   return undefined;
  };
  // Prefer the same local import name. A changed alias is accepted only when
