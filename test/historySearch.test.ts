@@ -78,6 +78,27 @@ describe('local metadata history search',()=>{
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
 
+ it('does not open older event streams after exhausting the scan budget',async()=>{
+  const reads:string[]=[],sessions=[{id:'new',workspaceId:'workspace',startedAt:2},{id:'old',workspaceId:'workspace',startedAt:1}];
+  const event=(sequence:number)=>({schemaVersion:1 as const,id:`e${sequence}`,workspaceId:'workspace',sessionId:'new',sequence,timestamp:sequence,kind:'modify' as const,path:'src/a.ts'});
+  const store={workspaceId:'workspace',sessionCatalogWindow:async()=>({items:sessions,complete:true,hasMore:false}),
+   checkpointCatalogWindow:async()=>{throw new Error('path searches cannot match checkpoints');},
+   firstEvent:async(id:string)=>{reads.push(id);return event(1);},eventPage:async()=>[event(3)],
+   eventsBetween:async()=>[event(1),event(2),event(3)]} as unknown as HistoryStore;
+  const page=await searchHistory(store,'path:src/a.ts',{maxSequenceSlots:3});
+  assert.deepEqual(reads,['new']);assert.equal(page.scannedSequenceSlots,3);assert.equal(page.truncated,true);
+ });
+
+ it('does not open event streams for checkpoint-only searches',async()=>{
+  const session={id:'session',workspaceId:'workspace',startedAt:1};
+  const checkpoint={id:'cp',workspaceId:'workspace',sessionId:'session',sequence:2,timestamp:2,name:'snapshot'};
+  const store={workspaceId:'workspace',sessionCatalogWindow:async()=>({items:[session],complete:true,hasMore:false}),
+   checkpointCatalogWindow:async()=>({items:[checkpoint],complete:true,hasMore:false}),
+   firstEvent:async()=>{throw new Error('checkpoint searches cannot match events');}} as unknown as HistoryStore;
+  const page=await searchHistory(store,'checkpoint:snapshot',{maxSequenceSlots:1});
+  assert.deepEqual(page.results.map(result=>result.type),['checkpoint']);assert.equal(page.scannedSequenceSlots,0);
+ });
+
  it('keeps the globally newest matching results under the bounded retention cap',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-search-top-results-'));
   try{

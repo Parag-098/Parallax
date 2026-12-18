@@ -1,5 +1,12 @@
 # Active checkpoint · 2026-12-18
 
+## Search traversal checkpoint · 2026-12-18
+
+Commit 48ee3dd bounds metadata catalog traversal to one scan and detects concurrent catalog changes. The Windows 5,000-session fixture measured 1.95 seconds for an older-session query, compared with 9.58 seconds before the change. Hosted validation is tracked in [run 50220325756](https://github.com/Parag-098/Parallax/actions/runs/50220325756).
+
+The current follow-up lazily reads event bounds, stops opening older streams at the scan limit, and skips catalogs that cannot match the query. Twenty focused tests, lint, extension compilation and independent source review passed. Full release acceptance remains open as documented in FINAL_STATUS.md and the requirement matrix.
+
+
 ## Current work · 2026-12-18
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
