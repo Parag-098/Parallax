@@ -9,7 +9,7 @@ import { TerminalActivityStore } from './terminalActivity';
 import { VerificationStore } from './verification';
 import { attributeMutation } from './mutationAttribution';
 import type { AttributionEvidence } from './mutationAttribution';
-import type { UnifiedBlackBoxCursor, UnifiedBlackBoxPage, UnifiedBlackBoxRow, UnifiedBlackBoxSource } from './workflowViewTypes';
+import type { AgentBoundaryObservation, UnifiedBlackBoxCursor, UnifiedBlackBoxPage, UnifiedBlackBoxRow, UnifiedBlackBoxSource } from './workflowViewTypes';
 export type { UnifiedBlackBoxCursor, UnifiedBlackBoxPage, UnifiedBlackBoxRow, UnifiedBlackBoxSource } from './workflowViewTypes';
 
 export const UNIFIED_BLACK_BOX_MAX_HISTORY = 5000;
@@ -23,6 +23,7 @@ export interface UnifiedBlackBoxRequest {
   codexTools?: Pick<CodexToolActivityStore, 'workspaceId' | 'observations'>;
   diagnostics: Pick<DiagnosticActivityStore, 'workspaceId' | 'observations'>;
   agents: Pick<AgentActivityStore, 'workspaceId' | 'turns'>;
+  agentBoundaries?: {workspaceId:string; observations:()=>Promise<{items:readonly AgentBoundaryObservation[];incomplete:boolean}>};
   sessionId: string;
   isPathVisible: (path: string) => boolean;
   cursor?: UnifiedBlackBoxCursor;
@@ -32,7 +33,7 @@ export interface UnifiedBlackBoxRequest {
 }
 
 const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
-const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, debug: 4, diagnostic: 5, agent: 6, 'codex-tool': 7 };
+const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, debug: 4, diagnostic: 5, agent: 6, 'codex-tool': 7, 'agent-boundary':8 };
 
 /**
  * Assemble a display-only timeline. A cursor binds the complete bounded result
@@ -47,7 +48,7 @@ export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): 
       cursor && (!/^[a-f0-9]{64}$/.test(cursor.fingerprint) || !Number.isSafeInteger(cursor.offset) || cursor.offset < 1)) {
     throw new Error('Invalid timeline request');
   }
-  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : []), ...(debug ? [debug] : []), ...(codexTools ? [codexTools] : [])]) {
+  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : []), ...(debug ? [debug] : []), ...(codexTools ? [codexTools] : []), ...(request.agentBoundaries?[request.agentBoundaries]:[])]) {
     if (source.workspaceId !== history.workspaceId) throw new Error('Timeline sources belong to different workspaces');
   }
   check();
@@ -140,6 +141,13 @@ export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): 
     .filter(turn => turn.startedAt >= session.startedAt && (session.endedAt === undefined || turn.startedAt <= session.endedAt))
     .map(turn => ({ kind: 'agent' as const, scope: 'workspace' as const, id: `agent:${turn.providerSessionKey}:${turn.turnKey}`,
       timestamp: turn.startedAt, turnKey: turn.turnKey, state: turn.state, ...(turn.endedAt !== undefined ? { endedAt: turn.endedAt } : {}) })));
+  if(request.agentBoundaries)await collect('agent-boundaries',async()=>{
+    const result=await request.agentBoundaries!.observations();
+    if(result.incomplete)unavailable.push('agent-boundaries');
+    return result.items.filter(item=>item.observedAt>=session.startedAt&&(session.endedAt===undefined||item.observedAt<=session.endedAt))
+     .map(item=>({kind:'agent-boundary' as const,scope:'workspace' as const,id:'agent-boundary:'+item.provider+':'+item.observationId,
+       timestamp:item.observedAt,provider:item.provider,boundary:item.kind}));
+  });
   check();
   rows.sort((a, b) => b.timestamp - a.timestamp || kindOrder[a.kind] - kindOrder[b.kind] ||
     (a.kind === 'history' && b.kind === 'history' ? b.sequence - a.sequence : 0) || compareText(a.id, b.id));

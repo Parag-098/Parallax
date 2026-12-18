@@ -108,3 +108,7 @@ Directive §34 criteria 1-40 map in order to: `RELEASE-001`, `UI-001`, `RELEASE-
 ## Streaming snapshot projection — 2026-12-18
 
 CORE-003 now streams canonical indexed single-file snapshots, verifies the full fingerprint, and retains requested and rename paths. Legacy fallback and full-workspace parsing remain bounded by the existing read limit. The Windows 256 MiB benchmark measured 81.9 MB peak RSS in one pass and 83.1 MB in two passes, compared with 1,022.4 MB for the full parser. Independent review approved after fixes. See docs/features/snapshot-file-projection.md.
+
+## Unified provider boundaries — 2026-12-18
+
+BLACKBOX-002 now includes Claude Code, Copilot CLI, Cline and Cursor observations in the unified timeline. Provider failures preserve healthy rows. First-page refresh reloads boundaries and cursor pages reuse the bounded view for 30 seconds. Independent review approved after corrections. Roo and Aider integration constraints are recorded in docs/research/agent-integration-release-review.md.

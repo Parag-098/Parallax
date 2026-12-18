@@ -65,6 +65,8 @@ import { assertStableStorageIdentity, sameStableStorageIdentity } from './core/s
 import { runBaselineAttempts } from './core/baselineAttempts';
 import { buildRegressionInvestigation, RegressionInvestigation } from './core/regressionInvestigation';
 import { readUnifiedBlackBoxPage, UnifiedBlackBoxCursor } from './core/unifiedBlackBox';
+import type { AgentBoundaryObservation } from './core/workflowViewTypes';
+import { RefreshableReadCache } from './core/refreshableReadCache';
 import { readMutationAttribution, regressionMutationAttribution } from './core/mutationAttributionSources';
 import type { MutationAttribution } from './core/mutationAttribution';
 import { LinuxExperimentProvider, validateExperimentTarget } from './core/linuxExperiment';
@@ -360,19 +362,22 @@ async function showAdditionalAgentBoundaries(context:vscode.ExtensionContext):Pr
  await vscode.window.showQuickPick(rows.map(row=>({label:row.label,description:new Date(row.observedAt).toLocaleString(),detail:row.detail})),
   {title:'Agent boundaries',placeHolder:'Newest 100 observations at most'});
 }
-type AgentBoundaryView={provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor';kind:string;observedAt:number};
-let boundaryViewCache:{id:string;at:number;promise:Promise<{rows:AgentBoundaryView[];unavailable:boolean}>}|undefined;
-function readAgentBoundaryView(context:vscode.ExtensionContext,id:string):Promise<{rows:AgentBoundaryView[];unavailable:boolean}>{
- if(boundaryViewCache?.id===id&&Date.now()-boundaryViewCache.at<30000)return boundaryViewCache.promise;
+type AgentBoundaryView=AgentBoundaryObservation;
+function recentAgentBoundaryView(rows:readonly AgentBoundaryView[]):Omit<AgentBoundaryView,'observationId'>[]{
+ return rows.slice(0,100).map(({provider,kind,observedAt})=>({provider,kind,observedAt}));
+}
+const boundaryViewCache=new RefreshableReadCache<{rows:AgentBoundaryView[];unavailable:boolean}>(30000);
+function readAgentBoundaryView(context:vscode.ExtensionContext,id:string,fresh=false):Promise<{rows:AgentBoundaryView[];unavailable:boolean}>{
+ return boundaryViewCache.read(id,fresh,async()=>{
  const directory=agentHookDirectory(context,id),root=path.dirname(directory);
- const promise=Promise.allSettled([
-  new ClaudeSessionBoundaryStore(directory,id).entries().then(rows=>rows.map(r=>({provider:'Claude Code' as const,kind:r.kind,observedAt:r.observedAt}))),
-  new CopilotSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Copilot CLI' as const,kind:r.kind,observedAt:r.observedAt}))),
-  new ClineTaskBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cline' as const,kind:r.kind,observedAt:r.observedAt}))),
-  new CursorSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cursor' as const,kind:r.kind,observedAt:r.observedAt})))
+ return Promise.allSettled([
+  new ClaudeSessionBoundaryStore(directory,id).entries().then(rows=>rows.map(r=>({provider:'Claude Code' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
+  new CopilotSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Copilot CLI' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
+  new ClineTaskBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cline' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
+  new CursorSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cursor' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt})))
  ]).then(results=>({rows:results.flatMap(result=>result.status==='fulfilled'?result.value as AgentBoundaryView[]:[])
-  .sort((a,b)=>b.observedAt-a.observedAt).slice(0,100),unavailable:results.some(r=>r.status==='rejected')}));
- boundaryViewCache={id,at:Date.now(),promise};return promise;
+  .sort((a,b)=>b.observedAt-a.observedAt||a.observationId.localeCompare(b.observationId)),unavailable:results.some(r=>r.status==='rejected')}));
+ });
 }
 const LAST_KNOWN_WORKING_STATE_PREVIEW_KEY='lastKnownWorkingStatePreview-v1';
 let previewTrackingStore:PreviewTrackingStore|undefined;
@@ -2757,6 +2762,12 @@ class TimelineProvider implements vscode.WebviewViewProvider {
     tasks:new TaskActivityStore(path.join(base,'black-box'),history.workspaceId),
     diagnostics:new DiagnosticActivityStore(path.join(base,'black-box'),history.workspaceId),
     agents:new AgentActivityStore(path.join(base,AGENT_HOOK_DIR),history.workspaceId),
+    agentBoundaries:{workspaceId:history.workspaceId,observations:async()=>{
+     // A first page or explicit refresh reloads boundaries. Cursor pages reuse
+     // the bounded cached view until its TTL expires.
+     const result=await readAgentBoundaryView(this.context,history.workspaceId,!cursor);
+     return {items:result.rows,incomplete:result.unavailable};
+    }},
     terminals:new TerminalActivityStore(path.join(base,'black-box'),history.workspaceId),sessionId,
     debug:new DebugActivityStore(path.join(base,'black-box'),history.workspaceId),
     codexTools:new CodexToolActivityStore(path.join(base,'black-box'),history.workspaceId),
@@ -2972,7 +2983,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   finally{this.experimenting=false;}
  }
  refresh():Promise<void>{return this.sendHistory();}
-  async refreshAgentActivity():Promise<void>{const currentStore=store,view=this.view;if(!currentStore||!view?.visible)return;const [activity,boundaries]=await Promise.all([readAgentActivityTimeline(this.context,currentStore.workspaceId),readAgentBoundaryView(this.context,currentStore.workspaceId)]);if(store!==currentStore||this.view!==view||!view.visible)return;view.webview.postMessage({type:'agent-activity',agentBoundarySchemaVersion:1,agentBoundaries:boundaries.rows,agentBoundariesUnavailable:boundaries.unavailable,agentActivitySchemaVersion:1,agentTurns:activity.turns.map(turn=>({startedAt:turn.startedAt,...(turn.endedAt!==undefined?{endedAt:turn.endedAt}:{}),...(turn.durationMs!==undefined?{durationMs:turn.durationMs}:{}),state:turn.state})),agentTurnsTruncated:activity.truncated,agentActivityUnavailable:activity.unavailable,agentCaptureEnabled:vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxAgentCaptureEnabled',false)});}
+  async refreshAgentActivity():Promise<void>{const currentStore=store,view=this.view;if(!currentStore||!view?.visible)return;const [activity,boundaries]=await Promise.all([readAgentActivityTimeline(this.context,currentStore.workspaceId),readAgentBoundaryView(this.context,currentStore.workspaceId)]);if(store!==currentStore||this.view!==view||!view.visible)return;view.webview.postMessage({type:'agent-activity',agentBoundarySchemaVersion:1,agentBoundaries:recentAgentBoundaryView(boundaries.rows),agentBoundariesUnavailable:boundaries.unavailable,agentActivitySchemaVersion:1,agentTurns:activity.turns.map(turn=>({startedAt:turn.startedAt,...(turn.endedAt!==undefined?{endedAt:turn.endedAt}:{}),...(turn.durationMs!==undefined?{durationMs:turn.durationMs}:{}),state:turn.state})),agentTurnsTruncated:activity.truncated,agentActivityUnavailable:activity.unavailable,agentCaptureEnabled:vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxAgentCaptureEnabled',false)});}
  async focusSearchResult(sessionId:string,sequence:number,requireTarget:boolean):Promise<void>{if(!/^[\w-]+$/.test(sessionId)||!Number.isSafeInteger(sequence)||sequence<0||typeof requireTarget!=='boolean')return;await sessionReady;const currentStore=store;if(!currentStore)return;const selected=await currentStore.getSession(sessionId);if(store!==currentStore||!selected)return;viewedSessionId=sessionId;this.pendingFocus={sessionId,sequence,requireTarget};await this.sendHistory();}
  private view?:vscode.WebviewView;
  private viewSubscription?:vscode.Disposable;
@@ -3293,7 +3304,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    const [events,taskActivity,diagnosticActivity,agentActivity,boundaries]=await Promise.all([currentSession?currentStore.eventPage(currentSession,Number.MAX_SAFE_INTEGER,100):Promise.resolve([]),currentSession?readTaskActivityTimeline(this.context,currentStore.workspaceId,currentSession):Promise.resolve({runs:[],truncated:false,unavailable:false}),currentSession?readDiagnosticActivityTimeline(this.context,currentStore.workspaceId,currentSession):Promise.resolve({observations:[],truncated:false,unavailable:false}),readAgentActivityTimeline(this.context,currentStore.workspaceId),readAgentBoundaryView(this.context,currentStore.workspaceId)]);
   if(generation!==this.historyGeneration||store!==currentStore||viewedSessionId!==currentSession)return;
   const roots=vscode.workspace.workspaceFolders??[],projectName=vscode.workspace.name||(roots.length===1?roots[0]!.name:`${roots.length} folders`);if(!this.view)return;
-   this.view.webview.postMessage({type:'history',events,hasMore:events.length===100,checkpoints:checkpointPage.items,checkpointCatalogVersion:1,checkpointHasMore:checkpointPage.hasMore,checkpointNextCursor:checkpointPage.nextCursor,sessions,sessionCatalogVersion:1,sessionCatalogId:currentStore.workspaceId,sessionHasMore:sessionPage.hasMore,sessionNextCursor:sessionPage.nextCursor,viewedSessionId:currentSession,activeSessionId:session?.id,catalogIncomplete:!sessionPage.complete||!checkpointPage.complete,recording,projectName,taskActivitySchemaVersion:1,taskActivities:taskActivity.runs.map(run=>({runId:run.runId,sessionId:run.sessionId,taskCategory:run.taskCategory,startedAt:run.startedAt,...(run.endedAt!==undefined?{endedAt:run.endedAt}:{}),...(run.durationMs!==undefined?{durationMs:run.durationMs}:{}),outcome:run.outcome,...(run.exitCode!==undefined?{exitCode:run.exitCode}:{})})),taskActivitiesTruncated:taskActivity.truncated,taskActivityUnavailable:taskActivity.unavailable,diagnosticActivitySchemaVersion:1,diagnosticObservations:diagnosticActivity.observations.map(item=>({observationId:item.observationId,sessionId:item.sessionId,observedAt:item.observedAt,sampledUris:item.sampledUris,diagnostics:item.diagnostics,truncated:item.truncated})),diagnosticObservationsTruncated:diagnosticActivity.truncated,diagnosticActivityUnavailable:diagnosticActivity.unavailable,agentBoundarySchemaVersion:1,agentBoundaries:boundaries.rows,agentBoundariesUnavailable:boundaries.unavailable,agentActivitySchemaVersion:1,agentTurns:agentActivity.turns.map(turn=>({startedAt:turn.startedAt,...(turn.endedAt!==undefined?{endedAt:turn.endedAt}:{}),...(turn.durationMs!==undefined?{durationMs:turn.durationMs}:{}),state:turn.state})),agentTurnsTruncated:agentActivity.truncated,agentActivityUnavailable:agentActivity.unavailable,agentCaptureEnabled:vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxAgentCaptureEnabled',false)});
+   this.view.webview.postMessage({type:'history',events,hasMore:events.length===100,checkpoints:checkpointPage.items,checkpointCatalogVersion:1,checkpointHasMore:checkpointPage.hasMore,checkpointNextCursor:checkpointPage.nextCursor,sessions,sessionCatalogVersion:1,sessionCatalogId:currentStore.workspaceId,sessionHasMore:sessionPage.hasMore,sessionNextCursor:sessionPage.nextCursor,viewedSessionId:currentSession,activeSessionId:session?.id,catalogIncomplete:!sessionPage.complete||!checkpointPage.complete,recording,projectName,taskActivitySchemaVersion:1,taskActivities:taskActivity.runs.map(run=>({runId:run.runId,sessionId:run.sessionId,taskCategory:run.taskCategory,startedAt:run.startedAt,...(run.endedAt!==undefined?{endedAt:run.endedAt}:{}),...(run.durationMs!==undefined?{durationMs:run.durationMs}:{}),outcome:run.outcome,...(run.exitCode!==undefined?{exitCode:run.exitCode}:{})})),taskActivitiesTruncated:taskActivity.truncated,taskActivityUnavailable:taskActivity.unavailable,diagnosticActivitySchemaVersion:1,diagnosticObservations:diagnosticActivity.observations.map(item=>({observationId:item.observationId,sessionId:item.sessionId,observedAt:item.observedAt,sampledUris:item.sampledUris,diagnostics:item.diagnostics,truncated:item.truncated})),diagnosticObservationsTruncated:diagnosticActivity.truncated,diagnosticActivityUnavailable:diagnosticActivity.unavailable,agentBoundarySchemaVersion:1,agentBoundaries:recentAgentBoundaryView(boundaries.rows),agentBoundariesUnavailable:boundaries.unavailable,agentActivitySchemaVersion:1,agentTurns:agentActivity.turns.map(turn=>({startedAt:turn.startedAt,...(turn.endedAt!==undefined?{endedAt:turn.endedAt}:{}),...(turn.durationMs!==undefined?{durationMs:turn.durationMs}:{}),state:turn.state})),agentTurnsTruncated:agentActivity.truncated,agentActivityUnavailable:agentActivity.unavailable,agentCaptureEnabled:vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxAgentCaptureEnabled',false)});
   if(this.investigation&&(this.investigation.history!==currentStore||this.investigation.data.sessionId!==currentSession||!historicalAccessMatches(this.investigation.policy)))this.investigation=undefined;
   const selected=this.investigation;
   this.view.webview.postMessage({type:'regression-state',sessionId:currentSession,investigation:selected?{

@@ -11,7 +11,10 @@ export interface RegressionInvestigation {
   profileMatch:'same'|'different'|'unknown'; changes:RegressionChange[]; excludedChanges:number;
 }
 export interface UnifiedBlackBoxCursor { fingerprint:string; offset:number; }
-export type UnifiedBlackBoxSource = 'history'|'verification'|'tasks'|'terminals'|'debug'|'codex-tools'|'diagnostics'|'agents';
+export type UnifiedBlackBoxSource = 'history'|'verification'|'tasks'|'terminals'|'debug'|'codex-tools'|'diagnostics'|'agents'|'agent-boundaries';
+export interface AgentBoundaryObservation {
+  observationId:string; provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor'; kind:string; observedAt:number;
+}
 interface RowBase { id:string; timestamp:number; scope:'session'|'workspace'; }
 export type UnifiedBlackBoxRow =
   | (RowBase & { kind:'history'; scope:'session'; sequence:number; eventKind:EventKind; path?:string; oldPath?:string; attribution?:MutationAttribution })
@@ -20,6 +23,7 @@ export type UnifiedBlackBoxRow =
   | (RowBase & { kind:'terminal'; scope:'session'; runId:string; outcome:'passed'|'failed'|'unknown'|'incomplete'; endedAt?:number; exitCode?:number })
   | (RowBase & { kind:'debug'; scope:'session'; runId:string; phase:'started'|'terminated' })
   | (RowBase & { kind:'codex-tool'; scope:'workspace'; category:'shell'|'edit'|'mcp'|'other' })
+  | (RowBase & { kind:'agent-boundary'; scope:'workspace'; provider:AgentBoundaryObservation['provider']; boundary:string })
   | (RowBase & { kind:'diagnostic'; scope:'session'; observationId:string; diagnostics:{error:number;warning:number;information:number;hint:number}; sampledUris:number; truncated:boolean })
   | (RowBase & { kind:'agent'; scope:'workspace'; turnKey:string; state:'open'|'stopped'|'interrupted'|'incomplete'; endedAt?:number });
 export interface UnifiedBlackBoxPage {

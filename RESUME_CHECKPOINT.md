@@ -287,3 +287,7 @@ After fixes, run clean installation, build, lint, typecheck, full tests, demos, 
 ## Streaming snapshot projection — 2026-12-18
 
 Canonical single-file snapshot projection and rename replay are implemented. Build, lint, typecheck, focused tests, and maximum-size Windows benchmark passed. Independent review approved after corrections. Full-workspace and legacy fallback parsing still materialize manifests. See docs/research/snapshot-reconstruction-resource-review-2026-12.md.
+
+## Unified provider boundaries — 2026-12-18
+
+Unified timeline integration, refresh cache, focused unit and webview tests, build, lint and typecheck passed. Independent review approved after partial-failure and paging fixes. Windows source-host validation is recorded with the current milestone.

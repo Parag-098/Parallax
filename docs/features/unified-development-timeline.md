@@ -23,7 +23,7 @@ The reader scans up to 5,001 history records to determine whether the newest 5,0
 
 Terminal metadata is stored in the separate `terminal-events-v1.jsonl` file. The store caps retention at 1,000 records or 4 MiB, removing whole run groups. Writes use a lock and atomic replacement. If a start has been removed by retention before its end arrives, the end is rejected. Capture never reads command text or output. Shell integration cannot establish which file changes a command caused.
 
-The cursor binds the bounded result and source availability to a SHA-256 fingerprint. Each request rereads the bounded sources. If they change, the reader rejects the cursor and the UI should offer a refresh. Cancellation is checked between reads and pages. An in-flight filesystem read can finish before cancellation takes effect.
+The cursor binds the bounded result and source availability to a SHA-256 fingerprint. First-page requests refresh provider boundaries. Cursor pages reuse that bounded boundary view for up to 30 seconds, while other sources are reread. If the resulting data changes, the reader rejects the cursor and the UI should offer a refresh. Cancellation is checked between reads and pages. An in-flight filesystem read can finish before cancellation takes effect.
 
 Only the host supplies the selected workspace and path visibility policy. A webview must validate requests and recheck workspace identity and exclusions before navigation. No raw task commands, output, diagnostic messages, agent prompts or source text are included in timeline rows.
 

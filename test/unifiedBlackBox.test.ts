@@ -37,6 +37,26 @@ function verification(): VerificationRunSummary {
 }
 
 describe('unified development timeline', () => {
+  it('includes provider boundaries as workspace observations without exposing provider identifiers',async()=>{
+    const {request}=fixture();
+    const items=[
+      {observationId:'b1',provider:'Cline' as const,kind:'task-started',observedAt:150},
+      {observationId:'b2',provider:'Cursor' as const,kind:'session-ended',observedAt:99}
+    ];
+    const boundaries={workspaceId,observations:async()=>({items,incomplete:false})};
+    const page=await readUnifiedBlackBoxPage({...request,agentBoundaries:boundaries});
+    assert.deepStrictEqual(page.rows.filter(row=>row.kind==='agent-boundary').map(row=>[row.provider,row.boundary,row.scope]),
+      [['Cline','task-started','workspace']]);
+    assert.ok(!JSON.stringify(page).includes('b2'));
+    const first=await readUnifiedBlackBoxPage({...request,agentBoundaries:boundaries,limit:1});assert.ok(first.next);
+    await assert.rejects(readUnifiedBlackBoxPage({...request,agentBoundaries:{...boundaries,observations:async()=>({items:[],incomplete:false})},cursor:first.next}),/changed/);
+    const partial=await readUnifiedBlackBoxPage({...request,agentBoundaries:{...boundaries,observations:async()=>({items,incomplete:true})}});
+    assert.deepStrictEqual(partial.unavailable,['agent-boundaries']);
+    assert.strictEqual(partial.rows.filter(row=>row.kind==='agent-boundary').length,1);
+    const unavailable=await readUnifiedBlackBoxPage({...request,agentBoundaries:{workspaceId,observations:async()=>{throw new Error('corrupt');}}});
+    assert.deepStrictEqual(unavailable.unavailable,['agent-boundaries']);
+    await assert.rejects(readUnifiedBlackBoxPage({...request,agentBoundaries:{...boundaries,workspaceId:'b'.repeat(64)}}),/different workspaces/);
+  });
   it('labels Codex tool observations as workspace time overlap and isolates their failures',async()=>{
     const {request}=fixture();
     const observation=(id:string,time:number)=>parseCodexToolObservation({hook_event_name:'PostToolUse',session_id:'s',

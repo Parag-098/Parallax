@@ -127,11 +127,13 @@ describe('Regression investigation webview', () => {
         { id: 'agent:1', timestamp: 1000, kind: 'agent', scope: 'workspace', turnKey: 'turn1', state: 'open' },
         { id: 'debug:d1', timestamp: 1001, kind: 'debug', scope: 'session', runId: 'r1', phase: 'started' },
         { id: 'codex-tool:c1', timestamp: 1002, kind: 'codex-tool', scope: 'workspace', category: 'shell' },
+        { id: 'agent-boundary:b1', timestamp: 1003, kind: 'agent-boundary', scope: 'workspace', provider: 'Cline', boundary: 'task-started' },
       ], cursor) });
       await ui.wait(() => ui.window.document.body.textContent?.includes('workspace observation') === true);
       assert.match(ui.window.document.body.textContent ?? '', /Timing alone does not establish causation/);
       assert.match(ui.window.document.body.textContent ?? '', /Debug session · started/);
       assert.match(ui.window.document.body.textContent ?? '', /Codex tool observation · shell · workspace observation/);
+      assert.match(ui.window.document.body.textContent ?? '', /Cline · task started · workspace observation/);
       ui.click('Open');
       assertMessage(ui.messages.at(-1), { type: 'open-history', sessionId: 's1', sequence: 7, path: 'src/a.ts' });
       ui.click('Investigate');
