@@ -59,7 +59,7 @@ import { TemporalSymbolSearchCancelledError } from './core/temporalSymbolParser'
 import { TemporalSymbolLimit, TemporalSymbolSearchPage, TemporalSymbolSearchResult, searchHistoricalSymbol } from './core/temporalSymbolSearch';
 import { DevelopmentMemoryStore, MemoryEvidence, MEMORY_CATEGORIES, searchMemoryNotes, exportMemoryNotes } from './core/developmentMemory';
 import { createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys, workspaceMemoryTaskRuns } from './core/developmentMemoryEvidence';
-import { CheckpointActivityTracker, CheckpointSuggestionClaims, CheckpointTrigger, checkpointTriggerEnabled, verifiedCheckpointSuggestion } from './core/checkpointSuggestions';
+import { CheckpointActivityTracker, CheckpointSuggestionClaims, CheckpointTransitionClaims, CheckpointTrigger, checkpointTransitions, checkpointTriggerEnabled, verifiedCheckpointSuggestion } from './core/checkpointSuggestions';
 import { runBaselineAttempts } from './core/baselineAttempts';
 import { buildRegressionInvestigation, RegressionInvestigation } from './core/regressionInvestigation';
 import { readUnifiedBlackBoxPage, UnifiedBlackBoxCursor } from './core/unifiedBlackBox';
@@ -191,6 +191,7 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testCodexHookSetupDescriptor',async()=>{const roots=[...(vscode.workspace.workspaceFolders??[])],eligible=roots.length===1&&roots[0]!.uri.scheme==='file'&&!vscode.env.remoteName&&vscode.workspace.isTrusted&&!isolatedPreviewWorkspace&&!workspaceTransitioning;const workspaceId=roots.length?workspaceIdentity(roots):undefined,directory=workspaceId?agentHookDirectory(context,workspaceId):undefined,root=eligible?await fs.realpath(roots[0]!.uri.fsPath):undefined;return{eligible,workspaceId,directory,configPath:directory?path.join(directory,AGENT_HOOK_CONFIG):undefined,rootPathHash:root?hashContent(root):undefined,snippet:eligible&&directory?codexHookSetupSnippet(context.extensionPath,path.join(directory,AGENT_HOOK_CONFIG)):undefined};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testRefreshCodexHookControl',async()=>{await refreshAgentHookControl(context);return{directory:agentHookControlDirectory};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeLkwWorkspaceIdentity',(changed:unknown)=>{if(typeof changed!=='boolean')throw new Error('Invalid Last Known Working State workspace identity test value');testLkwWorkspaceIdentityChanged=changed;}));
+ if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testTrackedLkwPreviewRoot',()=>trackedLastKnownWorkingStatePreview(context.globalState.get<unknown>(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY))?.root));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeRestoreExclusionsDuringPlanning',(historyPath:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096)throw new Error('Invalid restore exclusion test path');assertSafeRestorePath(historyPath);testRestoreExclusionChangePath=historyPath;}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testQueueFileNotification',async(historyPath:unknown,kind:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||!(kind==='create'||kind==='modify'||kind==='delete'))throw new Error('Invalid test file notification');await workspaceTransitions.drain();const location=historyLocation(historyPath);if(!location)throw new Error('Test file notification path is outside the current workspace');const relativePath=location.relative.replace(/\\/g,'/'),segments=relativePath.split('/');if(!relativePath||segments.some(part=>!part||part==='.'||part==='..'))throw new Error('Invalid test file notification path');const uri=vscode.Uri.joinPath(location.folder.uri,...segments);if(relative(uri)!==historyPath)throw new Error('Test file notification path is not canonical');queueFile(uri,kind);await flushPending();}),vscode.commands.registerCommand('_parallax.testGitTransition',async(repository:unknown,kind:unknown)=>{if(typeof repository!=='string'||repository.length===0||repository.length>4096||repository.includes('\0')||!path.isAbsolute(repository)||!(kind==='git-commit'||kind==='git-checkout'||kind==='git-head'))throw new Error('Invalid test Git transition');await workspaceTransitions.drain();await schedule(()=>recordGitTransition({repository,kind,previousCommit:'git-probe-previous-commit',commit:'git-probe-commit',previousRef:'git-probe-previous-ref',ref:'git-probe-ref'}));}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testFailNextRecordAppend',(historyPath:unknown,contentHash:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||typeof contentHash!=='string'||!/^[a-f0-9]{64}$/.test(contentHash))throw new Error('Invalid test record append failure target');const location=historyLocation(historyPath);if(!location||location.relative.replace(/\\/g,'/')!==historyPath)throw new Error('Test record append failure path is not canonical');testNextRecordAppendFailure={path:historyPath,contentHash};}));
@@ -523,6 +524,8 @@ async function runVerification(context:vscode.ExtensionContext,recovery?:Recover
 }
 const checkpointSuggestionClaims=new CheckpointSuggestionClaims();
 const checkpointActivity=new CheckpointActivityTracker();
+const checkpointTransitionClaims=new CheckpointTransitionClaims();
+class CheckpointTimelineError extends Error {}
 /** Called from the serialized event pipeline while recording is active. */
 async function createPolicyCheckpoint(trigger:CheckpointTrigger,history:HistoryStore,sessionId:string):Promise<void>{
  const enabled=()=>checkpointTriggerEnabled(vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]),trigger);
@@ -531,7 +534,8 @@ async function createPolicyCheckpoint(trigger:CheckpointTrigger,history:HistoryS
  const point=seq;await writeSnapshot(sessionId,point);
  if(!current())return;
  const checkpoint=await history.checkpoint(sessionId,`Automatic: ${trigger}`,point);
- await record({kind:'checkpoint',name:checkpoint.name,metadata:{checkpointId:checkpoint.id}});
+ try{await record({kind:'checkpoint',name:checkpoint.name,metadata:{checkpointId:checkpoint.id}});}
+ catch(error){throw new CheckpointTimelineError(`Checkpoint ${checkpoint.id} was saved, but its timeline event failed: ${String(error)}`);}
  checkpointActivity.checkpoint();
 }
 async function suggestVerifiedCheckpoint(history:HistoryStore,sessionId:string,sequence:number,name:string,workspaceId:string):Promise<void>{
@@ -925,7 +929,7 @@ async function applyReviewedWorkspacePlan(input:ReviewedWorkspacePlan,token:vsco
    if(latest!==file.before)throw new Error(`Recovery conflict at ${file.path}; refresh the preview`);
    assertRestoreContentsPassSecretDetection(latest,file.after);
    const beforeHash=latest===undefined?null:await history.storeContent(latest),targetHash=file.after===undefined?null:await history.storeContent(file.after);
-   if(beforeHash!==null){if(cancelled())throw new Error('Recovery cancelled');await record({kind:'save',path:file.path,contentHash:beforeHash});}
+   if(beforeHash!==null){if(cancelled())throw new Error('Recovery cancelled');await record({kind:'save',path:file.path,contentHash:beforeHash},true);}
    entries.push({folderUri,path:file.path,temporaryPath:restoreTemporaryPath(file.path,transactionId),beforeHash,targetHash});
   }
   await input.verifySource?.();
@@ -2500,11 +2504,20 @@ async function capture(uri:vscode.Uri,kind:'create'|'modify'|'save',recordedPath
  lastHash.set(rel,stored);
  return true;
 }
-async function record(input:HistoryEventInput):Promise<void>{
+async function record(input:HistoryEventInput,backupOnly=false):Promise<void>{
  if(!store||!session)return;
   if(process.env.PARALLAX_TEST_HOOKS==='true'&&testNextRecordAppendFailure&&input.kind==='modify'&&input.path===testNextRecordAppendFailure.path&&input.contentHash===testNextRecordAppendFailure.contentHash){testNextRecordAppendFailure=undefined;throw new Error('injected selective recovery result-event failure');}
  const current=eventSequencer;if(!current||current.sequence!==seq)throw new Error('Parallax event sequence state is unavailable or inconsistent');
  await current.append(input);seq=current.sequence;checkpointActivity.observe(input.kind);
+ const candidates=backupOnly?[]:checkpointTransitions(input);
+ const policy=candidates.length?vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]):[];
+ const trigger=candidates.find(candidate=>checkpointTriggerEnabled(policy,candidate)),history=store,active=session;
+ if(trigger&&history&&active&&recording&&!stopping&&!workspaceTransitioning&&!isolatedPreviewWorkspace&&
+  checkpointTransitionClaims.claim(active.id,trigger)){
+  try{await createPolicyCheckpoint(trigger,history,active.id);}
+  catch(error){if(!(error instanceof CheckpointTimelineError))checkpointTransitionClaims.release(active.id,trigger);
+   if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`The observed change was recorded, but its automatic checkpoint failed: ${String(error)}`);}
+ }
 }
 async function writeSnapshot(sessionId:string,sequence:number):Promise<void>{
  if(!store)throw new Error('History storage is unavailable');
@@ -2981,7 +2994,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    const {backupHash,targetHash}=await prepareRecoveryContents(activeStore,live,target);
    if(!isContextCurrent())throw new Error('Workspace roots changed before selective recovery could start. No files were changed.');
    if(isRestorePathExcluded(relativePath,vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[])))throw new Error('Excluded files cannot be selectively recovered. No files were changed.');
-   await record({kind:'save',path:historyPath,contentHash:backupHash});
+   await record({kind:'save',path:historyPath,contentHash:backupHash},true);
    if(!isContextCurrent())throw new Error('Workspace roots changed before selective recovery could start. No files were changed.');
    if(isRestorePathExcluded(relativePath,vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[])))throw new Error('Excluded files cannot be selectively recovered. No files were changed.');
    const transactionId=randomUUID();
@@ -3023,7 +3036,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    assertRestoreContentsPassSecretDetection(live,historical);
    if(liveHash===(target===undefined?undefined:hashContent(target)))return;
    const {backupHash,targetHash}=await prepareRecoveryContents(activeStore,live,target);
-   if(live!==undefined){if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before the restore could start. No files were changed.');return;}await record({kind:'save',path:historyPath,contentHash:backupHash});}
+   if(live!==undefined){if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before the restore could start. No files were changed.');return;}await record({kind:'save',path:historyPath,contentHash:backupHash},true);}
    const transactionId=randomUUID();
    if(!isContextCurrent())throw new Error('Workspace context changed before restore. No files were changed.');
    await journalStore.write({transactionId,workspaceId:activeStore.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries:[{folderUri:folder.uri.toString(),path:relativePath,temporaryPath:restoreTemporaryPath(relativePath,transactionId),beforeHash:backupHash??null,targetHash:targetHash??null}]});
@@ -3069,7 +3082,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Restoring recorded files',cancellable:true},async(progress,token)=>schedule(async()=>{
     progress.report({message:'Checking current files'});
    const livePatterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);for(const group of planned)for(const entry of group.entries)if(isRestorePathExcluded(entry.path,livePatterns))throw new Error('Workspace restore stopped because a path is now excluded. No files or history were changed.');
-    if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before restore could start. No files were changed and no restore journal was written.');throw new Error('Workspace roots changed during restore confirmation.');}if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');const verifiedGroups:typeof planned=[];for(const group of planned){const verifiedCurrent:(string|undefined)[]=[];for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while verifying restore contents.');const entry=group.entries[i]!,latest=await readRestoreCurrentFile(group.root,entry.path),latestHash=latest===undefined?undefined:hashContent(latest);if(latestHash!==entry.expectedCurrentHash)throw new Error('A workspace file changed after the restore preview; refresh and try again.');assertRestoreContentsPassSecretDetection(latest,entry.historicalContent);verifiedCurrent.push(latest);}verifiedGroups.push({...group,current:verifiedCurrent});}const transactionId=randomUUID(),journalEntries=[] as {folderUri:string;path:string;temporaryPath:string;beforeHash:string|null;targetHash:string|null}[];for(const group of verifiedGroups)for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');const entry=group.entries[i]!,content=group.current[i],beforeHash=content===undefined?null:await activeStore.storeContent(content),targetHash=entry.historicalContent===undefined?null:await activeStore.storeContent(entry.historicalContent);if(content!==undefined){if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');await record({kind:'save',path:group.historyPaths[i],contentHash:beforeHash!});}journalEntries.push({folderUri:group.folderUri,path:entry.path,temporaryPath:restoreTemporaryPath(entry.path,transactionId),beforeHash,targetHash});}
+    if(!isContextCurrent()){await vscode.window.showWarningMessage('Workspace roots changed before restore could start. No files were changed and no restore journal was written.');throw new Error('Workspace roots changed during restore confirmation.');}if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');const verifiedGroups:typeof planned=[];for(const group of planned){const verifiedCurrent:(string|undefined)[]=[];for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while verifying restore contents.');const entry=group.entries[i]!,latest=await readRestoreCurrentFile(group.root,entry.path),latestHash=latest===undefined?undefined:hashContent(latest);if(latestHash!==entry.expectedCurrentHash)throw new Error('A workspace file changed after the restore preview; refresh and try again.');assertRestoreContentsPassSecretDetection(latest,entry.historicalContent);verifiedCurrent.push(latest);}verifiedGroups.push({...group,current:verifiedCurrent});}const transactionId=randomUUID(),journalEntries=[] as {folderUri:string;path:string;temporaryPath:string;beforeHash:string|null;targetHash:string|null}[];for(const group of verifiedGroups)for(let i=0;i<group.entries.length;i++){if(token.isCancellationRequested)throw new Error('Workspace restore cancelled');if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');const entry=group.entries[i]!,content=group.current[i],beforeHash=content===undefined?null:await activeStore.storeContent(content),targetHash=entry.historicalContent===undefined?null:await activeStore.storeContent(entry.historicalContent);if(content!==undefined){if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata.');await record({kind:'save',path:group.historyPaths[i],contentHash:beforeHash!},true);}journalEntries.push({folderUri:group.folderUri,path:entry.path,temporaryPath:restoreTemporaryPath(entry.path,transactionId),beforeHash,targetHash});}
    if(!isContextCurrent())throw new Error('Workspace roots changed while preparing restore metadata. No files were changed and no restore journal was written.');await journalStore.write({transactionId,workspaceId:activeStore.workspaceId,sessionId:activeSession.id,createdAt:Date.now(),entries:journalEntries});
    const restorePolicyCurrent=()=>isContextCurrent()&&verificationExclusionsMatch(patterns);
    await restoreWorkspaceGroups(verifiedGroups.map(group=>({rootPath:group.root,entries:group.entries,beforeContents:group.current})),{isCancelled:()=>token.isCancellationRequested||!restorePolicyCurrent(),canRollback:restorePolicyCurrent,transactionId,onProgress:restoreProgressReporter(progress)});

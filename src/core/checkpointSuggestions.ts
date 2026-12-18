@@ -1,3 +1,5 @@
+import { configurationKind } from './configurationHistory';
+
 /** Suggest only a recorded endpoint with matching, complete verification states. */
 export function verifiedCheckpointSuggestion(input:{
   enabled:boolean; result:string; relation:string; linked:boolean; profileId:string;
@@ -19,11 +21,36 @@ export class CheckpointSuggestionClaims{
   }
 }
 
-export const CHECKPOINT_TRIGGERS=['before-recovery','after-recovery','before-experiment','interval'] as const;
+export const CHECKPOINT_TRIGGERS=['before-recovery','after-recovery','before-experiment','interval',
+ 'after-dependency-change','after-configuration-change','after-migration-change'] as const;
 export type CheckpointTrigger=typeof CHECKPOINT_TRIGGERS[number];
 export function checkpointTriggerEnabled(policy:unknown,trigger:CheckpointTrigger):boolean{
   return Array.isArray(policy)&&policy.every(item=>typeof item==='string'&&
     (CHECKPOINT_TRIGGERS as readonly string[]).includes(item))&&policy.includes(trigger);
+}
+
+/** Classify observed file mutations. Recovery backups are filtered by the caller. */
+export function checkpointTransitions(input:{kind:string;path?:string;oldPath?:string}):CheckpointTrigger[]{
+ if(!['create','modify','save','delete','rename'].includes(input.kind))return [];
+ const kinds=[input.path,input.kind==='rename'?input.oldPath:undefined].filter((name):name is string=>!!name).map(configurationKind);
+ const result:CheckpointTrigger[]=[];
+ if(kinds.includes('migration'))result.push('after-migration-change');
+ if(kinds.includes('dependency'))result.push('after-dependency-change');
+ if(kinds.includes('configuration'))result.push('after-configuration-change');
+ return result;
+}
+
+/** Coalesce each transition kind within a session for one minute. */
+export class CheckpointTransitionClaims {
+ private readonly last=new Map<string,number>();
+ claim(sessionId:string,trigger:CheckpointTrigger,now=Date.now()):boolean{
+  const key=JSON.stringify([sessionId,trigger]),previous=this.last.get(key);
+  if(previous!==undefined&&now>=previous&&now-previous<60000)return false;
+  this.last.delete(key);this.last.set(key,now);
+  if(this.last.size>256)this.last.delete(this.last.keys().next().value!);
+  return true;
+ }
+ release(sessionId:string,trigger:CheckpointTrigger):void{this.last.delete(JSON.stringify([sessionId,trigger]));}
 }
 
 /** Tracks observed file changes since the last automatic checkpoint in this session. */

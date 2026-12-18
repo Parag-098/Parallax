@@ -263,7 +263,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/checkpointSuggestions.ts](../src/core/checkpointSuggestions.ts), [src/core/dailyDevelopmentSummary.ts](../src/core/dailyDevelopmentSummary.ts), [src/core/historicalStateComparison.ts](../src/core/historicalStateComparison.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Checkpoint policies, daily summary and session comparison
 - **Tests** [test/checkpointSuggestions.test.ts](../test/checkpointSuggestions.test.ts), [test/dailyDevelopmentSummary.test.ts](../test/dailyDevelopmentSummary.test.ts), [test/historicalStateComparison.test.ts](../test/historicalStateComparison.test.ts)
-- **Recorded evidence** Manual and opt-in policy checkpoints, passing-run suggestions, daily summaries and cross-session comparison are available. Dependency, configuration and migration history is available through the history review command. Broader automatic triggers and interactive acceptance remain. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Manual and opt-in policy checkpoints, passing-run suggestions, daily summaries and cross-session comparison are available. Recorded dependency, configuration and migration mutations can trigger coalesced checkpoints. Their history is available through the history review command. Broader interactive acceptance remains. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** TIME-001
 - **Remaining work** Broader automatic triggers and interactive acceptance
 - **Release blocking** Yes

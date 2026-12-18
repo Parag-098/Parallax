@@ -2,6 +2,10 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+The [hosted run for e27cba3](https://github.com/Parag-098/Parallax/actions/runs/50195985624) passed Windows, Linux and dependency audit. The preceding [1eac390 run](https://github.com/Parag-098/Parallax/actions/runs/50195426472) failed a Windows preview identity-race test. The cause remains unconfirmed. The test now captures errors and verifies the tracked preview path using platform path semantics.
+
+Current changes add opt-in, coalesced checkpoints after recorded dependency, configuration and migration changes. Recovery backup saves are excluded. Cross-category renames select an enabled category, and failed attempts can retry. Independent review approved the final changes. Focused tests, build, lint, type checking and the Windows VS Code source-host lifecycle passed. Push and verify the hosted jobs for this revision.
+
 Commit `1eac3900747383767af0c26a1c3dc65a14bdaff5` carries named TypeScript bases through recovery and hardens Windows cleanup. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50195426472) is in progress. The current follow-up resolves inherited aliases in graph and impact references for a single complete bounded TypeScript project. Independent review found and approved a correction to exact root-set membership. Focused tests, lint and type checking passed. Push and check hosted validation.
 
 Commit `1b0a51b98bdadf8826899ab9189d7338f5cd1df1` added historical TypeScript inheritance. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50192912200) failed both unit suites on an invalid no-base-URL alias fixture. The fixture is corrected. The follow-up adds named base configuration capture and single-project recovery, rejects ambiguous named-only projects, and fixes graph source selection. Independent review approved the changes.

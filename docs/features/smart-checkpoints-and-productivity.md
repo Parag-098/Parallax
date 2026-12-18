@@ -1,6 +1,6 @@
 # Feature: Smart Checkpoints and Productivity
 
-- Status: Partial. Verified suggestions, opt-in automatic triggers, session summaries and bounded daily summaries are implemented. Cross-session comparisons and bounded dependency, configuration and migration history are available. Additional policy triggers remain open.
+- Status: Partial. Verified suggestions, opt-in automatic triggers, session summaries and bounded daily summaries are implemented. Cross-session comparisons and bounded dependency, configuration and migration history are available.
 
 ## Problem
 
@@ -57,7 +57,9 @@ The checkpoint uses the existing snapshot and checkpoint formats. If the snapsho
 
 ## Automatic triggers and summaries
 
-The machine-scoped `parallax.automaticCheckpointTriggers` setting defaults to an empty list. Supported values are `before-recovery`, `after-recovery`, `before-experiment` and `interval`. Selected triggers save a checkpoint of the recorded sequence. Interval checkpoints require observed file activity since the previous automatic checkpoint and use `parallax.checkpointIntervalMinutes` (5 to 1,440 minutes). A failed pre-operation checkpoint stops the operation. A failed post-recovery checkpoint is reported after recovery.
+The machine-scoped `parallax.automaticCheckpointTriggers` setting defaults to an empty list. Supported values are `before-recovery`, `after-recovery`, `before-experiment`, `interval`, `after-dependency-change`, `after-configuration-change` and `after-migration-change`. Selected triggers save a checkpoint of the recorded sequence. Interval checkpoints require observed file activity since the previous automatic checkpoint and use `parallax.checkpointIntervalMinutes` (5 to 1,440 minutes). A failed pre-operation checkpoint stops the operation. A failed post-recovery checkpoint is reported after recovery.
+
+File transition triggers classify recorded creates, modifications, deletions and renames using the same path rules as configuration history. A rename can match both paths and uses the first enabled category in migration, dependency, configuration order. Each category is coalesced for one minute per session. Backup saves do not trigger checkpoints. These checkpoints follow the recorded mutation and do not establish that all related files were captured. A failed snapshot leaves the observed event intact and allows a subsequent attempt. If the checkpoint was saved but its timeline event failed, the warning identifies the saved checkpoint.
 
 **Parallax: Summarize Development Session** reports recorded counts and linked verification observations. **Parallax: Summarize Development Day** scans up to 200 sessions and 5,000 events for a local calendar day, reports incomplete coverage and offers navigation to up to 100 recent observations. Verification counts use the run start date. Counts describe observed activity and do not estimate productivity.
 

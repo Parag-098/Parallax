@@ -316,7 +316,10 @@
               "before-recovery",
               "after-recovery",
               "before-experiment",
-              "interval"
+              "interval",
+              "after-dependency-change",
+              "after-configuration-change",
+              "after-migration-change"
             ]
           },
           "description": "Opt in to automatically saving local checkpoints at the selected transitions."
