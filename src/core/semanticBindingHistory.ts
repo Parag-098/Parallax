@@ -15,7 +15,7 @@ const digest=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex
 const unavailable=():SemanticBindingAnalysis=>({status:'unavailable',entries:[]});
 const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 
-function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean}|undefined{
+function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
  const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name));
  // JavaScript inclusion and output-directory rules remain outside the bounded model.
@@ -30,6 +30,13 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  }
  const resolver=historicalTsResolver(project.resolutionFiles);if(resolver.incomplete)return undefined;
  const sources=new Map(project.sourceFiles.map(name=>[ROOT+'/'+name,files[name]!]));
+ // Exact consumer text can witness a move only when no other recorded
+ // project source has the same content at this endpoint.
+ const sourceHashes=new Map<string,string>(),hashCounts=new Map<string,number>();
+ for(const [name,text] of sources){
+  const hash=digest(text);sourceHashes.set(name,hash);hashCounts.set(hash,(hashCounts.get(hash)??0)+1);
+ }
+ const uniqueConsumers=new Set([...hashCounts].filter(([,count])=>count===1).map(([hash])=>hash));
  const resolveInProject=(from:string,spec:string)=>{
   const result=resolver.resolve(from,spec);
   return result.path&&!sources.has(ROOT+'/'+result.path)?{incomplete:true}:result;
@@ -134,7 +141,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
    if(!sources.has(normalize(file.fileName)))continue;
    if(program.getSyntacticDiagnostics(file).length){incomplete=true;continue;}
    const consumer=file.fileName.slice(ROOT.length+1);
-   let consumerHash:string|undefined;
+   const consumerHash=sourceHashes.get(normalize(file.fileName))!;
    let conflicts:readonly ts.Diagnostic[]|undefined;
    type ImportedName={name:ts.Identifier;declaration:ts.Node;typeOnly:boolean};
    const importedNames=(clause:ts.ImportClause):ImportedName[]=>{
@@ -174,7 +181,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
      const reexport=resolveReexport(resolvedImport.path,imported,new Set<string>(),0);
      if(!reexport||reexport.symbol!==resolvedSymbol||reexport.typeOnly&&!specifier.typeOnly){incomplete=true;continue;}
      const position=file.getLineAndCharacterOfPosition(specifier.name.getStart(file));
-     const binding={consumer,consumerHash:consumerHash??=digest(file.text),localName:specifier.name.text,typeOnly:specifier.typeOnly,line:position.line+1,declaration};
+     const binding={consumer,consumerHash,localName:specifier.name.text,typeOnly:specifier.typeOnly,line:position.line+1,declaration};
      const id=key(binding);if(ambiguous.has(id))continue;
      if(items.has(id)){incomplete=true;items.delete(id);ambiguous.add(id);continue;}
      if(items.size>=MAX_BINDINGS)return undefined;
@@ -182,7 +189,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
     }
    }
   }
-  return {items,incomplete};
+  return {items,incomplete,uniqueConsumers};
  }catch{return undefined;}
 }
 
@@ -228,8 +235,8 @@ export interface SemanticHistoryLineage {
  /** One evidence basis per adjacent endpoint. Same-body is a weaker candidate. */
  basis:SemanticContinuityBasis[];
  versions:{sequence:number;path:string;name:string;line:number;column:number;contentHash:string}[];
- /** Consumer paths and type-only status stay stable; localNames records each endpoint alias. */
- witnesses:{consumer:string;localName:string;localNames:string[];typeOnly:boolean;contentHashes:string[];lines:number[]}[];
+ /** Paths and aliases identify the observed consumer at each endpoint. */
+ witnesses:{consumer:string;consumerPaths:string[];localName:string;localNames:string[];typeOnly:boolean;contentHashes:string[];lines:number[]}[];
 }
 export interface SemanticHistoryResult {
  status:'bounded'|'incomplete'|'unavailable';
@@ -274,12 +281,20 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   const record=(a:Binding,b:Binding)=>{
    edge(a,b);if(evidenceBasis(a,b,i))matches.set(a,b);else incomplete=true;
   };
+  const movedConsumer=(a:Binding,b:Binding)=>a.consumer!==b.consumer&&a.consumerHash===b.consumerHash&&
+   a.localName===b.localName&&a.typeOnly===b.typeOnly&&
+   analyses[i-1]!.uniqueConsumers.has(a.consumerHash)&&analyses[i]!.uniqueConsumers.has(b.consumerHash);
   for(const [anchor,a] of left){const b=right.get(anchor);if(b)record(a,b);}
+  // A moved copy may compete with an apparently stable anchor whose old
+  // path was reused. Include both edges before checking mapping uniqueness.
+  for(const a of left.values())for(const b of right.values())
+   if(movedConsumer(a,b)&&evidenceBasis(a,b,i))edge(a,b);
   const unmatchedLeft=[...left].filter(([anchor])=>!right.has(anchor)).map(([,binding])=>binding);
   const unmatchedRight=[...right].filter(([anchor])=>!left.has(anchor)).map(([,binding])=>binding);
   const candidates=new Map<Binding,Binding[]>(),reverseCounts=new Map<Binding,number>();
   for(const a of unmatchedLeft)for(const b of unmatchedRight){
-   if(a.consumer!==b.consumer||a.typeOnly!==b.typeOnly||!evidenceBasis(a,b,i))continue;
+   const sameConsumer=a.consumer===b.consumer;
+   if((!sameConsumer&&!movedConsumer(a,b))||a.typeOnly!==b.typeOnly||!evidenceBasis(a,b,i))continue;
    // Ambiguous candidates still contribute edges, so a stable alias cannot
    // conceal a competing declaration mapping.
    edge(a,b);
@@ -304,7 +319,7 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   }
   if(!accepted)continue;
   const id=declarationId(first);
-  const witness={consumer:first.consumer,localName:first.localName,typeOnly:first.typeOnly,
+  const witness={consumer:first.consumer,consumerPaths:chain.map(b=>b.consumer),localName:first.localName,typeOnly:first.typeOnly,
    localNames:chain.map(b=>b.localName),contentHashes:chain.map(b=>b.consumerHash),lines:chain.map(b=>b.line)};
   const existing=groups.get(id);
   if(existing){existing.witnesses.push(witness);continue;}

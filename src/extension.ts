@@ -834,11 +834,22 @@ async function showSemanticSymbolHistory():Promise<void>{
   const lineage=await pickCurrentHistoryItems(result.lineages.map(item=>({
    label:`${item.versions[0]!.name} · ${item.kind}`,
    description:item.versions.map(v=>`#${v.sequence} ${v.name}`).join(' → '),
-   detail:item.versions[0]!.path+' · '+item.witnesses.length+' stable import witness(es) · '+result.status+' · '+item.basis.join(', '),item})),
+   detail:item.versions[0]!.path+' · '+item.witnesses.length+' resolved import witness(es) · '+result.status+' · '+item.basis.join(', '),item})),
    {title:'Semantic symbol continuity',placeHolder:'Continuity evidence can be incomplete and does not prove runtime identity',matchOnDescription:true},current);
   if(!lineage?.length||!current())return;
-  const version=await pickCurrentHistoryItems(lineage[0]!.item.versions.map(v=>({label:`#${v.sequence} · ${v.name}`,description:v.path,version:v})),
-   {title:'Open recorded declaration',placeHolder:'Choose an endpoint to inspect'},current);
+  const selectedLineage=lineage[0]!.item;
+  const destination=await pickCurrentHistoryItems([
+   {label:'Open declaration',witness:undefined as number|undefined},
+   ...selectedLineage.witnesses.map((w,index)=>({label:`Import ${w.localNames[0]} · line ${w.lines[0]}`,description:w.consumerPaths.join(' → '),witness:index}))
+  ],{title:'Inspect semantic evidence',placeHolder:'Choose the declaration or a resolved import witness'},current);
+  if(!destination?.length||!current())return;
+  const witnessIndex=destination[0]!.witness;
+  const versions=selectedLineage.versions.map((v,index)=>witnessIndex===undefined?{
+   sequence:v.sequence,path:v.path,line:v.line,column:v.column,name:v.name
+  }:{sequence:v.sequence,path:selectedLineage.witnesses[witnessIndex]!.consumerPaths[index]!,
+   line:selectedLineage.witnesses[witnessIndex]!.lines[index]!,column:1,name:selectedLineage.witnesses[witnessIndex]!.localNames[index]!});
+  const version=await pickCurrentHistoryItems(versions.map(v=>({label:`#${v.sequence} · ${v.name}`,description:v.path,version:v})),
+   {title:'Open recorded evidence',placeHolder:'Choose an endpoint to inspect'},current);
   if(!version?.length||!current())return;
   const v=version[0]!.version;if(!visible(v.path))return;
   const uri=vscode.Uri.from({scheme:'parallax-history',path:`/${v.sequence}/${path.posix.basename(v.path)}`,

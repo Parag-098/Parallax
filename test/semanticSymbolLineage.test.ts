@@ -88,6 +88,24 @@ describe('bounded semantic symbol lineage',()=>{
   const result=historicalSemanticLineages([a,b,c]);
   assert.deepEqual(result.lineages[0]?.witnesses[0]?.localNames,['run','run','different']);
  });
+ it('follows an identical unique moved consumer and withholds copied consumers',()=>{
+  const source='export function value() { return 1; }',consumer="import { value as run } from '../core';\nrun();";
+  const a={sequence:1,target:'src/core.ts',files:{'src/core.ts':source,'src/a/use.ts':consumer}};
+  const b={sequence:2,target:'src/core.ts',files:{'src/core.ts':source,'src/b/use.ts':consumer}};
+  const result=historicalSemanticLineages([a,b]);
+  assert.equal(result.status,'bounded');
+  assert.deepEqual(result.lineages[0]?.witnesses[0]?.consumerPaths,['src/a/use.ts','src/b/use.ts']);
+  const copied={...b,files:{...b.files,'src/c/use.ts':consumer}};
+  assert.deepEqual(historicalSemanticLineages([a,copied]).lineages,[]);
+ });
+ it('withholds stable anchors when a moved consumer competes with a reused path',()=>{
+  const consumer="import { foo as run } from './core'; run();";
+  const a={sequence:1,target:'core.ts',files:{'core.ts':'export function foo(){return 1;}','use.ts':consumer}};
+  const b={sequence:2,target:'core.ts',files:{'core.ts':'export function foo(){return 1;} export function bar(){return 1;}',
+   'use.ts':"import { bar as run } from './core'; run();",'other.ts':consumer}};
+  const result=historicalSemanticLineages([a,b]);
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.lineages,[]);
+ });
  it('withholds ambiguous changed aliases in the same consumer',()=>{
   const source='export function value() { return 1; }';
   const a={sequence:1,target:'core.ts',files:{'core.ts':source,'use.ts':"import { value as a, value as b } from './core';"}};

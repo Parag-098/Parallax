@@ -55,6 +55,47 @@ async function writeFixtureContent(storage:string,text:string):Promise<string>{
  return hash;
 }
 
+async function exerciseSemanticWitnessNavigation(root:vscode.Uri,storage:string):Promise<void>{
+ const core='semantic-host-core.ts',consumer='semantic-host-use.ts',moved='semantic-host-moved.ts';
+ const source='export function semanticHostValue() { return 1; }\n';
+ const use="// Recorded consumer\nimport { semanticHostValue as run } from './semantic-host-core';\nrun();\n";
+ await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(root,core),Buffer.from(source));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',core,'create');
+ await waitFor(async()=>(await recordedEvents(storage)).some(e=>e.path===core&&e.contentHash===hashContent(source)),'semantic core capture');
+ await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(root,consumer),Buffer.from(use));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',consumer,'create');
+ let before:RecordedEvent|undefined,after:RecordedEvent|undefined;
+ await waitFor(async()=>{before=(await recordedEvents(storage)).find(e=>e.path===consumer&&e.contentHash===hashContent(use));return !!before?.sequence;},'semantic consumer capture');
+ const edit=new vscode.WorkspaceEdit();edit.renameFile(vscode.Uri.joinPath(root,consumer),vscode.Uri.joinPath(root,moved));
+ assert.equal(await vscode.workspace.applyEdit(edit),true);
+ await waitFor(async()=>{after=(await recordedEvents(storage)).find(e=>e.kind==='rename'&&e.oldPath===consumer&&e.path===moved);return !!after?.sequence;},'semantic consumer rename');
+ assert.ok(before?.sessionId&&before.sequence&&after?.sessionId===before.sessionId&&after.sequence);
+ const sequences=[before.sequence,after!.sequence!];let input=0;
+ const descriptors=['showInputBox','createQuickPick'].map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=>String(sequences[input++])});
+ Object.defineProperty(vscode.window,'createQuickPick',{configurable:true,value:()=>{
+  let accept=()=>undefined;
+  return {title:'',items:[] as {label:string;name?:string;next?:boolean;witness?:number;version?:unknown}[],
+   get activeItems(){
+    const item=this.items.filter(item=>!!item.version).at(-1)??this.items.find(item=>item.name===core||item.next===false||item.witness===0)??this.items[0];
+    return item?[item]:[];
+   },
+   onDidHide:()=>({dispose:()=>undefined}),onDidAccept:(callback:()=>undefined)=>{accept=callback;return {dispose:()=>undefined};},
+   show:()=>queueMicrotask(accept),dispose:()=>undefined};
+ }});
+ try{
+  await vscode.commands.executeCommand('parallax.semanticSymbolHistory');
+  const document=vscode.window.activeTextEditor?.document;
+  assert.equal(document?.uri.scheme,'parallax-history');
+  assert.equal(document?.getText(),use,'the moved import witness opens its recorded text');
+  assert.ok(document?.uri.query.includes(moved),'the selected endpoint opens the moved consumer path');
+  assert.equal(vscode.window.activeTextEditor?.selection.active.line,1,'the editor selects the recorded import line');
+  assert.equal(await fs.readFile(vscode.Uri.joinPath(root,moved).fsPath,'utf8'),use);
+ }finally{
+  for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}
+ }
+}
+
 async function exerciseStructuredDecision(storage:string):Promise<void>{
  const descriptors=['showQuickPick','createQuickPick','showInputBox','showInformationMessage'].map(key=>
   [key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
@@ -659,6 +700,7 @@ async function verifyInterruptedRestoreRestartRecovery(baseStorage:string):Promi
 async function exerciseDiagnosticActivityCapture(root:vscode.Uri,storage:string):Promise<void>{
  const config=vscode.workspace.getConfiguration('parallax'),enabled=config.get<boolean>('blackBoxDiagnosticsCaptureEnabled',false);assert.strictEqual(enabled,false,'diagnostic capture is disabled by default');
  const suffix=Date.now(),relativePath=`diagnostic-count-probe-${suffix}.ts`,secondPath=`diagnostic-coalesced-probe-${suffix}.ts`,excludedPath=`private/diagnostic-excluded-${suffix}.ts`,included=vscode.Uri.joinPath(root,relativePath),secondIncluded=vscode.Uri.joinPath(root,secondPath),excluded=vscode.Uri.joinPath(root,...excludedPath.split('/')),sidecar=path.join(storage,'black-box','diagnostic-observations-v1.jsonl'),collection=vscode.languages.createDiagnosticCollection('parallax-diagnostic-probe');
+ const capCollections=['uri-cap','per-uri-cap','total-cap'].map(name=>vscode.languages.createDiagnosticCollection('parallax-probe-'+name));
  const markers=['private-diagnostic-message-marker','private-diagnostic-source-marker','private-diagnostic-code-marker','private-related-information-marker'];
  const makeDiagnostic=(severity:vscode.DiagnosticSeverity):vscode.Diagnostic=>{const diagnostic=new vscode.Diagnostic(new vscode.Range(0,0,0,1),markers[0],severity);diagnostic.source=markers[1];diagnostic.code=markers[2];diagnostic.relatedInformation=[new vscode.DiagnosticRelatedInformation(new vscode.Location(excluded,new vscode.Range(1,0,1,1)),markers[3])];return diagnostic;};
  try{
@@ -667,13 +709,15 @@ async function exerciseDiagnosticActivityCapture(root:vscode.Uri,storage:string)
   await waitFor(async()=>{try{return(await fs.readFile(sidecar,'utf8')).trim().length>0;}catch{return false;}},'opt-in diagnostic count sidecar write');
   const readRows=async()=>{const raw=await fs.readFile(sidecar,'utf8'),rows=raw.trim().split('\n').map(line=>JSON.parse(line) as {sessionId:string;sampledUris:number;diagnostics:{error:number;warning:number;information:number;hint:number};truncated:boolean});return{raw,rows};},first=await readRows(),raw=first.raw,rows=first.rows;for(const marker of [...markers,relativePath,secondPath,excludedPath])assert.strictEqual(raw.includes(marker),false,`diagnostic sidecar omits ${marker}`);
   const expected=rows.find(row=>row.sampledUris===2&&row.diagnostics.error===1&&row.diagnostics.warning===1&&row.diagnostics.information===2&&row.diagnostics.hint===1);assert.ok(expected,'two nearby included URI changes coalesce, while the excluded URI contributes no diagnostic counts');
-  const tooManyUris=Array.from({length:51},(_,index)=>[vscode.Uri.joinPath(root,`diagnostic-uri-cap-${suffix}-${index}.ts`),[makeDiagnostic(vscode.DiagnosticSeverity.Error)]] as [vscode.Uri,vscode.Diagnostic[]]);collection.set(tooManyUris);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===50&&row.diagnostics.error===50&&row.truncated);}catch{return false;}},'diagnostic changed-URI cap');
-  collection.set([[included,Array.from({length:201},()=>makeDiagnostic(vscode.DiagnosticSeverity.Warning))]]);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===1&&row.diagnostics.warning===200&&row.truncated);}catch{return false;}},'diagnostics-per-URI cap');
-  const overTotal=Array.from({length:26},(_,index)=>[vscode.Uri.joinPath(root,`diagnostic-total-cap-${suffix}-${index}.ts`),Array.from({length:200},()=>makeDiagnostic(vscode.DiagnosticSeverity.Information))] as [vscode.Uri,vscode.Diagnostic[]]);collection.set(overTotal);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===26&&row.diagnostics.information===5000&&row.truncated);}catch{return false;}},'diagnostics-per-observation cap');
+  // Independent collections avoid removal notifications for the previous
+  // fixture consuming the next observation's URI budget.
+  const tooManyUris=Array.from({length:51},(_,index)=>[vscode.Uri.joinPath(root,`diagnostic-uri-cap-${suffix}-${index}.ts`),[makeDiagnostic(vscode.DiagnosticSeverity.Error)]] as [vscode.Uri,vscode.Diagnostic[]]);capCollections[0]!.set(tooManyUris);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===50&&row.diagnostics.error===50&&row.truncated);}catch{return false;}},'diagnostic changed-URI cap');
+  capCollections[1]!.set([[vscode.Uri.joinPath(root,`diagnostic-per-uri-cap-${suffix}.ts`),Array.from({length:201},()=>makeDiagnostic(vscode.DiagnosticSeverity.Warning))]]);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===1&&row.diagnostics.warning===200&&row.truncated);}catch{return false;}},'diagnostics-per-URI cap');
+  const overTotal=Array.from({length:26},(_,index)=>[vscode.Uri.joinPath(root,`diagnostic-total-cap-${suffix}-${index}.ts`),Array.from({length:200},()=>makeDiagnostic(vscode.DiagnosticSeverity.Information))] as [vscode.Uri,vscode.Diagnostic[]]);capCollections[2]!.set(overTotal);await waitFor(async()=>{try{return(await readRows()).rows.some(row=>row.sampledUris===26&&row.diagnostics.information===5000&&row.truncated);}catch{return false;}},'diagnostics-per-observation cap');
   const sessionId=(await recordedEvents(storage)).find(event=>event.kind==='session-start'&&event.sessionId)?.sessionId;assert.ok(sessionId,'the diagnostic observation is associated with the active history session');
   const timeline=await vscode.commands.executeCommand<{observations:Array<{sessionId:string;sampledUris:number;diagnostics:{error:number;warning:number;information:number;hint:number};truncated:boolean}>;unavailable:boolean}>('_parallax.testReadDiagnosticActivityTimeline',sessionId);assert.strictEqual(timeline.unavailable,false);assert.ok(timeline.observations.some(row=>row.sessionId===sessionId&&row.sampledUris===2&&row.diagnostics.error===1&&row.diagnostics.warning===1&&row.diagnostics.information===2&&row.diagnostics.hint===1),'timeline query reads the exact persisted session observation');assert.ok(timeline.observations.some(row=>row.sampledUris===50&&row.diagnostics.error===50&&row.truncated),'timeline retains explicit URI-cap truncation');assert.ok(timeline.observations.some(row=>row.sampledUris===1&&row.diagnostics.warning===200&&row.truncated),'timeline retains explicit per-URI truncation');assert.ok(timeline.observations.some(row=>row.sampledUris===26&&row.diagnostics.information===5000&&row.truncated),'timeline retains explicit total-count truncation');
   const otherSession=await vscode.commands.executeCommand<{observations:unknown[]}>('_parallax.testReadDiagnosticActivityTimeline','00000000-0000-4000-8000-000000000099');assert.strictEqual(otherSession.observations.length,0,'diagnostic observations from a different session are not linked');
- }finally{await config.update('blackBoxDiagnosticsCaptureEnabled',false,vscode.ConfigurationTarget.Global);await new Promise<void>(resolve=>setTimeout(resolve,600));collection.dispose();}
+ }finally{await config.update('blackBoxDiagnosticsCaptureEnabled',false,vscode.ConfigurationTarget.Global);await new Promise<void>(resolve=>setTimeout(resolve,600));collection.dispose();for(const item of capCollections)item.dispose();}
 }
 export async function run():Promise<void>{
  const extensionId=process.env.PARALLAX_EXTENSION_ID;assert.ok(extensionId,'The test runner must provide the extension ID from package.json');const extension=vscode.extensions.getExtension(extensionId);assert.ok(extension,`Parallax extension ${extensionId} is installed in the development host`);await extension!.activate();
@@ -722,6 +766,7 @@ export async function run():Promise<void>{
  console.log('Parallax host phase: baseline verified');
  await markHostPhase('baseline-verified');
  await exerciseVerificationCommand(root,initialStorage);await markHostPhase('verification-command-verified');
+ await exerciseSemanticWitnessNavigation(root,initialStorage);await markHostPhase('semantic-witness-navigation-verified');
  await vscode.commands.executeCommand('parallax.openTimeline');
  await vscode.workspace.fs.writeFile(file,Buffer.from("export const version = 'first';\n"));
  const hasRecordedPath=async(storage:string,expectedPath:string):Promise<boolean>=>{for(const filePath of await filesUnder(storage)){if(!path.basename(filePath).startsWith('events-'))continue;try{const rows=(await fs.readFile(filePath,'utf8')).split('\n').filter(Boolean);if(rows.some(row=>{try{const event=JSON.parse(row) as {path?:string};return event.path===expectedPath||event.path?.endsWith(`/${expectedPath}`);}catch{return false;}}))return true;}catch{/* event may be in the middle of an append */}}return false;};
