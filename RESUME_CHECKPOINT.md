@@ -2,6 +2,10 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+Commit `6996ac6` added opt-in configuration transition checkpoints. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50197889961) passed Linux and audit but failed Windows in the intermittent preview identity test. VS Code global-state updates can replace the cached state with an older value. Preview tracking now uses a revisioned local file with short cross-window locks and conditional updates, importing the legacy value on first access. The bounded marker reader and directory identity are checked before cleanup. Pathname-based recursive deletion remains a documented limitation.
+
+The current changes also add opt-in checkpoints at exact linked passing verification endpoints. Tests cover sequence-aware activity tracking, concurrent preview updates, aliases and migration. Focused tests, build, lint, type checking and Windows VS Code source-host lifecycle passed. Push the reviewed changes and check hosted Windows, Linux and audit.
+
 The [hosted run for e27cba3](https://github.com/Parag-098/Parallax/actions/runs/50195985624) passed Windows, Linux and dependency audit. The preceding [1eac390 run](https://github.com/Parag-098/Parallax/actions/runs/50195426472) failed a Windows preview identity-race test. The cause remains unconfirmed. The test now captures errors and verifies the tracked preview path using platform path semantics.
 
 Current changes add opt-in, coalesced checkpoints after recorded dependency, configuration and migration changes. Recovery backup saves are excluded. Cross-category renames select an enabled category, and failed attempts can retry. Independent review approved the final changes. Focused tests, build, lint, type checking and the Windows VS Code source-host lifecycle passed. Push and verify the hosted jobs for this revision.

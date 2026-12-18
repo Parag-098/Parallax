@@ -21,7 +21,7 @@ export class CheckpointSuggestionClaims{
   }
 }
 
-export const CHECKPOINT_TRIGGERS=['before-recovery','after-recovery','before-experiment','interval',
+export const CHECKPOINT_TRIGGERS=['before-recovery','after-recovery','before-experiment','interval','after-verification',
  'after-dependency-change','after-configuration-change','after-migration-change'] as const;
 export type CheckpointTrigger=typeof CHECKPOINT_TRIGGERS[number];
 export function checkpointTriggerEnabled(policy:unknown,trigger:CheckpointTrigger):boolean{
@@ -55,8 +55,10 @@ export class CheckpointTransitionClaims {
 
 /** Tracks observed file changes since the last automatic checkpoint in this session. */
 export class CheckpointActivityTracker{
-  private changed=false;
-  observe(kind:string):void{if(['create','modify','save','delete','rename'].includes(kind))this.changed=true;}
-  checkpoint():void{this.changed=false;}
-  hasChanges():boolean{return this.changed;}
+  private lastChange=0;
+  observe(kind:string,sequence=Number.MAX_SAFE_INTEGER):void{
+   if(['create','modify','save','delete','rename'].includes(kind))this.lastChange=Math.max(this.lastChange,sequence);
+  }
+  checkpoint(sequence=Number.MAX_SAFE_INTEGER):void{if(this.lastChange<=sequence)this.lastChange=0;}
+  hasChanges():boolean{return this.lastChange>0;}
 }

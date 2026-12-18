@@ -60,6 +60,8 @@ import { TemporalSymbolLimit, TemporalSymbolSearchPage, TemporalSymbolSearchResu
 import { DevelopmentMemoryStore, MemoryEvidence, MEMORY_CATEGORIES, searchMemoryNotes, exportMemoryNotes } from './core/developmentMemory';
 import { createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys, workspaceMemoryTaskRuns } from './core/developmentMemoryEvidence';
 import { CheckpointActivityTracker, CheckpointSuggestionClaims, CheckpointTransitionClaims, CheckpointTrigger, checkpointTransitions, checkpointTriggerEnabled, verifiedCheckpointSuggestion } from './core/checkpointSuggestions';
+import { PreviewTrackingState, PreviewTrackingStore } from './core/previewTrackingStore';
+import { assertStableStorageIdentity, sameStableStorageIdentity } from './core/storageIdentity';
 import { runBaselineAttempts } from './core/baselineAttempts';
 import { buildRegressionInvestigation, RegressionInvestigation } from './core/regressionInvestigation';
 import { readUnifiedBlackBoxPage, UnifiedBlackBoxCursor } from './core/unifiedBlackBox';
@@ -191,7 +193,7 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testCodexHookSetupDescriptor',async()=>{const roots=[...(vscode.workspace.workspaceFolders??[])],eligible=roots.length===1&&roots[0]!.uri.scheme==='file'&&!vscode.env.remoteName&&vscode.workspace.isTrusted&&!isolatedPreviewWorkspace&&!workspaceTransitioning;const workspaceId=roots.length?workspaceIdentity(roots):undefined,directory=workspaceId?agentHookDirectory(context,workspaceId):undefined,root=eligible?await fs.realpath(roots[0]!.uri.fsPath):undefined;return{eligible,workspaceId,directory,configPath:directory?path.join(directory,AGENT_HOOK_CONFIG):undefined,rootPathHash:root?hashContent(root):undefined,snippet:eligible&&directory?codexHookSetupSnippet(context.extensionPath,path.join(directory,AGENT_HOOK_CONFIG)):undefined};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testRefreshCodexHookControl',async()=>{await refreshAgentHookControl(context);return{directory:agentHookControlDirectory};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeLkwWorkspaceIdentity',(changed:unknown)=>{if(typeof changed!=='boolean')throw new Error('Invalid Last Known Working State workspace identity test value');testLkwWorkspaceIdentityChanged=changed;}));
- if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testTrackedLkwPreviewRoot',()=>trackedLastKnownWorkingStatePreview(context.globalState.get<unknown>(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY))?.root));
+ if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testTrackedLkwPreviewRoot',async()=>trackedLastKnownWorkingStatePreview((await readLkwPreviewState(context)).value)?.root));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeRestoreExclusionsDuringPlanning',(historyPath:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096)throw new Error('Invalid restore exclusion test path');assertSafeRestorePath(historyPath);testRestoreExclusionChangePath=historyPath;}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testQueueFileNotification',async(historyPath:unknown,kind:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||!(kind==='create'||kind==='modify'||kind==='delete'))throw new Error('Invalid test file notification');await workspaceTransitions.drain();const location=historyLocation(historyPath);if(!location)throw new Error('Test file notification path is outside the current workspace');const relativePath=location.relative.replace(/\\/g,'/'),segments=relativePath.split('/');if(!relativePath||segments.some(part=>!part||part==='.'||part==='..'))throw new Error('Invalid test file notification path');const uri=vscode.Uri.joinPath(location.folder.uri,...segments);if(relative(uri)!==historyPath)throw new Error('Test file notification path is not canonical');queueFile(uri,kind);await flushPending();}),vscode.commands.registerCommand('_parallax.testGitTransition',async(repository:unknown,kind:unknown)=>{if(typeof repository!=='string'||repository.length===0||repository.length>4096||repository.includes('\0')||!path.isAbsolute(repository)||!(kind==='git-commit'||kind==='git-checkout'||kind==='git-head'))throw new Error('Invalid test Git transition');await workspaceTransitions.drain();await schedule(()=>recordGitTransition({repository,kind,previousCommit:'git-probe-previous-commit',commit:'git-probe-commit',previousRef:'git-probe-previous-ref',ref:'git-probe-ref'}));}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testFailNextRecordAppend',(historyPath:unknown,contentHash:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||typeof contentHash!=='string'||!/^[a-f0-9]{64}$/.test(contentHash))throw new Error('Invalid test record append failure target');const location=historyLocation(historyPath);if(!location||location.relative.replace(/\\/g,'/')!==historyPath)throw new Error('Test record append failure path is not canonical');testNextRecordAppendFailure={path:historyPath,contentHash};}));
@@ -334,6 +336,11 @@ function readAgentBoundaryView(context:vscode.ExtensionContext,id:string):Promis
  boundaryViewCache={id,at:Date.now(),promise};return promise;
 }
 const LAST_KNOWN_WORKING_STATE_PREVIEW_KEY='lastKnownWorkingStatePreview-v1';
+let previewTrackingStore:PreviewTrackingStore|undefined;
+function lkwPreviewStore(context:vscode.ExtensionContext):PreviewTrackingStore{return previewTrackingStore??=new PreviewTrackingStore(context.globalStorageUri.fsPath);}
+function readLkwPreviewState(context:vscode.ExtensionContext):Promise<PreviewTrackingState>{
+ return lkwPreviewStore(context).read(context.globalState.get<unknown>(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY));
+}
 interface TrackedLastKnownWorkingStatePreview{root:string;marker:LastKnownWorkingStatePreviewMarker;}
 function trackedLastKnownWorkingStatePreview(value:unknown):TrackedLastKnownWorkingStatePreview|undefined{if(!value||typeof value!=='object'||Array.isArray(value))return;const record=value as Record<string,unknown>;if(Object.keys(record).sort().join(',')!=='marker,root'||typeof record.root!=='string')return;const marker=parseLastKnownWorkingStatePreviewMarker(record.marker);return marker?{root:record.root,marker}:undefined;}
 function sameLocalPath(left:string,right:string):boolean{const a=path.resolve(left),b=path.resolve(right);return process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;}
@@ -346,23 +353,28 @@ async function isIsolatedLastKnownWorkingStateWorkspace(roots:readonly vscode.Wo
  return false;
 }
 async function removeTrackedLastKnownWorkingStatePreview(context:vscode.ExtensionContext,tracked:TrackedLastKnownWorkingStatePreview):Promise<boolean>{
+ const state=await readLkwPreviewState(context),current=trackedLastKnownWorkingStatePreview(state.value);
+ if(!current||current.marker.token!==tracked.marker.token||current.root!==tracked.root)throw new Error('Preview tracking changed in another window. Retry the operation.');
  if(!isManagedLastKnownWorkingStatePreviewRoot(tracked.root,os.tmpdir()))throw new Error('The tracked Last Known Working State path is outside Parallax temporary storage.');
  if((vscode.workspace.workspaceFolders??[]).some(folder=>folder.uri.scheme==='file'&&sameLocalPath(folder.uri.fsPath,tracked.root)))throw new Error('Close the isolated Last Known Working State window before cleanup.');
- let stat:Awaited<ReturnType<typeof fs.lstat>>;try{stat=await fs.lstat(tracked.root);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT'){await context.globalState.update(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY,undefined);return false;}throw error;}
+ let stat:import('fs').BigIntStats;try{stat=await fs.lstat(tracked.root,{bigint:true});}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT'){await lkwPreviewStore(context).compareAndSet(state.revision,null);return false;}throw error;}
+ assertStableStorageIdentity(stat);
  if(!stat.isDirectory()||stat.isSymbolicLink())throw new Error('The tracked Last Known Working State path is not a real directory.');
- const markerPath=path.join(tracked.root,LAST_KNOWN_WORKING_STATE_PREVIEW_MARKER);let marker:LastKnownWorkingStatePreviewMarker|undefined;try{marker=parseLastKnownWorkingStatePreviewMarker(JSON.parse(await fs.readFile(markerPath,'utf8')) as unknown);}catch{/* handled by marker validation below */}
+ const marker=await readLastKnownWorkingStatePreviewMarker(tracked.root,os.tmpdir());
  if(!marker||marker.token!==tracked.marker.token||marker.runId!==tracked.marker.runId||marker.workspaceId!==tracked.marker.workspaceId||marker.fingerprint!==tracked.marker.fingerprint)throw new Error('The isolated preview marker does not match the tracked copy; no files were deleted.');
  const [realRoot,realTemporary]=await Promise.all([fs.realpath(tracked.root),fs.realpath(os.tmpdir())]);if(!sameLocalPath(path.dirname(realRoot),realTemporary))throw new Error('The isolated preview resolved outside the system temporary directory.');
- await fs.rm(tracked.root,{recursive:true,force:false});await context.globalState.update(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY,undefined);return true;
+ const latest=await fs.lstat(tracked.root,{bigint:true});
+ if(!latest.isDirectory()||latest.isSymbolicLink()||!sameStableStorageIdentity(stat,latest))throw new Error('The isolated preview directory changed. No files were deleted.');
+ await fs.rm(tracked.root,{recursive:true,force:false});await lkwPreviewStore(context).compareAndSet(state.revision,null);return true;
 }
 async function cleanupLastKnownWorkingStatePreview(context:vscode.ExtensionContext):Promise<void>{
- const raw=context.globalState.get<unknown>(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY);if(raw===undefined){void vscode.window.showInformationMessage('No tracked Last Known Working State copy needs cleanup.');return;}const tracked=trackedLastKnownWorkingStatePreview(raw);if(!tracked){void vscode.window.showErrorMessage('The tracked Last Known Working State copy metadata is invalid; no files were deleted.');return;}
+ const raw=(await readLkwPreviewState(context)).value;if(raw===null){void vscode.window.showInformationMessage('No tracked Last Known Working State copy needs cleanup.');return;}const tracked=trackedLastKnownWorkingStatePreview(raw);if(!tracked){void vscode.window.showErrorMessage('The tracked Last Known Working State copy metadata is invalid; no files were deleted.');return;}
  if((vscode.workspace.workspaceFolders??[]).some(folder=>folder.uri.scheme==='file'&&sameLocalPath(folder.uri.fsPath,tracked.root))){void vscode.window.showWarningMessage('Close the isolated Last Known Working State window before cleanup.');return;}
  const confirmation=await vscode.window.showWarningMessage('Close the isolated preview window first. Delete its tracked temporary copy?',{modal:true},'Delete Isolated Copy');if(confirmation!=='Delete Isolated Copy')return;
  try{const removed=await removeTrackedLastKnownWorkingStatePreview(context,tracked);void vscode.window.showInformationMessage(removed?'The isolated Last Known Working State copy was deleted.':'The temporary copy was already absent; its tracking record was cleared.');}catch(error){void vscode.window.showErrorMessage(`Could not clean up the isolated Last Known Working State copy: ${String(error)}`);}
 }
 async function removePreviousLastKnownWorkingStatePreview(context:vscode.ExtensionContext):Promise<boolean>{
- const raw=context.globalState.get<unknown>(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY);if(raw===undefined)return true;const tracked=trackedLastKnownWorkingStatePreview(raw);if(!tracked)throw new Error('The tracked Last Known Working State copy metadata is invalid; clean it up manually before opening another copy.');
+ const raw=(await readLkwPreviewState(context)).value;if(raw===null)return true;const tracked=trackedLastKnownWorkingStatePreview(raw);if(!tracked)throw new Error('The tracked Last Known Working State copy metadata is invalid; clean it up manually before opening another copy.');
  const confirmation=await vscode.window.showWarningMessage('Close the previous isolated preview window first. Delete its tracked temporary copy before opening another?',{modal:true},'Delete Previous Copy');if(confirmation!=='Delete Previous Copy')return false;
  await removeTrackedLastKnownWorkingStatePreview(context,tracked);return true;
 }
@@ -513,10 +525,13 @@ async function runVerification(context:vscode.ExtensionContext,recovery?:Recover
   const observedChanges=!!mutations&&mutations.fileEvents+mutations.documentChanges>0;
   const status=processResult.result==='passed'&&relation==='exact'?'passed; eligible-file manifests matched at start and end':processResult.result==='passed'&&relation==='spanned'?'passed, but workspace files changed while it ran':processResult.result==='passed'&&observedChanges?'passed, but workspace change notifications were observed':processResult.result==='passed'?'passed, but complete workspace-state evidence is unavailable':processResult.result==='failed'&&relation==='exact'?'failed; eligible-file manifests matched at start and end':processResult.result==='failed'?'failed, but workspace-state evidence is incomplete or changed':processResult.result==='cancelled'?'cancelled':processResult.result==='timed-out'?'timed out':`could not start or complete reliably (${relation} state evidence)`;
   void vscode.window.showInformationMessage(`Parallax verification ${status} (${(completion.durationMs/1000).toFixed(1)}s).`);
-  const suggestion=verifiedCheckpointSuggestion({enabled:vscode.workspace.getConfiguration('parallax').get<boolean>('suggestVerifiedCheckpoints',false),
+  const automatic=checkpointTriggerEnabled(vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]),'after-verification');
+  const suggestion=verifiedCheckpointSuggestion({enabled:automatic||vscode.workspace.getConfiguration('parallax').get<boolean>('suggestVerifiedCheckpoints',false),
     result:processResult.result,relation,linked,profileId:selected.profile.id});
   if(suggestion&&afterEndpoint?.historyPoint&&store&&session?.id===afterEndpoint.historyPoint.sessionId){
-    void suggestVerifiedCheckpoint(store,afterEndpoint.historyPoint.sessionId,afterEndpoint.historyPoint.sequence,suggestion,workspaceId);
+    const point=afterEndpoint.historyPoint;
+    if(automatic)await checkpointVerifiedEndpoint(store,point.sessionId,point.sequence,suggestion,workspaceId,()=>cancellation.token.isCancellationRequested);
+    else void suggestVerifiedCheckpoint(store,point.sessionId,point.sequence,suggestion,workspaceId);
   }
   }finally{mutationObservation?.dispose();activeVerificationCancellations.delete(cancellation);cancelFromUser.dispose();cancelFromWorkspace.dispose();cancellation.dispose();}
  }));
@@ -526,6 +541,21 @@ const checkpointSuggestionClaims=new CheckpointSuggestionClaims();
 const checkpointActivity=new CheckpointActivityTracker();
 const checkpointTransitionClaims=new CheckpointTransitionClaims();
 class CheckpointTimelineError extends Error {}
+/** Save the linked verification endpoint, even if later events have arrived. */
+async function checkpointVerifiedEndpoint(history:HistoryStore,sessionId:string,sequence:number,name:string,workspaceId:string,cancelled:()=>boolean):Promise<void>{
+ const current=()=>!cancelled()&&!shuttingDown&&!deactivated&&!stopping&&!workspaceTransitioning&&!isolatedPreviewWorkspace&&recording&&
+  store===history&&session?.id===sessionId&&workspaceIdentity(vscode.workspace.workspaceFolders??[])===workspaceId&&
+  checkpointTriggerEnabled(vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]),'after-verification');
+ try{await schedule(async()=>{
+  if(!current())return;
+  await writeSnapshot(sessionId,sequence);
+  if(!current())return;
+  const checkpoint=await history.checkpoint(sessionId,name,sequence);
+  checkpointActivity.checkpoint(sequence);
+  try{await record({kind:'checkpoint',name,metadata:{checkpointId:checkpoint.id}});}
+  catch(error){throw new CheckpointTimelineError(`Checkpoint ${checkpoint.id} was saved, but its timeline event failed: ${String(error)}`);}
+ });}catch(error){if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`Could not complete the automatic verification checkpoint: ${String(error)}`);}
+}
 /** Called from the serialized event pipeline while recording is active. */
 async function createPolicyCheckpoint(trigger:CheckpointTrigger,history:HistoryStore,sessionId:string):Promise<void>{
  const enabled=()=>checkpointTriggerEnabled(vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]),trigger);
@@ -2323,18 +2353,21 @@ async function openLastKnownWorkingStateCopy(context:vscode.ExtensionContext,sta
  let materialized:Awaited<ReturnType<typeof materializeVerificationEndpoint>>|undefined,tracked:TrackedLastKnownWorkingStatePreview|undefined;
  try{
   if(!(await removePreviousLastKnownWorkingStatePreview(context)))return;
+  const vacant=await readLkwPreviewState(context);
+  if(vacant.value!==null)throw new Error('Preview tracking changed in another window. Retry the operation.');
   if(!contextMatches()){void vscode.window.showWarningMessage('Workspace context or exclusion settings changed. No historical copy was opened.');return;}
   const activeStore=store;if(!activeStore||activeStore.workspaceId!==workspaceId)throw new Error('The active history store no longer matches this verification workspace.');
   const marker:LastKnownWorkingStatePreviewMarker={schemaVersion:1,kind:'last-known-working-state-preview',workspaceId,runId:state.run.runId,fingerprint:state.fingerprint,token:randomUUID()};
   const verification=new VerificationStore(path.join(context.globalStorageUri.fsPath,workspaceId,'verification'),workspaceId);materialized=await materializeVerificationEndpoint(activeStore,verification,state.run.runId,'after',{excludePatterns:patterns,secretDetectionEnabled:secretDetectionEnabled()});
   await fs.writeFile(path.join(materialized.root,LAST_KNOWN_WORKING_STATE_PREVIEW_MARKER),JSON.stringify(marker),{encoding:'utf8',flag:'wx'});
-  tracked={root:materialized.root,marker};await context.globalState.update(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY,tracked);
+  const candidate={root:materialized.root,marker};
+  await lkwPreviewStore(context).compareAndSet(vacant.revision,candidate);tracked=candidate;
   if(!contextMatches()){await removeTrackedLastKnownWorkingStatePreview(context,tracked);tracked=undefined;materialized=undefined;void vscode.window.showWarningMessage('Workspace context or exclusion settings changed while preparing the copy. No historical copy was opened.');return;}
   const opened=await vscode.commands.executeCommand<boolean>('vscode.openFolder',vscode.Uri.file(materialized.root),true);
   if(opened===false){await removeTrackedLastKnownWorkingStatePreview(context,tracked);tracked=undefined;materialized=undefined;void vscode.window.showWarningMessage('VS Code did not open the historical copy. The temporary files were removed.');return;}
   void vscode.window.showInformationMessage(`Opened the ${state.profileId} passing state at history sequence ${endpoint.sequence} in a separate temporary workspace. Close that window, then run “Parallax: Clean Up Isolated Last Known Working State” to delete it.`);
  }catch(error){
-  if(tracked){let cleanupTrackingPersisted=true;try{await context.globalState.update(LAST_KNOWN_WORKING_STATE_PREVIEW_KEY,tracked);}catch(trackingError){cleanupTrackingPersisted=false;console.error('Parallax could not persist cleanup tracking for the failed Last Known Working State copy',trackingError);}try{await removeTrackedLastKnownWorkingStatePreview(context,tracked);}catch(cleanupError){console.error('Parallax could not clean the failed Last Known Working State copy',cleanupError);if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(cleanupTrackingPersisted?`The temporary historical copy may remain at ${tracked.root}. Close any preview window, then retry the cleanup command.`:`The temporary historical copy may remain at ${tracked.root}. Close any preview window, then remove that generated temporary folder manually.`);}}
+  if(tracked){try{await removeTrackedLastKnownWorkingStatePreview(context,tracked);}catch(cleanupError){console.error('Parallax could not clean the failed Last Known Working State copy',cleanupError);if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`The temporary historical copy may remain at ${tracked.root}. Close any preview window, then retry the cleanup command.`);}}
   else if(materialized)try{await materialized.dispose();}catch(cleanupError){console.error('Parallax could not dispose the failed Last Known Working State copy',cleanupError);if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`The temporary historical copy may remain at ${materialized.root}. Remove that generated temporary folder manually.`);}
   if(error instanceof CausalMaterializationError)try{await error.cleanup();}catch(cleanupError){console.error('Parallax could not retry causal materialization cleanup',cleanupError);if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`A partial historical copy may remain at ${error.temporaryRoot}. Remove that generated temporary folder manually.`);}
   if(!shuttingDown&&!deactivated)void vscode.window.showErrorMessage(`Could not open the verified historical state: ${String(error)}`);
@@ -2508,7 +2541,7 @@ async function record(input:HistoryEventInput,backupOnly=false):Promise<void>{
  if(!store||!session)return;
   if(process.env.PARALLAX_TEST_HOOKS==='true'&&testNextRecordAppendFailure&&input.kind==='modify'&&input.path===testNextRecordAppendFailure.path&&input.contentHash===testNextRecordAppendFailure.contentHash){testNextRecordAppendFailure=undefined;throw new Error('injected selective recovery result-event failure');}
  const current=eventSequencer;if(!current||current.sequence!==seq)throw new Error('Parallax event sequence state is unavailable or inconsistent');
- await current.append(input);seq=current.sequence;checkpointActivity.observe(input.kind);
+ await current.append(input);seq=current.sequence;if(!backupOnly)checkpointActivity.observe(input.kind,seq);
  const candidates=backupOnly?[]:checkpointTransitions(input);
  const policy=candidates.length?vscode.workspace.getConfiguration('parallax').get<unknown>('automaticCheckpointTriggers',[]):[];
  const trigger=candidates.find(candidate=>checkpointTriggerEnabled(policy,candidate)),history=store,active=session;

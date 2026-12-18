@@ -141,3 +141,11 @@ Unit tests cover canonical ordering, content-sensitive fingerprints, profile bou
 ## Rollout
 
 This slice is additive: an extension upgrade does not rewrite old history. Users must explicitly enable and configure it in machine-scoped settings. Disable `parallax.verificationEnabled` to stop launching profiles; existing local verification records remain available in history.
+
+## Historical copy tracking
+
+The Last Known Working State preview tracks its temporary copy in the extension's local global storage using a revisioned file. The first access imports any older global-state value. Windows compare the revision before publishing or clearing tracking, so a stale operation cannot clear a newer record. The previous global-state value is retained for older extension versions. Avoid using an older version to manage copies created by this version.
+
+Tracking writes take a short exclusive directory lock. If a host crashes during a write, close all Parallax windows before inspecting the extension global storage. Remove an abandoned `lkw-preview-v1.lock` directory only after confirming no host is using it. Preserve `lkw-preview-v1.json` so the cleanup command can validate the tracked copy.
+
+Cleanup verifies the bounded marker and rechecks the directory identity before removing the temporary tree. Recursive deletion still uses a pathname, so concurrent replacement by another process with access to the temporary directory remains a limitation. Close the preview and avoid modifying its directory during cleanup.

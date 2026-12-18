@@ -317,6 +317,7 @@
               "after-recovery",
               "before-experiment",
               "interval",
+              "after-verification",
               "after-dependency-change",
               "after-configuration-change",
               "after-migration-change"

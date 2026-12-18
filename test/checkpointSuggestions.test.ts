@@ -10,6 +10,9 @@ describe('verified checkpoint suggestions',()=>{
     tracker.observe('snapshot');assert.equal(tracker.hasChanges(),false);
     tracker.observe('modify');assert.equal(tracker.hasChanges(),true);
     tracker.checkpoint();assert.equal(tracker.hasChanges(),false);
+    tracker.observe('modify',10);tracker.checkpoint(10);assert.equal(tracker.hasChanges(),false);
+    tracker.observe('modify',12);tracker.checkpoint(10);assert.equal(tracker.hasChanges(),true);
+    tracker.checkpoint(12);assert.equal(tracker.hasChanges(),false);
   });
   it('requires opt in, a passing exact result and a linked history point',()=>{
     const input={enabled:true,result:'passed',relation:'exact',linked:true,profileId:'unit-tests'};
