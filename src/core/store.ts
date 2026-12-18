@@ -51,9 +51,13 @@ export function snapshotHash(files:Record<string,string>,complete:boolean,omitte
  if(omissions.length){hash.update(',"omittedPaths":');hash.update(JSON.stringify(omissions));}
  if(omissionsTruncated)hash.update(',"omissionsTruncated":true');if(wrapped)hash.update('}');return hash.digest('hex');
 }
-export async function assertHistoryImportComplete(root:string,allowPendingMerge=false):Promise<void>{
+export async function assertHistoryImportComplete(root:string,allowPendingMerge=false,allowPendingDeletion=false):Promise<void>{
  try{await fs.lstat(path.join(root,'.parallax-history-import-incomplete'));throw new Error('History import is incomplete; inspect the staged directory before using it');}
  catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+ if(!allowPendingDeletion){
+  try{await fs.lstat(path.join(root,'.parallax-history-deletion-pending'));throw new Error('History deletion is pending; recover it before using this store');}
+  catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+ }
  if(!allowPendingMerge){
   try{await fs.lstat(path.join(root,'.parallax-history-merge-pending'));throw new Error('History merge is pending; recover it before using this store');}
   catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
@@ -64,6 +68,7 @@ export class HistoryStore {
  private contentBytes?:number;
  private validatingImport=false;
  private recoveringMerge=false;
+ private recoveringDeletion=false;
  private quotaWarningSent=false;
  private leaseRelease?:Promise<void>;
  private lease?:{token:string};
@@ -77,8 +82,12 @@ export class HistoryStore {
  static forMergeRecovery(root:string,workspaceId:string):HistoryStore{
   const store=new HistoryStore(root,workspaceId);store.recoveringMerge=true;return store;
  }
+ /** Only the exclusive deletion recovery workflow may open a pending deletion. */
+ static forDeletionRecovery(root:string,workspaceId:string):HistoryStore{
+  const store=new HistoryStore(root,workspaceId);store.recoveringDeletion=true;return store;
+ }
  private async assertCompleteImport():Promise<void>{
-  if(!this.validatingImport)await assertHistoryImportComplete(this.root,this.recoveringMerge);
+  if(!this.validatingImport)await assertHistoryImportComplete(this.root,this.recoveringMerge,this.recoveringDeletion);
  }
  /** Location supplied by the extension, never by a webview message. */
  get storageDirectory(): string { return this.root; }
@@ -484,24 +493,28 @@ export class HistoryStore {
   }
   throw new Error('Another Parallax window is recording this workspace. Stop recording there before starting in this window.');
  }
- private async releaseLeaseInternal():Promise<void>{
+ private async releaseLeaseInternal(strictCleanup=false):Promise<void>{
   this.contentBytes=undefined;this.quotaWarningSent=false;
   const lease=this.lease;if(!lease)return;
   this.lease=undefined;
   const file=path.join(this.root,'recorder.lock');
   try{const owner=JSON.parse(await fs.readFile(file,'utf8')) as {token?:string};
-   if(owner.token===lease.token)await fs.unlink(file);
-  }catch{/* already released or recovered */}
+   if(owner.token!==lease.token){if(strictCleanup)throw new Error('Recorder lock ownership changed');return;}
+   await fs.unlink(file);
+  }catch(error){
+   if(strictCleanup)throw new Error('Recorder lock cleanup failed; the operation may have completed. Stop writers and inspect recorder.lock. '+String(error));
+   /* already released or recovered */
+  }
  }
  /** Verify a held lease before or after an exclusive maintenance operation. */
  async assertWriterLease():Promise<void>{
   if(!this.lease)throw new Error('A recorder writer lease is required');
   await this.assertRecorderOwnership();
  }
- async releaseWriterLease():Promise<void>{
+ async releaseWriterLease(strictCleanup=false):Promise<void>{
   if(this.leaseRelease)return this.leaseRelease;
   // Fence new writes immediately and retain the lock until queued writes have settled.
-  const release=()=>this.releaseLeaseInternal();
+  const release=()=>this.releaseLeaseInternal(strictCleanup);
   const result=this.queue.then(release,release);
   this.leaseRelease=result;this.queue=result.catch(()=>undefined);
   try{await result;}finally{if(this.leaseRelease===result)this.leaseRelease=undefined;}

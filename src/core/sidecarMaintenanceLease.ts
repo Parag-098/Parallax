@@ -4,6 +4,7 @@ import * as os from 'os';
 import { constants } from 'fs';
 import { randomUUID } from 'crypto';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
+import { runWithCleanup } from './runWithCleanup';
 
 const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 type DirectoryIdentity={dev:string;ino:string};
@@ -13,7 +14,7 @@ export interface SidecarDirectoryGuard {
 }
 /** Coordinate with the current verification and memory writer locks. Never reclaim another writer's lock. */
 export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistory:()=>Promise<void>,
- action:(check:()=>Promise<void>)=>Promise<T>,guard:SidecarDirectoryGuard):Promise<T>{
+ action:(check:()=>Promise<void>)=>Promise<T>,guard:SidecarDirectoryGuard,strictCleanup=false):Promise<T>{
  const rootInfo=await fs.lstat(root,{bigint:true});assertStableStorageIdentity(rootInfo);
  const rootIdentity={dev:rootInfo.dev.toString(),ino:rootInfo.ino.toString()};
  const checkRoot=async()=>{
@@ -35,7 +36,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
  const memoryLock=path.join(root,'memory-v1','.write-lock');
  const genericLock=path.join(root,'generic-agent-reports-v1','.write-lock');
  const clineLock=path.join(root,'cline-task-boundaries-v1','.write-lock');
- try{
+ return runWithCleanup(async()=>{
   for(const name of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1','black-box']){
    await checkRoot();const directory=path.join(root,name);let created=false;
    let createdIdentity:DirectoryIdentity|undefined;
@@ -113,26 +114,31 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
      throw new Error('Black Box maintenance lock changed');}
   };
   await check();const result=await action(check);await check();return result;
- }finally{
+ },async failure=>{
   // Never remove a replacement lock. A crash leaves a lock for manual recovery.
-  for(const lock of extraLocks.reverse()){const current=await fs.lstat(lock.file,{bigint:true}).catch(()=>undefined);
-   if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,lock.identity))await fs.rmdir(lock.file).catch(()=>undefined);}
-  for(const lock of blackBoxFiles.reverse()){const current=await fs.lstat(lock.file,{bigint:true}).catch(()=>undefined);
-   if(current?.isFile()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,lock.identity))await fs.unlink(lock.file).catch(()=>undefined);}
-  if(clineIdentity){const current=await fs.lstat(clineLock,{bigint:true}).catch(()=>undefined);
-   if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,clineIdentity))await fs.rmdir(clineLock).catch(()=>undefined);}
-  if(genericIdentity){const current=await fs.lstat(genericLock,{bigint:true}).catch(()=>undefined);
-   if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,genericIdentity))await fs.rmdir(genericLock).catch(()=>undefined);}
-  if(memoryIdentity){const current=await fs.lstat(memoryLock,{bigint:true}).catch(()=>undefined);
-   if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,memoryIdentity))await fs.rmdir(memoryLock).catch(()=>undefined);}
-  await verificationHandle?.close().catch(()=>undefined);
-  if(verificationIdentity){const current=await fs.lstat(verificationLock,{bigint:true}).catch(()=>undefined);
-   if(current?.isFile()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,verificationIdentity))await fs.unlink(verificationLock).catch(()=>undefined);}
-  for(const pin of pins.reverse())await pin.dispose().catch(()=>undefined);
+  const errors:unknown[]=[];
+  const cleanup=async(action:()=>Promise<unknown>)=>{try{await action();}catch(error){errors.push(error);}};
+  const remove=async(file:string,identity:{dev:bigint;ino:bigint},directory:boolean)=>{
+   const current=await fs.lstat(file,{bigint:true});
+   if(current.isSymbolicLink()||!(directory?current.isDirectory():current.isFile())||!sameStableStorageIdentity(current,identity))
+    throw new Error('Maintenance lock changed: '+file);
+   if(directory)await fs.rmdir(file);else await fs.unlink(file);
+  };
+  for(const lock of extraLocks.reverse())await cleanup(()=>remove(lock.file,lock.identity,true));
+  for(const lock of blackBoxFiles.reverse())await cleanup(()=>remove(lock.file,lock.identity,false));
+  if(clineIdentity)await cleanup(()=>remove(clineLock,clineIdentity!,true));
+  if(genericIdentity)await cleanup(()=>remove(genericLock,genericIdentity!,true));
+  if(memoryIdentity)await cleanup(()=>remove(memoryLock,memoryIdentity!,true));
+  if(verificationHandle)await cleanup(()=>verificationHandle!.close());
+  if(verificationIdentity)await cleanup(()=>remove(verificationLock,verificationIdentity!,false));
+  for(const pin of pins.reverse())await cleanup(()=>pin.dispose());
   for(const dir of dirs.reverse())if(dir.created){
    const current=await fs.lstat(dir.name,{bigint:true}).catch(()=>undefined);
    if(current?.isDirectory()&&!current.isSymbolicLink()&&sameStableStorageIdentity(current,dir.info))
     await fs.rmdir(dir.name).catch(()=>undefined);
   }
- }
+  if(strictCleanup&&errors.length)throw new AggregateError(failure?[failure.error,...errors]:errors,
+   'Sidecar maintenance lock cleanup failed; the operation may have completed. Stop writers and inspect abandoned locks.'+
+   (failure?' Original error: '+String(failure.error):''));
+ });
 }

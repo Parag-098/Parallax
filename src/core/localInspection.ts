@@ -70,11 +70,11 @@ export async function loadInspectionPolicy(policyFile:string):Promise<{patterns:
   return {patterns:[...defaults,...patterns],rootPrefixes};
 }
 /** The policy file is explicitly selected by the operator; history is never modified. */
-export async function loadInspectionConfig(directory:string,workspaceId:string,policyFile:string,allowPendingMerge=false):Promise<InspectionConfig>{
+export async function loadInspectionConfig(directory:string,workspaceId:string,policyFile:string,allowPendingMerge=false,allowPendingDeletion=false):Promise<InspectionConfig>{
   if(!path.isAbsolute(directory)||!/^[a-f0-9]{64}$/.test(workspaceId))throw new Error('Invalid inspection configuration');
   const root=await fs.lstat(directory);
   if(!root.isDirectory()||root.isSymbolicLink())throw new Error('Invalid inspection location');
-  await assertHistoryImportComplete(directory,allowPendingMerge);
+  await assertHistoryImportComplete(directory,allowPendingMerge,allowPendingDeletion);
   return {directory:await fs.realpath(directory),workspaceId,...await loadInspectionPolicy(policyFile)};
 }
 

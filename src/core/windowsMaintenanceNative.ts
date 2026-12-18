@@ -109,7 +109,7 @@ ${windowsMaintenanceNativeSource}
   name:string,destination='',hash='',size=0,bytes:Buffer=Buffer.alloc(0)):Promise<string>{
   if(!path.win32.isAbsolute(directory)||! /^[a-z]:\\/i.test(directory)||directory.length>32767||
    !/^\d{1,20}$/.test(identity.dev)||!/^\d{1,20}$/.test(identity.ino)||
-   !(operation==='mkdir'?safeDirectoryName(name):/^[a-zA-Z0-9._-]{1,150}$/.test(name))||destination&&!/^[a-zA-Z0-9._-]{1,150}$/.test(destination)||
+   !(operation==='mkdir'?safeDirectoryName(name):/^[a-zA-Z0-9._-]{1,255}$/.test(name))||destination&&!/^[a-zA-Z0-9._-]{1,255}$/.test(destination)||
    !Number.isSafeInteger(size)||size<0||size>MAX_BYTES||bytes.length>MAX_BYTES||
    hash&&!/^[a-f0-9]{64}$/.test(hash))throw new Error('Invalid Windows maintenance request');
   if(this.busy)throw new Error('Windows maintenance requests must be sequential');

@@ -22,6 +22,8 @@ import { asGitApi, GitAwareness, type GitTransition } from './core/git';
 import { compareText } from './core/diff';
 import { InterruptedRestoreFile, inspectRestoreArtifacts, prepareRecoveryContents, planInterruptedWorkspaceRestore, readRestoreCurrentFile, removeRestoreBackupFile, removeRestoreTemporaryFile, restoreBackupDirectoryPath, restoreExecutionContextMatches, restoreFile, restoreTemporaryPath, restoreWorkspaceGroups, RestoreExecutionContext, WorkspaceRestoreEntry } from './core/restore';
 import { disposeWindowsWorkspaceRestores } from './core/windowsWorkspaceRestorePool';
+import { deleteHistorySessions, restoreDeletedHistory } from './core/historySessionDeletion';
+import { isHistoryDeletionBackupLocation, validHistoryDeletionBackupName, verifyHistoryDeletionLocations } from './core/historyDeletionUiPolicy';
 import { RestoreJournal, RestoreJournalStore } from './core/restoreJournal';
 import { SerialQueue, settleAll } from './core/serial';
 import { isWebviewMessage } from './core/protocol';
@@ -70,7 +72,8 @@ import { RefreshableReadCache } from './core/refreshableReadCache';
 import { readMutationAttribution, regressionMutationAttribution } from './core/mutationAttributionSources';
 import type { MutationAttribution } from './core/mutationAttribution';
 import { LinuxExperimentProvider, validateExperimentTarget } from './core/linuxExperiment';
-import { CausalExperimentTarget, describeRegressionExperiment, runRegressionExperiment } from './core/causalExperiment';
+import { WslExperimentProvider } from './core/wslExperiment';
+import { CausalExperimentTarget, describeRegressionExperiment, resolveCausalPythonProfile, runRegressionExperiment } from './core/causalExperiment';
 import { analyzeHistoricalChangeImpact, analyzeHistoricalSemanticLineages, historicalDependencyGraph, semanticRecoverySources, runSemanticRecoveryWorker } from './core/changeImpact';
 import { summarizeDevelopmentSession } from './core/developmentSummary';
 import { deriveDevelopmentKnowledge, deriveProjectKnowledge } from './core/developmentKnowledge';
@@ -148,6 +151,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   vscode.commands.registerCommand('parallax.exportFileHistory',()=>manageFileHistoryArchive('export')),
   vscode.commands.registerCommand('parallax.exportSelectedFileHistory',()=>manageFileHistoryArchive('export-selected')),
   vscode.commands.registerCommand('parallax.importFileHistory',()=>manageFileHistoryArchive('import')),
+  vscode.commands.registerCommand('parallax.deleteClosedHistorySessions',()=>manageClosedHistoryDeletion('delete')),
+  vscode.commands.registerCommand('parallax.restoreDeletedHistory',()=>manageClosedHistoryDeletion('restore')),
   vscode.commands.registerCommand('parallax.exportBugBundle',()=>manageBugBundle('export')),
   vscode.commands.registerCommand('parallax.importBugBundle',()=>manageBugBundle('import')),
  );
@@ -1712,10 +1717,117 @@ function memoryEvidenceLabel(evidence:MemoryEvidence):string{
   evidence.kind==='causal'?`Causal report ${evidence.reportId.slice(0,8)}`:
   `${evidence.kind==='task'?'Task':'Verification'} ${evidence.runId.slice(0,8)}`;
 }
-let historyArchiveBusy=false;
+let historyArchiveBusy=false,historyDeletionBusy=false;
+/** Preview and explicitly confirm closed-session maintenance against this local store. */
+async function manageClosedHistoryDeletion(mode:'delete'|'restore'):Promise<void>{
+ const history=store,roots=[...(vscode.workspace.workspaceFolders??[])];
+ if(!history||!roots.length||roots.some(root=>root.uri.scheme!=='file')||vscode.env.remoteName||
+  !vscode.workspace.isTrusted||workspaceTransitioning||historyArchiveBusy||historyDeletionBusy){
+  void vscode.window.showInformationMessage('Open a trusted local workspace and finish other history maintenance first.');return;
+ }
+ const access=historicalAccessPolicy();
+ const contextCurrent=()=>store===history&&historicalAccessMatches(access)&&vscode.workspace.isTrusted&&
+  !workspaceTransitioning&&!shuttingDown&&!deactivated&&!vscode.env.remoteName;
+ const ready=()=>contextCurrent()&&!recording&&!stopping&&!session;
+ let protectedRoots:string[]|undefined,selectedBackup:string|undefined;
+ const rootPaths=[history.storageDirectory,...roots.map(root=>root.uri.fsPath)];
+ const ensurePolicy=async()=>{
+  if(!ready()||!protectedRoots)throw new Error('History maintenance context changed; operation stopped');
+  await verifyHistoryDeletionLocations(rootPaths,protectedRoots,selectedBackup,mode==='restore');
+  if(!ready())throw new Error('History maintenance context changed; operation stopped');
+ };
+ const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes};
+ historyDeletionBusy=true;
+ try{
+  await sessionReady;if(!contextCurrent())return;
+  protectedRoots=await Promise.all(rootPaths.map(root=>fs.realpath(root)));
+  const stop=await vscode.window.showWarningMessage(
+   'Stop recording in every Parallax window and stop older hosts or CLI writers before continuing. '+
+   'This window will stop recording and remain stopped. Other active writers will block maintenance.',
+   {modal:true},'Continue after stopping other writers');
+  if(stop!=='Continue after stopping other writers'||!contextCurrent())return;
+  if(recording)await setRecording(false);
+  await ensurePolicy();
+  let backup:string,ids:string[]=[];
+  if(mode==='delete'){
+   const readOnly=new HistoryStore(history.storageDirectory,history.workspaceId,true);
+   const catalog=await readOnly.sessionCatalogWindow(5000,()=>!ready());
+   if(!ready())return;
+   const closed=catalog.items.filter(item=>item.workspaceId===history.workspaceId&&Number.isFinite(item.startedAt)&&
+    item.endedAt!==undefined&&item.endedAt>=item.startedAt);
+   if(!closed.length){void vscode.window.showInformationMessage('No closed file-history sessions are available.');return;}
+   const picked=await vscode.window.showQuickPick(closed.map(item=>({label:item.id,
+    description:new Date(item.startedAt).toLocaleString(),id:item.id})),{title:'Select closed sessions to delete',canPickMany:true,
+    placeHolder:'Select up to 100 sessions. '+(catalog.complete&&!catalog.hasMore?'':'Older sessions may be outside the catalog limit.')});
+   if(!picked?.length||picked.length>100||!ready())return;
+   ids=picked.map(item=>item.id);
+   const parent=await vscode.window.showOpenDialog({title:'Choose a private parent outside the workspace and history store',
+    canSelectFolders:true,canSelectFiles:false,canSelectMany:false,openLabel:'Choose backup parent'});
+   if(!parent?.[0]||parent[0].scheme!=='file'||!ready())return;
+   const parentPath=parent[0].fsPath,canonicalParent=await fs.realpath(parentPath);
+   if(path.relative(canonicalParent,path.resolve(parentPath))!==''||!(await fs.lstat(parentPath)).isDirectory())
+    throw new Error('Backup parent must be a canonical directory');
+   const name=await vscode.window.showInputBox({title:'Name the new private backup directory',
+    prompt:'The backup contains historical source text. Choose a new directory name.',
+    value:'parallax-history-backup-'+randomUUID(),validateInput:value=>validHistoryDeletionBackupName(value)?undefined:'Use a safe file name.'});
+   if(!name||!validHistoryDeletionBackupName(name)||!ready())return;
+   backup=path.join(canonicalParent,name);
+   if(!isHistoryDeletionBackupLocation(backup,protectedRoots))throw new Error('Backup must be outside the workspace and history store');
+   try{await fs.lstat(backup);throw new Error('Backup destination already exists');}
+   catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  }else{
+   const selected=await vscode.window.showOpenDialog({title:'Select the retained history backup directory',
+    canSelectFolders:true,canSelectFiles:false,canSelectMany:false,openLabel:'Select backup'});
+   if(!selected?.[0]||selected[0].scheme!=='file'||!ready())return;
+   backup=selected[0].fsPath;
+   const canonical=await fs.realpath(backup),info=await fs.lstat(backup);
+   if(path.relative(canonical,path.resolve(backup))!==''||!info.isDirectory()||info.isSymbolicLink()||
+    !isHistoryDeletionBackupLocation(canonical,protectedRoots))throw new Error('Select a canonical backup outside the workspace and history store');
+   backup=canonical;
+  }
+  selectedBackup=backup;
+  await ensurePolicy();
+  const preview=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,
+   title:mode==='delete'?'Previewing closed-session deletion':'Previewing history recovery',cancellable:true},
+   async(_progress,token)=>{
+    const cancelled=()=>token.isCancellationRequested||!ready();
+    return mode==='delete'?deleteHistorySessions(config,backup,ids,undefined,ensurePolicy,cancelled):
+     restoreDeletedHistory(config,backup,undefined,ensurePolicy,cancelled);
+   });
+  await ensurePolicy();
+  const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify({
+   operation:mode, ...preview, ...(mode==='delete'?{contentRetained:true,backupContainsSourceText:true}:{})
+  },null,2)});
+  await ensurePolicy();await vscode.window.showTextDocument(document,{preview:true});
+  const action=mode==='delete'?'Delete selected sessions':'Restore history';
+  const confirmed=await vscode.window.showWarningMessage(mode==='delete'?
+   'Create the private backup and delete the displayed closed sessions? Source blobs will remain in storage.':
+   'Restore the displayed missing history from this backup? Existing changed files will be preserved and cause a refusal.',
+   {modal:true},action);
+  if(confirmed!==action)return;
+  await ensurePolicy();
+  await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,
+   title:mode==='delete'?'Deleting confirmed closed sessions':'Restoring confirmed history',cancellable:false},
+   async()=>{
+    const cancelled=()=>!ready();
+    if(mode==='delete')await deleteHistorySessions(config,backup,ids,preview.confirmation,ensurePolicy,cancelled);
+    else await restoreDeletedHistory(config,backup,preview.confirmation,ensurePolicy,cancelled);
+   });
+  if(contextCurrent()){
+   void vscode.window.showInformationMessage(mode==='delete'?
+    'Closed sessions deleted. The private backup and source blobs remain. Recording is stopped.':
+    'History restored. The backup remains. Recording is stopped.');
+   await provider?.refresh();
+  }
+ }catch(error){
+  if(contextCurrent())void vscode.window.showErrorMessage(
+   'History maintenance stopped. The operation may have completed or left recovery work. Retain the backup and inspect the error before retrying. '+String(error));
+  console.error('Parallax closed-history maintenance stopped',error);
+ }finally{historyDeletionBusy=false;}
+}
 async function manageFileHistoryArchive(mode:'export'|'export-selected'|'import'):Promise<void>{
  const history=store,roots=vscode.workspace.workspaceFolders??[];
- if(!history||!roots.length||roots.some(root=>root.uri.scheme!=='file')||workspaceTransitioning||!vscode.workspace.isTrusted||vscode.env.remoteName||historyArchiveBusy){
+ if(!history||!roots.length||roots.some(root=>root.uri.scheme!=='file')||workspaceTransitioning||!vscode.workspace.isTrusted||vscode.env.remoteName||historyArchiveBusy||historyDeletionBusy){
   void vscode.window.showInformationMessage('Open a trusted local Parallax workspace and finish any active archive operation first.');return;
  }
  const access=historicalAccessPolicy(),current=()=>store===history&&historicalAccessMatches(access)&&
@@ -2661,8 +2773,16 @@ function rememberConfirmedDelete(historyPath:string):void{confirmedDeletes.delet
 async function flushPending():Promise<void>{ for(const [key,item] of pending){clearTimeout(item.timer);pending.delete(key);enqueue(()=>processPending(item.uri,item.kind,item.historyPath));}await eventPipeline; }
 async function drainCaptureWork():Promise<unknown[]>{const failures:unknown[]=[];if(stopping||deactivated||shuttingDown){debugCaptureGeneration++;activeDebugCaptures.clear();}try{await debugActivityQueue.drain();}catch(error){failures.push(error);}try{await sessionReady;}catch(error){failures.push(error);}try{await flushPending();}catch(error){failures.push(error);}while(inFlight.size)failures.push(...await settleAll(inFlight));try{await eventPipeline;}catch(error){failures.push(error);}return failures;}
 async function closeActiveSession():Promise<unknown[]>{const failures:unknown[]=[],activeSession=session,activeStore=store;if(activeSession&&activeStore){try{await record({kind:'session-end'});}catch(error){failures.push(error);}try{await activeStore.endSession(activeSession);}catch(error){failures.push(error);}session=undefined;}try{await activeStore?.releaseWriterLease();}catch(error){failures.push(error);}return failures;}
-function setRecording(value:boolean):Promise<void>{return recordingTransitions.run(()=>applyRecordingState(value));}
-async function applyRecordingState(value:boolean):Promise<void>{if(stopping||deactivated)return;if(value&&!workspaceRecordingEnabled(value,isolatedPreviewWorkspace)){recording=false;void vscode.window.showWarningMessage('Parallax recording is disabled in this isolated historical copy.');return;}if(!value&&recording){stopping=true;clearPendingDiagnosticActivity();const failures:unknown[]=[];try{try{await diagnosticActivityQueue.drain();}catch(error){failures.push(error);}try{await terminalActivityQueue.drain();}catch(error){failures.push(error);}activeTerminalCaptures.clear();failures.push(...await drainCaptureWork());recording=false;failures.push(...await closeActiveSession());}finally{stopping=false;}if(failures.length){console.error(`Parallax stopped recording with ${failures.length} history persistence failure(s)`,failures);void vscode.window.showWarningMessage('Parallax stopped recording, but some history operations failed. Check the Extension Host log.');}else void vscode.window.showInformationMessage('Parallax recording stopped.');return;}recording=value;void vscode.window.showInformationMessage(`Parallax recording ${value?'started':'stopped'}.`);if(value){await sessionReady;if(!session){sessionReady=beginSession();try{await sessionReady;}catch(error){recording=false;await store?.releaseWriterLease();throw error;}}}}
+function setRecording(value:boolean):Promise<void>{
+ return recordingTransitions.run(async()=>{
+  if(value&&historyDeletionBusy){
+   void vscode.window.showWarningMessage('Finish history maintenance before starting recording.');
+   return;
+  }
+  await applyRecordingState(value);
+ });
+}
+async function applyRecordingState(value:boolean):Promise<void>{if(stopping||deactivated)return;if(value&&!workspaceRecordingEnabled(value,isolatedPreviewWorkspace)){recording=false;void vscode.window.showWarningMessage('Parallax recording is disabled in this isolated historical copy.');return;}if(!value&&recording){stopping=true;clearPendingDiagnosticActivity();const failures:unknown[]=[];try{try{await diagnosticActivityQueue.drain();}catch(error){failures.push(error);}try{await terminalActivityQueue.drain();}catch(error){failures.push(error);}activeTerminalCaptures.clear();failures.push(...await drainCaptureWork());recording=false;failures.push(...await closeActiveSession());}finally{stopping=false;}if(failures.length){console.error(`Parallax stopped recording with ${failures.length} history persistence failure(s)`,failures);void vscode.window.showWarningMessage('Parallax stopped recording, but some history operations failed. Check the Extension Host log.');}else void vscode.window.showInformationMessage('Parallax recording stopped.');return;}recording=value;void vscode.window.showInformationMessage(`Parallax recording ${value?'started':'stopped'}.`);if(value){await sessionReady;if(!session){sessionReady=beginSession();try{await sessionReady;}catch(error){recording=false;try{await store?.releaseWriterLease();}finally{sessionReady=Promise.resolve();}throw error;}}}}
 function configureTimers():void {
  if(snapshotTimer)clearInterval(snapshotTimer);if(checkpointTimer)clearInterval(checkpointTimer);
  const c=vscode.workspace.getConfiguration('parallax'),interval=Math.max(1,c.get<number>('snapshotIntervalMinutes',30));
@@ -2928,27 +3048,36 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   const selected=this.investigation,history=store;
   if(this.experimenting||!selected||!history||selected.history!==history||selected.data.sessionId!==sessionId||
    selected.data.fingerprint!==fingerprint||!historicalAccessMatches(selected.policy)||!vscode.workspace.isTrusted)return;
-  const supportedWorkspace=()=>{const folders=vscode.workspace.workspaceFolders??[];return folders.length===1&&
-   isLinuxExperimentWorkspace(folders[0]!.uri,vscode.env.remoteName,process.platform,process.env.WSL_DISTRO_NAME);};
-  if(!supportedWorkspace()){
-   void vscode.window.showInformationMessage('Isolated experiments require a Linux extension host with a local or matching Remote WSL workspace, delegated cgroup v2 and bubblewrap.');return;
-  }
   const config=vscode.workspace.getConfiguration('parallax'),cgroup=config.get<string>('linuxExperimentCgroupPath',''),
-   profileSettings=JSON.stringify(config.get<unknown>('verificationProfiles',[]));
-  if(!cgroup){void vscode.window.showInformationMessage('Set the Parallax Linux Experiment Cgroup Path user setting to an existing delegated cgroup v2 directory to enable isolated experiments.');return;}
+   distro=config.get<string>('wslExperimentDistribution',''),windowsHost=process.platform==='win32'&&vscode.env.remoteName===undefined;
+  const supportedWorkspace=()=>{const folders=vscode.workspace.workspaceFolders??[];return folders.length===1&&
+   (isLinuxExperimentWorkspace(folders[0]!.uri,vscode.env.remoteName,process.platform,process.env.WSL_DISTRO_NAME)||
+    windowsHost&&folders[0]!.uri.scheme==='file'&&folders[0]!.uri.authority==='');};
+  if(!supportedWorkspace()){
+   void vscode.window.showInformationMessage('Isolated experiments require a local Windows workspace with configured WSL, or a Linux extension host with a local or matching Remote WSL workspace.');return;
+  }
+  const profileSettings=JSON.stringify(config.get<unknown>('verificationProfiles',[]));
+  if(windowsHost?!distro:!cgroup){void vscode.window.showInformationMessage(windowsHost?
+   'Set Parallax WSL Experiment Distribution to an explicit WSL distribution with a delegated systemd user manager to enable isolated experiments.':
+   'Set the Parallax Linux Experiment Cgroup Path user setting to an existing delegated cgroup v2 directory to enable isolated experiments.');return;}
   this.experimenting=true;
   const current=()=>!shuttingDown&&!deactivated&&!workspaceTransitioning&&store===history&&this.investigation===selected&&
    viewedSessionId===sessionId&&historicalAccessMatches(selected.policy)&&supportedWorkspace()&&vscode.workspace.isTrusted&&
    vscode.workspace.getConfiguration('parallax').get<string>('linuxExperimentCgroupPath','')===cgroup&&
+   vscode.workspace.getConfiguration('parallax').get<string>('wslExperimentDistribution','')===distro&&
    JSON.stringify(vscode.workspace.getConfiguration('parallax').get<unknown>('verificationProfiles',[]))===profileSettings;
   try{
+   const helperPath=path.join(this.context.extensionPath,'resources','linux-experiment.py'),
+    limits={diskBytes:64*1024*1024,memoryBytes:256*1024*1024,tasks:32,timeoutMs:15000,maxRuns:32};
+   const provider=windowsHost?new WslExperimentProvider({helperPath,distribution:distro,limits}):
+    new LinuxExperimentProvider({helperPath,cgroupPath:cgroup,limits});
    const profiles=parseVerificationProfiles(config.get<unknown>('verificationProfiles',[]));
    const profile=profiles.find(item=>item.id===selected.data.profileId);
-   if(!profile||profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||profile.args.length!==3||
-    profile.args[0]!=='-m'||!['unittest','pytest'].includes(profile.args[1]!)||!profile.args[2])
-    throw new Error('The selected profile must run /usr/bin/python3 -m unittest or pytest followed by one test ID, from the workspace root');
-   const framework=profile.args[1]==='pytest'?'pytest' as const:'unittest' as const;
-   validateExperimentTarget({testId:profile.args[2],category:'assertion',framework});
+   const python=profile&&resolveCausalPythonProfile(profile,provider);
+   if(!profile||!python)
+    throw new Error('Select an exact supported Python unittest or pytest profile for the configured isolation provider, from the workspace root');
+   const {framework,testId}=python;
+   validateExperimentTarget({testId,category:'assertion',framework});
    const verification=new VerificationStore(path.join(this.context.globalStorageUri.fsPath,history.workspaceId,'verification'),history.workspaceId);
    const runs=await verification.runs(),expected=verificationProfileFingerprint(profile);
    if(!expected||![selected.data.passingRunId,selected.data.failingRunId].every(id=>runs.some(run=>run.runId===id&&run.profileFingerprint===expected)))
@@ -2963,12 +3092,10 @@ class TimelineProvider implements vscode.WebviewViewProvider {
    const plan=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Preparing causal change units',cancellable:true},
     async(_progress,token)=>buildCausalChangePlan(history,verification,selected.data,selected.policy.patterns,granularity.mode,()=>token.isCancellationRequested||!current()));
    if(!current())return;
-   const provider=new LinuxExperimentProvider({helperPath:path.join(this.context.extensionPath,'resources','linux-experiment.py'),cgroupPath:cgroup,
-    limits:{diskBytes:64*1024*1024,memoryBytes:256*1024*1024,tasks:32,timeoutMs:15000,maxRuns:32}});
-   const target:CausalExperimentTarget={profile,testId:profile.args[2],category:category==='assertion'?'assertion':'error',framework};
+   const target:CausalExperimentTarget={profile,testId,category:category==='assertion'?'assertion':'error',framework};
    const options={maxCalls:32,maxDurationMs:180000};
    const confirmation=describeRegressionExperiment(selected.data,provider,target,options,plan);
-   const accepted=await vscode.window.showWarningMessage(`Run isolated ${category} experiment for ${target.testId} using ${plan.units.length} change units? Parallax will copy recorded workspace text into temporary local directories and save bounded result metadata locally. Workspace test code can falsify outcomes. Each run is limited to 64 MiB disk, 256 MiB memory, 32 tasks and 15 seconds. The search allows 32 runs and 3 minutes.`,{modal:true},'Run experiment');
+   const accepted=await vscode.window.showWarningMessage(`Run isolated ${category} experiment for ${target.testId} using ${plan.units.length} change units? Parallax will copy recorded workspace text into temporary local directories and save bounded result metadata locally. ${windowsHost?'A temporary delegated systemd user scope in WSL '+distro+' will be used. ':''}Workspace test code can falsify outcomes. Each run is limited to 64 MiB disk, 256 MiB memory, 32 tasks and 15 seconds. The search allows 32 runs and 3 minutes.`,{modal:true},'Run experiment');
    if(accepted!=='Run experiment'||!current())return;
    if(recording&&session&&checkpointTriggerEnabled(config.get<unknown>('automaticCheckpointTriggers',[]),'before-experiment')){
     const active=session;await flushPending();await schedule(()=>createPolicyCheckpoint('before-experiment',history,active.id));

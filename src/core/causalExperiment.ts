@@ -10,12 +10,22 @@ import { applyCausalHunks, assertCausalPlanInvestigation, buildCausalChangePlan,
 import { CausalMinimizationResult, minimizeCausalChanges } from './causalMinimizer';
 import { causalDependencyGroups } from './causalDependencyGroups';
 import { LinuxExperimentProvider, LinuxExperimentTarget, validateExperimentTarget } from './linuxExperiment';
+import { resolveWslCausalProfile, WslExperimentProvider } from './wslExperiment';
 import { assertSafeRestorePath } from './pathSafety';
 import { buildRegressionInvestigation, RegressionInvestigation } from './regressionInvestigation';
 import { HistoryStore } from './store';
 import { canonicalManifestFingerprint, VerificationStore } from './verification';
 import { assertCausalEndpointProvenance } from './causalProvenance';
 import { VerificationProfile, verificationProfileFingerprint } from './verificationExecution';
+
+/** Resolve only the exact Python command supported by the selected isolation provider. */
+export function resolveCausalPythonProfile(profile:VerificationProfile,provider:LinuxExperimentProvider):
+ {framework:'unittest'|'pytest';testId:string}|undefined{
+ if(provider instanceof WslExperimentProvider)return resolveWslCausalProfile(profile,provider.descriptor.distribution);
+ if(profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||profile.args.length!==3||profile.args[0]!=='-m'||
+  !(profile.args[1]==='unittest'||profile.args[1]==='pytest')||!profile.args[2])return undefined;
+ return {framework:profile.args[1],testId:profile.args[2]};
+}
 
 export interface CausalExperimentOptions { maxCalls:number; maxDurationMs:number; isCancelled?:()=>boolean; }
 export interface CausalExperimentTarget extends LinuxExperimentTarget { profile:VerificationProfile; }
@@ -152,9 +162,8 @@ export async function materializeCausalCandidate(
 export function describeRegressionExperiment(investigation:RegressionInvestigation,provider:LinuxExperimentProvider,
   target:CausalExperimentTarget,options:CausalExperimentOptions,plan?:CausalChangePlan):string{
   validateExperimentTarget(target);checkOptions(options,provider);
-  const profile=target.profile;
-  if(!profile||profile.id!==investigation.profileId||profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||
-    profile.args.length!==3||profile.args[0]!=='-m'||profile.args[1]!==(target.framework??'unittest')||profile.args[2]!==target.testId||
+  const profile=target.profile,python=profile&&resolveCausalPythonProfile(profile,provider);
+  if(!profile||profile.id!==investigation.profileId||!python||python.framework!==(target.framework??'unittest')||python.testId!==target.testId||
     !verificationProfileFingerprint(profile)||investigation.profileMatch!=='same')
     throw new Error('Causal experiments require the matching Python test verification profile');
   if(investigation.excludedChanges||!investigation.changes.length||investigation.changes.length>128)

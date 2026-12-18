@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { HistoryStore } from './store';
 import { assertStableStorageIdentity } from './storageIdentity';
+import { runWithCleanup } from './runWithCleanup';
 
 /** A scoped writer lease shared with recording, checkpoint and archive operations.
  * Call check between bounded batches and immediately before any commit. This lease
@@ -9,7 +10,7 @@ import { assertStableStorageIdentity } from './storageIdentity';
  */
 export async function withExclusiveHistoryMaintenance<T>(root:string,workspaceId:string,
  action:(check:()=>Promise<void>,store:HistoryStore)=>Promise<T>,isCancelled:()=>boolean=()=>false,
- recoverPendingMerge=false):Promise<T>{
+ recoverPendingMerge=false,recoverPendingDeletion=false,strictCleanup=false):Promise<T>{
  if(!path.isAbsolute(root)||!workspaceId||workspaceId.length>256)throw new Error('Invalid history maintenance location');
  const info=await fs.lstat(root,{bigint:true});
  assertStableStorageIdentity(info);
@@ -19,9 +20,11 @@ export async function withExclusiveHistoryMaintenance<T>(root:string,workspaceId
  if(!same(canonical,path.resolve(root)))throw new Error('History maintenance location contains a link');
  const cancelled=()=>{if(isCancelled())throw new Error('History maintenance cancelled');};
  cancelled();
- const store=recoverPendingMerge?HistoryStore.forMergeRecovery(root,workspaceId):new HistoryStore(root,workspaceId);
+ if(recoverPendingMerge&&recoverPendingDeletion)throw new Error('Conflicting history recovery modes');
+ const store=recoverPendingDeletion?HistoryStore.forDeletionRecovery(root,workspaceId):
+  recoverPendingMerge?HistoryStore.forMergeRecovery(root,workspaceId):new HistoryStore(root,workspaceId);
  await store.acquireWriterLease();
- try{
+ return runWithCleanup(async()=>{
   const check=async()=>{
    cancelled();await store.assertWriterLease();
    const current=await fs.lstat(root,{bigint:true});
@@ -29,5 +32,11 @@ export async function withExclusiveHistoryMaintenance<T>(root:string,workspaceId
     !same(await fs.realpath(root),canonical))throw new Error('History maintenance location changed');
   };
   await check();const result=await action(check,store);await check();return result;
- }finally{await store.releaseWriterLease();}
+ },async failure=>{
+  try{await store.releaseWriterLease(strictCleanup);}
+  catch(error){
+   if(failure)throw new AggregateError([failure.error,error],String(error)+' Original error: '+String(failure.error));
+   throw error;
+  }
+ });
 }

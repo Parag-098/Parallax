@@ -56,6 +56,14 @@
         "title": "Parallax: Stage File History Archive"
       },
       {
+        "command": "parallax.deleteClosedHistorySessions",
+        "title": "Parallax: Delete Closed History Sessions"
+      },
+      {
+        "command": "parallax.restoreDeletedHistory",
+        "title": "Parallax: Restore Deleted History"
+      },
+      {
         "command": "parallax.exportBugBundle",
         "title": "Parallax: Export Reproduction Bundle"
       },
@@ -480,6 +488,12 @@
           "scope": "machine",
           "default": "",
           "description": "Existing delegated Linux cgroup v2 directory for isolated regression experiments. Leave empty to disable experiments. Parallax does not configure system privileges."
+        },
+        "parallax.wslExperimentDistribution": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Opt in to isolated experiments from a local Windows workspace using this WSL 2 distribution and its existing delegated systemd user manager. Leave empty to disable."
         },
         "parallax.blackBoxTerminalCaptureEnabled": {
           "type": "boolean",

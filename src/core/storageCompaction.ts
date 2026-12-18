@@ -132,7 +132,7 @@ const readFile = readCompactionFile;
 
 /** Copy-only compaction for a closed, file-history-only store. Unknown domains fail closed. */
 async function plan(config: InspectionConfig, output: string, cancelled: () => boolean, outputCreated = false,
- maintenanceCheck?:()=>Promise<void>, copySidecars=false, sidecarWriter?:HistoryStore): Promise<Plan & { references:Set<string>; parentIdentity:{dev:bigint;ino:bigint} }> {
+ maintenanceCheck?:()=>Promise<void>, copySidecars=false, sidecarWriter?:HistoryStore,catalogLocked=false): Promise<Plan & { references:Set<string>; parentIdentity:{dev:bigint;ino:bigint} }> {
  const root = config.directory;
  if (!path.isAbsolute(root) || !HASH.test(config.workspaceId) || !path.isAbsolute(output) ||
      !same(path.resolve(output), output) || !same(await fs.realpath(root), root))
@@ -472,9 +472,10 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    const stat = await fs.lstat(path.join(root, name));
    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe storage directory');
    if (name === 'catalog-v1') {
-    const children = await boundedNames(path.join(root, name),2);
-    if (children.some(child => child !== 'state.json')) throw new Error('Unsupported catalog entry or active writer');
-    if (children.length) {
+    const children = await boundedNames(path.join(root, name),catalogLocked?3:2);
+    if(catalogLocked)await maintenanceCheck?.();
+    if (children.some(child => child !== 'state.json'&&!(catalogLocked&&child==='catalog.lock'))) throw new Error('Unsupported catalog entry or active writer');
+    if (children.includes('state.json')) {
      const value = json(await add('catalog-v1/state.json'));
      validateCatalog(value); catalog = value as Record<string, unknown>; inspect(value);
     }
@@ -623,9 +624,9 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
 
 /** Inventory for a maintenance operation while its shared recorder lease is held. */
 export async function inspectClosedStorage(config:InspectionConfig,quarantine:string,exists:boolean,
- checkLease:()=>Promise<void>,cancelled:()=>boolean=()=>false,sidecarWriter?:HistoryStore){
+ checkLease:()=>Promise<void>,cancelled:()=>boolean=()=>false,sidecarWriter?:HistoryStore,catalogLocked=false){
  await checkLease();
- return plan(config,quarantine,cancelled,exists,checkLease,!!sidecarWriter,sidecarWriter);
+ return plan(config,quarantine,cancelled,exists,checkLease,!!sidecarWriter,sidecarWriter,catalogLocked);
 }
 
 export async function compactStorage(config: InspectionConfig, output: string, confirmation?: string,

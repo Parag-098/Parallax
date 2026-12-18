@@ -44,7 +44,7 @@ public sealed class ParallaxWindowsMaintenance : IDisposable {
     static FileInfo Info(SafeFileHandle h) { FileInfo info;if(!GetFileInformationByHandle(h,out info))throw new Win32Exception(Marshal.GetLastWin32Error());return info; }
     static void Name(string s,bool directory=false) {
         if(String.IsNullOrEmpty(s)||s.Length>255||s=="."||s==".."||s.EndsWith(".")||s.EndsWith(" ")||
-           (directory?Regex.IsMatch(s,@"[\x00-\x1f\\/:*?""<>|]"):!Regex.IsMatch(s,@"\A[A-Za-z0-9._-]{1,150}\z"))||
+             (directory?Regex.IsMatch(s,@"[\x00-\x1f\\/:*?""<>|]"):!Regex.IsMatch(s,@"\A[A-Za-z0-9._-]{1,255}\z"))||
            Regex.IsMatch(s,@"\A(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|\z)",RegexOptions.IgnoreCase))throw new InvalidDataException("Invalid leaf name");
     }
     static SafeFileHandle Relative(SafeFileHandle root,string name,uint access,uint share,uint disposition,uint options,IntPtr security) {

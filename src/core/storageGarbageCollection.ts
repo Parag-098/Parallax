@@ -42,7 +42,7 @@ async function syncDirectory(directory:string):Promise<void>{
   if(process.platform!=='win32'||!['EACCES','EPERM','EISDIR','EINVAL','ENOTSUP'].includes(code??''))throw error;
  }finally{await handle?.close();}
 }
-async function directoryIdentity(directory:string):Promise<DirectoryIdentity>{
+export async function directoryIdentity(directory:string):Promise<DirectoryIdentity>{
  if(!path.isAbsolute(directory)||!same(path.resolve(directory),directory)||
   !same(await fs.realpath(directory),directory))throw new Error('Unsafe maintenance directory');
  const info=await fs.lstat(directory,{bigint:true});
@@ -97,7 +97,7 @@ export async function withVerifiedMaintenanceDirectory<T>(directory:string,ident
   await checkPrivate();const result=await action(base);await checkPrivate();return result;
  }finally{await handle.close();}
 }
-async function createVerifiedDirectory(directory:string,identity:DirectoryIdentity,name:string,
+export async function createVerifiedDirectory(directory:string,identity:DirectoryIdentity,name:string,
  native?:WindowsMaintenanceSession,allowStickyParent=false):Promise<DirectoryIdentity>{
  if(native){
   const created=await withNativeMaintenanceDirectory(native,directory,identity,()=>native.mkdir(directory,identity,name));
@@ -124,7 +124,7 @@ export function createMaintenanceDirectoryGuard(native?:WindowsMaintenanceSessio
   }
  };
 }
-async function writeNew(directory:string,identity:DirectoryIdentity,name:string,bytes:Buffer,
+export async function writeNew(directory:string,identity:DirectoryIdentity,name:string,bytes:Buffer,
  native?:WindowsMaintenanceSession):Promise<void>{
  if(native){
   await withNativeMaintenanceDirectory(native,directory,identity,()=>native.publish(directory,identity,PENDING+name,name,bytes));
@@ -143,7 +143,7 @@ async function writeNew(directory:string,identity:DirectoryIdentity,name:string,
  });
  await unlinkVerified(directory,identity,PENDING+name,digest(bytes),bytes.length,name);
 }
-async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,
+export async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,
  linkedName?:string,native?:WindowsMaintenanceSession):Promise<void>{
  if(native){
   if(linkedName)throw new Error('Unexpected linked maintenance publication');
