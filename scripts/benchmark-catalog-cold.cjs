@@ -6,6 +6,7 @@ const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 const { createHash } = require('node:crypto');
 const { HistoryStore } = require('../out/core/store.js');
+const { searchHistory } = require('../out/core/historySearch.js');
 
 async function measure(action) {
   global.gc?.();
@@ -68,10 +69,27 @@ async function run(count) {
     let checks = 0;
     const cancelled = await measure(() => store.sessionsPage(100, undefined, () => ++checks >= 8));
     assert.equal(cancelled.result.complete, false);
+    let search;
+    if (process.argv.includes('--search')) {
+      // Search beyond the indexed head, including the authoritative fallback pages.
+      global.gc?.();
+      const initialRss = process.memoryUsage().rss;
+      let peakRss = initialRss;
+      const sampler = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage().rss); }, 10);
+      const start = performance.now();
+      try {
+        const target = 'legacy-000000';
+        const page = await searchHistory(store, 'session:' + target);
+        assert.equal(page.catalogIncomplete, false);
+        assert.ok(page.results.some(result => result.type === 'session' && result.sessionId === target));
+        search = { ms: +(performance.now() - start).toFixed(2), peakRssIncrease: Math.max(0, peakRss - initialRss),
+          results: page.results.length, scannedSequenceSlots: page.scannedSequenceSlots };
+      } finally { clearInterval(sampler); }
+    }
     return { sessions: count, firstPageMs: first.ms, firstPageComplete: first.result.complete,
       indexComplete: indexed, migrationCalls: calls, migrationMs: +migrationMs.toFixed(2),
       repeatPageMode: indexed ? 'indexed' : 'legacy-scan', repeatPages: warm,
-      seededIndexedPages: indexedPages, cancellationMs: cancelled.ms };
+      seededIndexedPages: indexedPages, cancellationMs: cancelled.ms, ...(search ? { search } : {}) };
   } finally {
     const current = await fs.lstat(root, { bigint: true });
     if (!current.isDirectory() || current.dev !== identity.dev || current.ino !== identity.ino)

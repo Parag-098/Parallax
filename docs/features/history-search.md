@@ -40,11 +40,12 @@ Selecting an event, checkpoint, or session result focuses the timeline on the ma
 
 - No event schema or content hash changes in this increment. A checksummed, rebuildable `catalog-v1/state.json` sidecar stores at most the newest 1,000 timestamp/ID pairs for sessions and checkpoints; source JSON records remain authoritative.
 - A completed catalog records a source-directory change stamp. If the stamp changes, the catalog becomes incomplete and bounded backfill restarts, including when an older extension wrote source metadata without updating the sidecar. Unrelated top-level store writes can also trigger conservative revalidation; the source stamp is not refreshed after known writes because no cross-version write barrier prevents masking concurrent legacy writes.
-- Search reads bounded session/checkpoint pages and bounded JSONL ranges through `HistoryStore` and its regenerable sparse event index. It reads up to 5,000 source rows of each metadata type per query. Pages beyond the catalog head use authoritative directory scans.
+- Search reads bounded session/checkpoint windows and bounded JSONL ranges through `HistoryStore` and its regenerable sparse event index. It returns up to 5,000 source rows of each metadata type per query. A window can inspect additional source records to establish ordering.
 - Missing or corrupt sparse indexes are rebuilt by the existing store reader from event history.
 - Search results contain only navigation metadata; content blobs are never opened.
 - Event result rows associated with a path excluded by the current `parallax.excludePatterns` are omitted.
 - Results and paging state exist only in extension-host memory for the lifetime of the command; there is no persisted cursor or cache.
+- Windows larger than 1,000 rows use one authoritative scan and compare source-name stamps before and after. This avoids a full scan for each page. Filename additions or removals during the scan mark coverage incomplete. Replacement of metadata under the same name is outside the stamp contract. Ordinary catalog paging is unchanged.
 
 ## Privacy and security
 

@@ -698,6 +698,27 @@ export class HistoryStore {
  }
  async getSession(id:string):Promise<Session|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readBoundedJson(path.join(this.root,`session-${id}.json`)) as Session;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.startedAt)&&value.startedAt>=0&&value.startedAt<=8_640_000_000_000_000&&(value.endedAt===undefined||Number.isFinite(value.endedAt))?value:undefined;}catch{return undefined;}}
  async sessionsPage(limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Session>>{if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))throw new Error('Invalid session catalog page');await this.ensure();if(this.readOnly)return this.readOnlySessionsPage(limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};await this.migrateCatalogBatch('sessions',32,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const found=await this.catalogCandidates('sessions',limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const items:Session[]=[];let complete=found.complete;for(const row of found.rows){if(isCancelled?.())return{items:[],hasMore:true,complete:false};const session=await this.getSession(row.id);if(!session||session.startedAt!==row.timestamp){complete=false;await this.invalidateCatalog('sessions',row);continue;}items.push(session);}if(complete&&found.sourceStamp!==await this.catalogSourceStamp(100_000,isCancelled))complete=false;items.sort((a,b)=>b.startedAt-a.startedAt||(a.id<b.id?-1:a.id>b.id?1:0));const hasMore=found.hasMore||found.rows.length>items.length;const last=items.at(-1);return{items,hasMore,complete,nextCursor:last?{timestamp:last.startedAt,id:last.id}:undefined};}
+ /** Read a bounded search window with at most one full authoritative fallback scan. */
+ private async catalogWindow<T>(maximum:number,first:(limit:number)=>Promise<HistoryCatalogPage<T>>,
+  scan:(limit:number)=>Promise<HistoryCatalogPage<T>>,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<T>>{
+  if(!Number.isSafeInteger(maximum)||maximum<1||maximum>5000)throw new Error('Invalid catalog window');
+  if(maximum<=1000)return first(maximum);
+  await this.ensure();
+  if(isCancelled?.())return{items:[],hasMore:true,complete:false};
+  const stamp=await this.catalogSourceStamp(100_000,isCancelled);
+  if(!stamp)return{items:[],hasMore:true,complete:false};
+  const all=await scan(maximum);
+  if(isCancelled?.())return{items:[],hasMore:true,complete:false};
+  return {...all,complete:all.complete&&stamp===await this.catalogSourceStamp(100_000,isCancelled)};
+ }
+ async sessionCatalogWindow(maximum=5000,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Session>>{
+  return this.catalogWindow(maximum,limit=>this.sessionsPage(limit,undefined,isCancelled),
+   limit=>this.readOnlySessionsPage(limit,undefined,isCancelled),isCancelled);
+ }
+ async checkpointCatalogWindow(maximum=5000,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{
+  return this.catalogWindow(maximum,limit=>this.checkpointsPage(limit,undefined,isCancelled),
+   limit=>this.readOnlyCheckpointsPage(limit,undefined,isCancelled),isCancelled);
+ }
  async checkpoint(sessionId: string, name: string, sequence: number): Promise<Checkpoint> { return this.serialize(async()=>{await this.assertRecorderOwnership(); if(!/^[\w-]{1,128}$/.test(sessionId)||typeof name!=='string'||name.length>4096||!Number.isSafeInteger(sequence)||sequence<0)throw new Error('Invalid checkpoint metadata');const c: Checkpoint={ id: randomUUID(), sessionId, workspaceId:this.workspaceId, timestamp:Date.now(), sequence, name };await this.atomic(path.join(this.root,`checkpoint-${c.id}.json`),JSON.stringify(c));await this.writeCatalogEntry('checkpoints',c.timestamp,c.id).catch(()=>undefined);return c; }); }
  async getCheckpoint(id:string):Promise<Checkpoint|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readBoundedJson(path.join(this.root,`checkpoint-${id}.json`)) as Checkpoint;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.timestamp)&&value.timestamp>=0&&Number.isSafeInteger(value.sequence)&&value.sequence>=0&&typeof value.name==='string'&&/^[\w-]{1,128}$/.test(value.sessionId)?value:undefined;}catch{return undefined;}}
  private async readOnlyCheckpointsPage(limit:number,before?:HistoryCatalogCursor,isCancelled?:()=>boolean,sessionId?:string):Promise<HistoryCatalogPage<Checkpoint>>{

@@ -2,6 +2,12 @@
 
 Run `npm run build:extension`, then `node --expose-gc scripts/benchmark-catalog-cold.cjs` from the repository root. Add `--full-migration` to measure migration to completion. Use `--count=1000` to limit that run to the smaller fixture. Full migration can take substantially longer on large catalogs.
 
+Add `--search` to measure a metadata query for the oldest session, including the fallback beyond the indexed head. The sample records elapsed time and a 10 ms RSS sample. The fixture has no event streams, so this measures catalog discovery and metadata matching only.
+
+## Metadata search window · 2026-12-18
+
+Windows x64, Node 24.16.0, one query per fixture with freshly written metadata and warm filesystem caches. The 5,000-session query took 9.58 s with repeated page scans and 1.95 s with one bounded authoritative scan. The optimized 1,000-session query took 380 ms. Sampled RSS increases were 1.44 MiB and 0.22 MiB respectively. These samples exclude event-stream search and do not establish cold-disk performance. [Raw samples](catalog-search-windows-2026-12-18.json) contain both runs.
+
 The 2026-12-17 Windows run used Node 24.16.0 and disposable, freshly written legacy session files. The first page and repeated fallback scans were measured before migration completed. The indexed measurements use a separately seeded catalog head and include source-name stamp revalidation. They do not represent a completed migration or a cold operating-system disk cache.
 
 | Sessions | First page | Three bounded migration calls | Repeated fallback pages | Seeded indexed pages |

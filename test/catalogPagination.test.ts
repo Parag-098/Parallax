@@ -73,6 +73,21 @@ describe('bounded catalog pagination',()=>{
    const cp=await store.checkpointsPage(1000);assert.equal(cp.hasMore,true);
    const tail=await store.checkpointsPage(10,cp.nextCursor);
    assert.deepEqual(tail.items.map(item=>item.id),checkpoints.slice(1000).map(item=>item.id));assert.equal(tail.complete,true);assert.equal(tail.hasMore,false);
+   const sessionWindow=await store.sessionCatalogWindow(1003),checkpointWindow=await store.checkpointCatalogWindow(5000);
+   assert.deepEqual(sessionWindow.items.map(item=>item.id),sessions.slice(0,1003).map(item=>item.id));
+   assert.equal(sessionWindow.complete,true);assert.equal(sessionWindow.hasMore,true);
+   assert.deepEqual(checkpointWindow.items.map(item=>item.id),checkpoints.map(item=>item.id));
+   assert.equal(checkpointWindow.complete,true);assert.equal(checkpointWindow.hasMore,false);
+   const found=await searchHistory(store,'session:s1004');
+   assert.ok(found.results.some(item=>item.sessionId==='s1004'));assert.equal(found.catalogIncomplete,false);
+   const reader=new HistoryStore(root,'workspace',true),read=reader.getSession.bind(reader);let reads=0;
+   reader.getSession=async id=>{
+    if(++reads===1)await fs.writeFile(path.join(root,'session-added.json'),JSON.stringify({id:'added',workspaceId:'workspace',startedAt:3000}));
+    return read(id);
+   };
+   const changed=await reader.sessionCatalogWindow(5000);assert.equal(changed.complete,false,'a concurrent catalog addition marks the window incomplete');
+   assert.deepEqual(await store.sessionCatalogWindow(5000,()=>true),{items:[],hasMore:true,complete:false});
+   await assert.rejects(store.checkpointCatalogWindow(5001),/Invalid catalog window/);
    assert.deepEqual(await store.sessionsPage(10,first.nextCursor,()=>true),{items:[],hasMore:true,complete:false});
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
@@ -84,10 +99,8 @@ describe('bounded catalog pagination',()=>{
  });
  it('searches session metadata beyond the first catalog page',async()=>{
   const rows=Array.from({length:1001},(_,i)=>({id:'s'+String(i).padStart(4,'0'),workspaceId:'workspace',startedAt:2000-i}));
-  const store={workspaceId:'workspace',sessionsPage:async(limit:number,cursor?:{timestamp:number;id:string})=>{
-   const start=cursor?rows.findIndex(item=>item.id===cursor.id)+1:0,items=rows.slice(start,start+limit),last=items.at(-1);
-   return{items,complete:true,hasMore:start+limit<rows.length,nextCursor:last?{timestamp:last.startedAt,id:last.id}:undefined};
-  },checkpointsPage:async()=>({items:[],complete:true,hasMore:false}),firstEvent:async()=>undefined,eventPage:async()=>[]} as unknown as HistoryStore;
+  const store={workspaceId:'workspace',sessionCatalogWindow:async()=>({items:rows,complete:true,hasMore:false}),
+   checkpointCatalogWindow:async()=>({items:[],complete:true,hasMore:false}),firstEvent:async()=>undefined,eventPage:async()=>[]} as unknown as HistoryStore;
   const result=await searchHistory(store,'session:s1000',{maxSequenceSlots:10});
   assert.ok(result.results.some(item=>item.sessionId==='s1000'));assert.equal(result.catalogIncomplete,false);
  });

@@ -1,0 +1,148 @@
+{
+  "date": "2026-12-18",
+  "fixture": "Oldest session query; no event streams; Windows x64",
+  "baseline": {
+    "node": "v24.16.0",
+    "platform": "win32",
+    "results": [
+      {
+        "sessions": 5000,
+        "firstPageMs": 1660.57,
+        "firstPageComplete": true,
+        "indexComplete": false,
+        "migrationCalls": 3,
+        "migrationMs": 5036.03,
+        "repeatPageMode": "legacy-scan",
+        "repeatPages": [
+          {
+            "ms": 1742.08,
+            "rssDelta": 14508032
+          },
+          {
+            "ms": 1740.68,
+            "rssDelta": 430080
+          },
+          {
+            "ms": 1828.53,
+            "rssDelta": -389120
+          }
+        ],
+        "seededIndexedPages": [
+          {
+            "ms": 104.71,
+            "rssDelta": -552960
+          },
+          {
+            "ms": 96.98,
+            "rssDelta": 1253376
+          },
+          {
+            "ms": 97.86,
+            "rssDelta": -749568
+          }
+        ],
+        "cancellationMs": 2.2,
+        "search": {
+          "ms": 9584.17,
+          "peakRssIncrease": 3969024,
+          "results": 1,
+          "scannedSequenceSlots": 0
+        }
+      }
+    ]
+  },
+  "optimized": {
+    "node": "v24.16.0",
+    "platform": "win32",
+    "results": [
+      {
+        "sessions": 1000,
+        "firstPageMs": 435.16,
+        "firstPageComplete": true,
+        "indexComplete": false,
+        "migrationCalls": 3,
+        "migrationMs": 1226.23,
+        "repeatPageMode": "legacy-scan",
+        "repeatPages": [
+          {
+            "ms": 399.28,
+            "rssDelta": 118784
+          },
+          {
+            "ms": 453.01,
+            "rssDelta": 6885376
+          },
+          {
+            "ms": 418.09,
+            "rssDelta": 585728
+          }
+        ],
+        "seededIndexedPages": [
+          {
+            "ms": 63.24,
+            "rssDelta": 139264
+          },
+          {
+            "ms": 63.37,
+            "rssDelta": -176128
+          },
+          {
+            "ms": 60.81,
+            "rssDelta": 315392
+          }
+        ],
+        "cancellationMs": 1.78,
+        "search": {
+          "ms": 379.58,
+          "peakRssIncrease": 229376,
+          "results": 1,
+          "scannedSequenceSlots": 0
+        }
+      },
+      {
+        "sessions": 5000,
+        "firstPageMs": 1819.69,
+        "firstPageComplete": true,
+        "indexComplete": false,
+        "migrationCalls": 3,
+        "migrationMs": 5565.34,
+        "repeatPageMode": "legacy-scan",
+        "repeatPages": [
+          {
+            "ms": 1881.99,
+            "rssDelta": 2105344
+          },
+          {
+            "ms": 2066.99,
+            "rssDelta": 532480
+          },
+          {
+            "ms": 2585.49,
+            "rssDelta": -401408
+          }
+        ],
+        "seededIndexedPages": [
+          {
+            "ms": 117.39,
+            "rssDelta": 372736
+          },
+          {
+            "ms": 107.05,
+            "rssDelta": 901120
+          },
+          {
+            "ms": 110.63,
+            "rssDelta": 729088
+          }
+        ],
+        "cancellationMs": 2.67,
+        "search": {
+          "ms": 1947,
+          "peakRssIncrease": 1507328,
+          "results": 1,
+          "scannedSequenceSlots": 0
+        }
+      }
+    ]
+  }
+}
