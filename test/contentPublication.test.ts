@@ -5,6 +5,20 @@ import * as path from 'path';
 import { HistoryStore } from '../src/core/store';
 
 describe('content publication validation',()=>{
+ it('cancels snapshot validation and publication when policy changes',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-publish-cancel-'));
+  const store=new HistoryStore(root,'workspace');
+  try{
+   await store.acquireWriterLease();
+   const session=await store.startSession(),hash=await store.storeContent('snapshot content');
+   for(const [sequence,limit] of [[1,4],[2,6]] as const){
+    let checks=0;
+    await assert.rejects(store.snapshot(session.id,sequence,{'a.ts':hash},false,[],false,()=>++checks<limit),/Snapshot publication cancelled/);
+    await assert.rejects(fs.access(path.join(root,`snapshot-${session.id}-${sequence}.json`)),{code:'ENOENT'});
+   }
+   assert.strictEqual((await fs.readdir(root)).some(name=>name.endsWith('.tmp')),false);
+  }finally{await store.releaseWriterLease();await fs.rm(root,{recursive:true,force:true});}
+ });
  it('rehashes on each publication even when file timestamps are unchanged',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-publish-'));
   const store=new HistoryStore(root,'workspace'),nativeFs=require('fs/promises') as typeof fs,open=nativeFs.open;

@@ -2,6 +2,10 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+Commit `10aea71` added verified-endpoint checkpoints and revisioned preview tracking. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50200219415) passed Linux and audit. Windows validation is still running.
+
+Current changes add named bookmarks for visible historical file events, including closed sessions. The host rejects excluded paths in a full snapshot and rechecks workspace policy before publication. The Windows source-host test passed current and older sessions, mismatched IDs, excluded paths and policy changes during the prompt. Build, focused tests, lint and type checks passed. Documentation now describes bounded relative TypeScript inheritance accurately. Push after review and check hosted validation.
+
 Commit `6996ac6` added opt-in configuration transition checkpoints. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50197889961) passed Linux and audit but failed Windows in the intermittent preview identity test. VS Code global-state updates can replace the cached state with an older value. Preview tracking now uses a revisioned local file with short cross-window locks and conditional updates, importing the legacy value on first access. The bounded marker reader and directory identity are checked before cleanup. Pathname-based recursive deletion remains a documented limitation.
 
 The current changes also add opt-in checkpoints at exact linked passing verification endpoints. Tests cover sequence-aware activity tracking, concurrent preview updates, aliases and migration. Focused tests, build, lint, type checking and Windows VS Code source-host lifecycle passed. Push the reviewed changes and check hosted Windows, Linux and audit.

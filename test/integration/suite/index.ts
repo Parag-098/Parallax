@@ -559,6 +559,53 @@ async function exerciseAutomaticConfigurationCheckpoints(root:vscode.Uri,storage
   assert.strictEqual(await document.save(),true);
   await waitFor(async()=>(await recordedEvents(storage)).some(event=>event.path===dependencyPath&&event.contentHash===hashContent(saved)),'saved dependency capture');
   assert.strictEqual((await checkpoints()).length,before+3,'repeated transitions are coalesced');
+  const target=(await recordedEvents(storage)).find(event=>event.path===dependencyPath&&event.contentHash===hashContent(saved));
+  assert.ok(target?.id&&target.sessionId&&target.sequence,'the bookmark fixture has a recorded event');
+  const inputDescriptor=Object.getOwnPropertyDescriptor(vscode.window,'showInputBox');
+  try{
+   Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=> 'Checkpoint fixture'});
+   await vscode.commands.executeCommand('_parallax.testBookmarkHistoricalEvent',{type:'bookmark-event',sessionId:target.sessionId,eventId:target.id,sequence:target.sequence});
+  }finally{if(inputDescriptor)Object.defineProperty(vscode.window,'showInputBox',inputDescriptor);else Reflect.deleteProperty(vscode.window,'showInputBox');}
+  const bookmark=(await history.checkpointsPage(1000)).items.find(item=>item.name==='Bookmark: Checkpoint fixture'&&item.sessionId===target.sessionId);
+  assert.ok(bookmark,'the historical point is saved as a checkpoint');
+  assert.strictEqual(bookmark.sequence,target.sequence,'the bookmark retains the selected event sequence');
+  const originalPatterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);
+  const warningDescriptor=Object.getOwnPropertyDescriptor(vscode.window,'showWarningMessage'),warnings:string[]=[];
+  try{
+   Object.defineProperty(vscode.window,'showWarningMessage',{configurable:true,value:async(message:string)=>{warnings.push(message);return undefined;}});
+   Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=> 'Excluded fixture'});
+   await updateWorkspaceSetting('excludePatterns',[...originalPatterns,`**/${folder}/tsconfig.json`]);
+   await vscode.commands.executeCommand('_parallax.testBookmarkHistoricalEvent',{type:'bookmark-event',sessionId:target.sessionId,eventId:target.id,sequence:target.sequence});
+   assert.ok(warnings.some(message=>message.includes('Current exclusions')),'a full snapshot containing an excluded path is refused');
+   assert.strictEqual((await history.checkpointsPage(1000)).items.some(item=>item.name==='Bookmark: Excluded fixture'),false);
+   await vscode.commands.executeCommand('_parallax.testBookmarkHistoricalEvent',{type:'bookmark-event',sessionId:target.sessionId,eventId:'wrong-event',sequence:target.sequence});
+   assert.ok(warnings.some(message=>message.includes('selected file event is unavailable')),'a mismatched event identity is rejected');
+   await updateWorkspaceSetting('excludePatterns',originalPatterns);
+   Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=>{
+    await updateWorkspaceSetting('excludePatterns',[...originalPatterns,`**/${dependencyPath}`]);return 'Changed policy fixture';
+   }});
+   await vscode.commands.executeCommand('_parallax.testBookmarkHistoricalEvent',{type:'bookmark-event',sessionId:target.sessionId,eventId:target.id,sequence:target.sequence});
+   assert.strictEqual((await history.checkpointsPage(1000)).items.some(item=>item.name==='Bookmark: Changed policy fixture'),false,'a policy change during the prompt cancels bookmarking');
+  }finally{
+   await updateWorkspaceSetting('excludePatterns',originalPatterns);
+   if(inputDescriptor)Object.defineProperty(vscode.window,'showInputBox',inputDescriptor);else Reflect.deleteProperty(vscode.window,'showInputBox');
+   if(warningDescriptor)Object.defineProperty(vscode.window,'showWarningMessage',warningDescriptor);else Reflect.deleteProperty(vscode.window,'showWarningMessage');
+  }
+  const old=(await recordedEvents(storage)).find(event=>event.path==='lkw-modified.ts'&&event.kind==='create'&&event.id&&event.sessionId!==target.sessionId&&event.sequence!==undefined&&event.sequence>=3&&event.sequence<=5000);
+  assert.ok(old?.id&&old.sessionId&&old.sequence,'an earlier session has a visible file event');
+  const oldEvents=(await recordedEvents(storage)).filter(event=>event.sessionId===old.sessionId);
+  try{
+   Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=> 'Earlier session fixture'});
+   await vscode.commands.executeCommand('_parallax.testFocusHistorySession',old.sessionId,old.sequence);
+   await vscode.commands.executeCommand('_parallax.testBookmarkHistoricalEvent',{type:'bookmark-event',sessionId:old.sessionId,eventId:old.id,sequence:old.sequence});
+   const earlier=(await history.checkpointsPage(1000)).items.find(item=>item.name==='Bookmark: Earlier session fixture'&&item.sessionId===old.sessionId);
+   assert.ok(earlier,'an older session can be bookmarked');
+   assert.strictEqual(earlier.sequence,old.sequence);
+   assert.deepStrictEqual((await recordedEvents(storage)).filter(event=>event.sessionId===old.sessionId),oldEvents,'bookmarking a closed session does not append events');
+  }finally{
+   await vscode.commands.executeCommand('_parallax.testFocusHistorySession',target.sessionId,target.sequence);
+   if(inputDescriptor)Object.defineProperty(vscode.window,'showInputBox',inputDescriptor);else Reflect.deleteProperty(vscode.window,'showInputBox');
+  }
  }finally{
   await updateGlobalSetting(setting,previous);
   await vscode.workspace.fs.delete(directory,{recursive:true}).then(()=>undefined,()=>undefined);

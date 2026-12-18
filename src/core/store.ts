@@ -90,7 +90,14 @@ export class HistoryStore {
   }
  })();try{await this.schemaTask;}catch(error){this.schemaTask=undefined;throw error;}}
  private assertWritable():void { if(this.readOnly)throw new Error('History store is read only'); }
- private async atomic(file: string, data: string): Promise<void> { this.assertWritable();await this.assertCompleteImport();const temp = `${file}.${randomUUID()}.tmp`; await fs.writeFile(temp, data, { encoding: 'utf8', flag: 'wx' }); await fs.rename(temp, file); }
+ private async atomic(file: string, data: string, canPublish?:()=>boolean): Promise<void> {
+  this.assertWritable();await this.assertCompleteImport();
+  if(canPublish&&!canPublish())throw new Error('Snapshot publication cancelled');
+  const temp=`${file}.${randomUUID()}.tmp`;
+  await fs.writeFile(temp,data,{encoding:'utf8',flag:'wx'});
+  try{if(canPublish&&!canPublish())throw new Error('Snapshot publication cancelled');await fs.rename(temp,file);}
+  catch(error){await fs.unlink(temp).catch(()=>undefined);throw error;}
+ }
  private async readBoundedJson(file:string,maxBytes=64*1024):Promise<unknown>{const before=await fs.lstat(file);if(!before.isFile()||before.isSymbolicLink()||before.size>maxBytes)throw new Error('History metadata record is not a bounded regular file');const flags=fsConstants.O_RDONLY|(process.platform!=='win32'&&typeof fsConstants.O_NOFOLLOW==='number'?fsConstants.O_NOFOLLOW:0),handle=await fs.open(file,flags);try{const info=await handle.stat();if(!info.isFile()||info.size>maxBytes)throw new Error('History metadata record is not a bounded regular file');const bytes=Buffer.alloc(info.size);let offset=0;while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw new Error('History metadata changed during read');offset+=read.bytesRead;}const extra=Buffer.alloc(1),tail=await handle.read(extra,0,1,bytes.length);if(tail.bytesRead)throw new Error('History metadata grew beyond its read bound');return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}finally{await handle.close();}}
  private async readSnapshotJson(file:string,maxBytes:number,onBytesRead:(size:number)=>void):Promise<unknown>{
   const before=await fs.lstat(file);
@@ -490,7 +497,9 @@ export class HistoryStore {
  /** Validate references while the same writer lease excludes content collection.
   * A bounded cache is local to this publication only. Files are rehashed for
   * every later publication because filesystem timestamps can have low resolution. */
- private async validatePublishedContent(hashes:Iterable<string>):Promise<void>{
+ private async validatePublishedContent(hashes:Iterable<string>,canContinue?:()=>boolean):Promise<void>{
+  const check=()=>{if(canContinue&&!canContinue())throw new Error('Snapshot publication cancelled');};
+  check();
   if(!this.lease)throw new Error('A recorder writer lease is required');
   const iterator=hashes[Symbol.iterator](),first=iterator.next();
   if(first.done)return;
@@ -504,6 +513,7 @@ export class HistoryStore {
    sameStableStorageIdentity(a,b)&&a.size===b.size&&a.mtimeNs===b.mtimeNs&&a.ctimeNs===b.ctimeNs;
   const validatedContent=new Map<string,{dev:bigint;ino:bigint;size:bigint;mtimeNs:bigint;ctimeNs:bigint}>();
   for(let next:IteratorResult<string>=first;!next.done;next=iterator.next()){
+   check();
    const hash=next.value;
    if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))throw new Error('Invalid content reference');
    const file=path.join(directory,hash);
@@ -517,11 +527,13 @@ export class HistoryStore {
    if(before.size<0n||before.size>maxPublishedBlobBytes)throw new Error('Content reference exceeds the publication size limit');
    const handle=await fs.open(file,fsConstants.O_RDONLY|(process.platform==='win32'?0:fsConstants.O_NOFOLLOW??0));
    try{
+    check();
     const opened=await handle.stat({bigint:true});
     if(!opened.isFile()||opened.nlink!==1n||!sameStamp(opened,before))throw new Error('Content reference changed during validation');
     const digest=createHash('sha256'),decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
     const buffer=Buffer.alloc(64*1024);let offset=0;
     while(offset<Number(opened.size)){
+     check();
      const read=await handle.read(buffer,0,Math.min(buffer.length,Number(opened.size)-offset),offset);
      if(!read.bytesRead)throw new Error('Content reference changed during validation');
      const chunk=buffer.subarray(0,read.bytesRead);decoder.decode(chunk,{stream:true});digest.update(chunk);offset+=read.bytesRead;
@@ -723,19 +735,19 @@ export class HistoryStore {
    return{complete:position>=stat.size};
   }catch{return{complete:false};}finally{await handle.close();}
  }
- async snapshot(sessionId:string,sequence:number,files:Record<string,string>,inventoryComplete=false,omittedPaths:string[]=[],omissionsTruncated=false):Promise<void>{
+ async snapshot(sessionId:string,sequence:number,files:Record<string,string>,inventoryComplete=false,omittedPaths:string[]=[],omissionsTruncated=false,canPublish?:()=>boolean):Promise<void>{
   return this.serialize(async()=>{await this.assertRecorderOwnership();
-   await this.snapshotInternal(sessionId,sequence,files,inventoryComplete,omittedPaths,omissionsTruncated);});
+   await this.snapshotInternal(sessionId,sequence,files,inventoryComplete,omittedPaths,omissionsTruncated,canPublish);});
  }
- private async snapshotInternal(sessionId: string, sequence: number, files: Record<string,string>,inventoryComplete=false,omittedPaths:string[]=[],omissionsTruncated=false): Promise<void> {
+ private async snapshotInternal(sessionId: string, sequence: number, files: Record<string,string>,inventoryComplete=false,omittedPaths:string[]=[],omissionsTruncated=false,canPublish?:()=>boolean): Promise<void> {
   if(!/^[\w-]{1,128}$/.test(sessionId)||!Number.isSafeInteger(sequence)||sequence<0||!files||typeof files!=='object'||Array.isArray(files)||Object.entries(files).some(([file,hash])=>!validRelativePath(file)||typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))||!Array.isArray(omittedPaths)||omittedPaths.length>500||omittedPaths.some(file=>!validRelativePath(file))||typeof inventoryComplete!=='boolean'||typeof omissionsTruncated!=='boolean')throw new Error('Invalid snapshot target or content reference');
   const name=`snapshot-${sessionId}-${sequence}.json`,prefix=`snapshot-${sessionId}-`;
   const sorted=Object.fromEntries(Object.entries(files).sort(([a],[b])=>a.localeCompare(b))),omissions=[...new Set(omittedPaths)].sort();
   const value:Snapshot={schemaVersion:1,sessionId,sequence,timestamp:Date.now(),files:sorted,...(inventoryComplete?{inventoryComplete:true}:{}),...(omissions.length?{omittedPaths:omissions}:{}),...(omissionsTruncated?{omissionsTruncated:true}:{}),fingerprint:snapshotHash(sorted,inventoryComplete,omissions,omissionsTruncated)};
   const serialized=JSON.stringify(value);if(Buffer.byteLength(serialized,'utf8')>maxSnapshotBytes)throw new Error('Snapshot exceeds the 256 MiB storage compatibility bound');
-  await this.validatePublishedContent(snapshotContentHashes(sorted));
+  await this.validatePublishedContent(snapshotContentHashes(sorted),canPublish);
   await this.assertRecorderOwnership();
-  await this.atomic(path.join(this.root,name),serialized);
+  await this.atomic(path.join(this.root,name),serialized,canPublish);
 
   const recent:{name:string;sequence:number}[]=[],snapshotDirectory=await fs.opendir(this.root);
   try{

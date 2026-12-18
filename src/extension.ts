@@ -194,6 +194,14 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testRefreshCodexHookControl',async()=>{await refreshAgentHookControl(context);return{directory:agentHookControlDirectory};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeLkwWorkspaceIdentity',(changed:unknown)=>{if(typeof changed!=='boolean')throw new Error('Invalid Last Known Working State workspace identity test value');testLkwWorkspaceIdentityChanged=changed;}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testTrackedLkwPreviewRoot',async()=>trackedLastKnownWorkingStatePreview((await readLkwPreviewState(context)).value)?.root));
+ if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testBookmarkHistoricalEvent',async(message:unknown)=>{
+  if(!isWebviewMessage(message)||message.type!=='bookmark-event')throw new Error('Invalid bookmark request');
+  await bookmarkHistoricalEvent(String(message.sessionId),String(message.eventId),Number(message.sequence));
+ }));
+ if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testFocusHistorySession',async(sessionId:unknown,sequence:unknown)=>{
+  if(typeof sessionId!=='string'||typeof sequence!=='number')throw new Error('Invalid test history target');
+  await provider?.focusSearchResult(sessionId,sequence,false);
+ }));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeRestoreExclusionsDuringPlanning',(historyPath:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096)throw new Error('Invalid restore exclusion test path');assertSafeRestorePath(historyPath);testRestoreExclusionChangePath=historyPath;}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testQueueFileNotification',async(historyPath:unknown,kind:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||!(kind==='create'||kind==='modify'||kind==='delete'))throw new Error('Invalid test file notification');await workspaceTransitions.drain();const location=historyLocation(historyPath);if(!location)throw new Error('Test file notification path is outside the current workspace');const relativePath=location.relative.replace(/\\/g,'/'),segments=relativePath.split('/');if(!relativePath||segments.some(part=>!part||part==='.'||part==='..'))throw new Error('Invalid test file notification path');const uri=vscode.Uri.joinPath(location.folder.uri,...segments);if(relative(uri)!==historyPath)throw new Error('Test file notification path is not canonical');queueFile(uri,kind);await flushPending();}),vscode.commands.registerCommand('_parallax.testGitTransition',async(repository:unknown,kind:unknown)=>{if(typeof repository!=='string'||repository.length===0||repository.length>4096||repository.includes('\0')||!path.isAbsolute(repository)||!(kind==='git-commit'||kind==='git-checkout'||kind==='git-head'))throw new Error('Invalid test Git transition');await workspaceTransitions.drain();await schedule(()=>recordGitTransition({repository,kind,previousCommit:'git-probe-previous-commit',commit:'git-probe-commit',previousRef:'git-probe-previous-ref',ref:'git-probe-ref'}));}));
   if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testFailNextRecordAppend',(historyPath:unknown,contentHash:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||typeof contentHash!=='string'||!/^[a-f0-9]{64}$/.test(contentHash))throw new Error('Invalid test record append failure target');const location=historyLocation(historyPath);if(!location||location.relative.replace(/\\/g,'/')!==historyPath)throw new Error('Test record append failure path is not canonical');testNextRecordAppendFailure={path:historyPath,contentHash};}));
@@ -541,6 +549,41 @@ const checkpointSuggestionClaims=new CheckpointSuggestionClaims();
 const checkpointActivity=new CheckpointActivityTracker();
 const checkpointTransitionClaims=new CheckpointTransitionClaims();
 class CheckpointTimelineError extends Error {}
+/** Save a named checkpoint for an authenticated historical file event. */
+async function bookmarkHistoricalEvent(sessionId:string,eventId:string,sequence:number):Promise<void>{
+ const history=store,active=session;
+ if(!history||!active||!recording||stopping||workspaceTransitioning){void vscode.window.showWarningMessage('Start recording before bookmarking a historical point.');return;}
+ const policy=historicalAccessPolicy();
+ const current=()=>!shuttingDown&&!deactivated&&recording&&!stopping&&!workspaceTransitioning&&store===history&&
+  session?.id===active.id&&(viewedSessionId??session?.id)===sessionId&&historicalAccessMatches(policy);
+ try{
+  const source=await history.getSession(sessionId);
+  const event=(await history.eventsBetween(sessionId,sequence-1,sequence,1))[0];
+  if(!source||!event||event.id!==eventId||event.sequence!==sequence||!event.path||
+   !['create','modify','save','delete','rename'].includes(event.kind))throw new Error('The selected file event is unavailable.');
+  const visible=await visibleHistoricalEventIds(history,sessionId,[event],policy.patterns,policy.rootPrefixes,()=>!current());
+  if(!visible.has(eventId)||!current())throw new Error('The selected event is excluded or no longer available.');
+  const validName=(value:string)=>!!value.trim()&&value.trim().length<=100&&!/[\x00-\x1f\x7f]/.test(value)&&!containsLikelySecret(value);
+  const name=await vscode.window.showInputBox({title:'Bookmark historical point',prompt:`Name the checkpoint for event #${sequence}.`,validateInput:value=>
+   validName(value)?undefined:'Enter a short name without credentials or control characters.'});
+  if(!name||!current())return;
+  if(!validName(name))throw new Error('Invalid bookmark name.');
+  await flushPending();
+  await schedule(async()=>{
+   if(!current())throw new Error('The workspace or recording session changed.');
+   await writeSnapshot(sessionId,sequence,{visible:createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes),current});
+   if(!current())throw new Error('The workspace or recording session changed.');
+   const checkpoint=await history.checkpoint(sessionId,`Bookmark: ${name.trim()}`,sequence);
+   if(sessionId===active.id){
+    checkpointActivity.checkpoint(sequence);
+    try{await record({kind:'checkpoint',name:checkpoint.name,metadata:{checkpointId:checkpoint.id}});}
+    catch(error){throw new CheckpointTimelineError(`Checkpoint ${checkpoint.id} was saved, but its timeline event failed: ${String(error)}`);}
+   }
+  });
+  await provider?.refresh().catch(error=>console.warn('Parallax could not refresh the bookmark list',error));
+  if(current())void vscode.window.showInformationMessage('Historical point bookmarked.');
+ }catch(error){if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`Could not bookmark the historical point: ${String(error)}`);}
+}
 /** Save the linked verification endpoint, even if later events have arrived. */
 async function checkpointVerifiedEndpoint(history:HistoryStore,sessionId:string,sequence:number,name:string,workspaceId:string,cancelled:()=>boolean):Promise<void>{
  const current=()=>!cancelled()&&!shuttingDown&&!deactivated&&!stopping&&!workspaceTransitioning&&!isolatedPreviewWorkspace&&recording&&
@@ -2552,15 +2595,17 @@ async function record(input:HistoryEventInput,backupOnly=false):Promise<void>{
    if(!shuttingDown&&!deactivated)void vscode.window.showWarningMessage(`The observed change was recorded, but its automatic checkpoint failed: ${String(error)}`);}
  }
 }
-async function writeSnapshot(sessionId:string,sequence:number):Promise<void>{
+async function writeSnapshot(sessionId:string,sequence:number,access?:{visible:(path:string)=>boolean;current:()=>boolean}):Promise<void>{
  if(!store)throw new Error('History storage is unavailable');
  let baseline:Snapshot|undefined;for await(const candidate of store.snapshotCandidates(sessionId,sequence)){baseline=candidate;break;}const start=baseline?.sequence??0;
  const remaining=await store.eventsBetween(sessionId,start,sequence);let expected=start+1;
  for(const event of remaining){if(event.sequence!==expected++)throw new Error(`Cannot snapshot incomplete history at sequence ${expected-1}`);}
  const newest=(await store.eventPage(sessionId,Number.MAX_SAFE_INTEGER,1))[0];if(sequence>Math.max(start,newest?.sequence??0))throw new Error(`Cannot snapshot beyond available history at sequence ${sequence}`);
  const files=Object.fromEntries(replayContentReferences(remaining,sequence,baseline?.files,start));
+ if(access&&(!access.current()||Object.keys(files).some(file=>!access.visible(file))))
+  throw new Error('Current exclusions or workspace changes prevent creating a full checkpoint at this point.');
  // snapshot() verifies each referenced blob under its writer lease.
- await store.snapshot(sessionId,sequence,files,baseline?.inventoryComplete===true,baseline?.omittedPaths,baseline?.omissionsTruncated);
+ await store.snapshot(sessionId,sequence,files,baseline?.inventoryComplete===true,baseline?.omittedPaths,baseline?.omissionsTruncated,access?.current);
 }
 async function createSnapshot():Promise<void>{if(workspaceTransitioning||isolatedPreviewWorkspace||!recording||!store||!session)return;const snapshotSession=session.id,sequence=seq;await writeSnapshot(snapshotSession,sequence);if(session?.id===snapshotSession)await record({kind:'snapshot'});}
 
@@ -2833,6 +2878,9 @@ class TimelineProvider implements vscode.WebviewViewProvider {
  private async message(m:unknown):Promise<void>{
   if(!isWebviewMessage(m))return;
   const value=m,type=value.type;
+  if(type==='bookmark-event'&&typeof value.sessionId==='string'&&typeof value.eventId==='string'&&typeof value.sequence==='number'){
+   await bookmarkHistoricalEvent(value.sessionId,value.eventId,value.sequence);return;
+  }
   if(type==='refresh'){await this.sendHistory();return;}
   if(type==='load-workspace-tools'&&typeof value.sessionId==='string'&&typeof value.requestId==='number'){
    await this.loadWorkspaceTools(value.sessionId,value.requestId);return;

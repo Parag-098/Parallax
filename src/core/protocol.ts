@@ -42,6 +42,8 @@ export function isWebviewMessage(value:unknown):value is Record<string,unknown>{
   /^[a-f0-9]{64}$/.test(message.fingerprint)&&typeof message.changeId==='string'&&/^[a-f0-9]{64}$/.test(message.changeId);
  if(type==='load-older')return Number.isSafeInteger(message.beforeSequence)&&Number(message.beforeSequence)>=1&&validSessionId(message.sessionId);
  if(type==='recording')return typeof message.enabled==='boolean';
+ if(type==='bookmark-event')return validSessionId(message.sessionId)&&typeof message.eventId==='string'&&
+  /^[\w-]{1,128}$/.test(message.eventId)&&Number.isSafeInteger(message.sequence)&&Number(message.sequence)>=3&&Number(message.sequence)<=5000;
  if(type==='open-session')return typeof message.sessionId==='string'&&message.sessionId.length>0&&message.sessionId.length<=128;
  if(type==='open-checkpoint')return typeof message.checkpointId==='string'&&message.checkpointId.length>0&&message.checkpointId.length<=128&&Number.isSafeInteger(message.requestId)&&Number(message.requestId)>=1;
  if(type==='load-checkpoint-files')return typeof message.checkpointId==='string'&&message.checkpointId.length>0&&message.checkpointId.length<=128&&Number.isSafeInteger(message.requestId)&&Number(message.requestId)>=1&&Number.isSafeInteger(message.offset)&&Number(message.offset)>=0&&isSnapshotKey(message.snapshotKey);

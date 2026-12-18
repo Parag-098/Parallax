@@ -1,7 +1,14 @@
 import * as assert from 'assert';
+import { isWebviewMessage } from '../src/core/protocol';
 import { CheckpointActivityTracker, checkpointTransitions, checkpointTriggerEnabled, CheckpointSuggestionClaims, CheckpointTransitionClaims, verifiedCheckpointSuggestion } from '../src/core/checkpointSuggestions';
 
 describe('verified checkpoint suggestions',()=>{
+  it('validates bounded historical bookmark requests',()=>{
+    const request={type:'bookmark-event',sessionId:'session',eventId:'event',sequence:3};
+    assert.equal(isWebviewMessage(request),true);
+    for(const invalid of [{sequence:2},{sequence:5001},{eventId:'../event'},{sessionId:''}])
+      assert.equal(isWebviewMessage({...request,...invalid}),false);
+  });
   it('requires valid explicit triggers and coalesces interval activity',()=>{
     assert.equal(checkpointTriggerEnabled([], 'interval'),false);
     assert.equal(checkpointTriggerEnabled(['interval','unknown'],'interval'),false);
