@@ -1,12 +1,12 @@
 # Active checkpoint · 2026-12-18
 
-The assignment remains active on `main`. The unrelated untracked `square-image.jpg` belongs to the user and must be preserved.
+The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
-The preceding pushed commit `dac98b2546ea8c41f61fcc0ea4b9936355c966fe` added bounded generic-report lock retries. Hosted [run 50183215411](https://github.com/Parag-098/Parallax/actions/runs/50183215411) passed Linux and dependency audit. Windows failed on a fixture capture timeout. The fixture now queues its notification explicitly.
+Commit `3face649966d16da563d172b0fa1efc11a937933` added anchored restore and journal safety. Its hosted [run 50187611059](https://github.com/Parag-098/Parallax/actions/runs/50187611059) passed Linux and dependency audit. Windows failed a Last Known Working State follow-up copy assertion. The failure log did not identify the missing action. Test diagnostics now capture the warnings and information messages.
 
-Current changes add anchored Linux and Windows NTFS restore operations, journaled single-file and selective recovery, recovery exclusion guards, and durable journal publication. The independent review approved the integrated source. Focused Windows tests passed 29, and the focused Linux suite passed 116. Build, lint and type checks passed. The local VSIX in `artifacts/final-acceptance/anchored-restore-20261218` has SHA-256 `f5c06a722d86eb2d7274c92a90944fff88d8bac291db0d1c70c784831ca24324`. Inspection matched 203 runtime files and found no forbidden entries or packaged credential matches. The Windows source-host suite and installed-VSIX check passed after bounding temporary-profile cleanup.
+Current changes move full-workspace reference reconstruction to a cancellable read-only worker. Review found that a newer incomplete snapshot could supersede an older complete inventory. Restore now replays from a complete anchor and returns that anchor's omission metadata. Verification links use the same complete-anchor rule. Independent review approved the fix. Focused Windows and WSL tests passed, including incomplete-anchor and cancellation regressions. Build, lint and type checks passed.
 
-Before completion, push the verified changes, inspect the exact commit's Windows, Linux and audit workflow results, and update the release evidence. Preserve unexpected restore artifacts and the existing journal schema. See ADR 0009 for filesystem limitations.
+The inspected local VSIX in `artifacts/final-acceptance/workspace-reference-20261218` has SHA-256 `d758a6083f40d7dec40a3b1c6a66fc825795ccc936e73e1c1a0eaac60b3535d4`. Inspection matched 206 runtime files with no forbidden entries or packaged credential matches. Windows source-host and installed-VSIX verification passed. Push the reviewed changes, then inspect the exact commit's hosted Windows, Linux and audit results.
 
 ## Previous checkpoint
 

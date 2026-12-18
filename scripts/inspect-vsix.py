@@ -33,7 +33,9 @@ def main():
                 'out/core/historicalTsProject.js', 'out/core/causalArchivePlan.js', 'out/core/manualTaskMaintenance.js',
                 'out/core/windowsMaintenanceNative.js', 'out/core/windowsMaintenanceNativeSource.js',
                 'out/core/restoreLinuxAnchored.js', 'out/core/windowsWorkspaceRestore.js',
-                'out/core/windowsWorkspaceRestoreSource.js', 'out/core/windowsWorkspaceRestorePool.js')
+                'out/core/windowsWorkspaceRestoreSource.js', 'out/core/windowsWorkspaceRestorePool.js',
+                'out/core/workspaceReferenceProtocol.js', 'out/core/workspaceReferenceReader.js',
+                'out/core/workspaceReferenceWorker.js')
     with ZipFile(args.vsix) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or archive.testzip() is not None:

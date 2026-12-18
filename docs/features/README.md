@@ -16,6 +16,7 @@ Statuses below reflect the repository implementation as currently verified.
 | Specification | Status | Purpose |
 |---|---|---|
 | [Causal pytest experiments](causal-pytest.md) | Partial | Bounded single-node pytest execution in the Linux provider. |
+| [Workspace reconstruction responsiveness](workspace-reconstruction-responsiveness.md) | Implemented | Cancellable local worker for full-workspace restore references. |
 | [Portable causal reports](causal-report-archives.md) | Partial | Explicitly selected reports with verified endpoint and file or hunk plan links. |
 | [Copilot CLI boundaries](copilot-cli-boundaries.md) | Partial | Opt-in session hooks with fixture coverage and unverified real delivery. |
 | [Cursor session boundaries](cursor-session-hooks.md) | Partial | Opt-in local session hooks with unverified provider delivery. |

@@ -1,0 +1,20 @@
+# Workspace reconstruction responsiveness
+
+## Scope
+
+Full-workspace restore previews require a complete inventory and historical file references. Read and validate the inventory and replay events in a local read-only worker. Return bounded references and omission metadata to the extension host. The host still applies current exclusions and verifies content before previewing it.
+
+## Acceptance
+
+- Preserve the existing snapshot, event ordering, path validation and content hash contracts.
+- Refuse a restore preview when no complete inventory exists or history is incomplete.
+- Replay from a complete anchor even when a newer incomplete snapshot exists. Associate omission metadata with the anchor actually used.
+- Bound results to 100,000 paths and 16 MiB of UTF-8 path data. Limit the worker to one request and 120 seconds, with cancellation on workspace or exclusion changes.
+- Stop the worker on cancellation, shutdown or failure. A failed read changes no workspace files or history.
+- Compare worker results with existing reconstruction fixtures and test cancellation, incomplete inventory and invalid paths.
+
+## Privacy and limits
+
+The worker runs locally and returns hashes and paths without source text. The existing 256 MiB snapshot and 100,000-event read bounds still apply. The preview checks current workspace identity and exclusions before displaying or applying results. Large histories exceeding these bounds require a narrower workflow.
+
+Verification endpoint links also require a reconstructable complete anchor. Legacy or pruned histories without one can retain fingerprint-only verification results.

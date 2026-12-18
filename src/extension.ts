@@ -16,6 +16,7 @@ import { containsLikelySecret } from './core/secretDetection';
 import { isExcluded, isExcludedDirectory, isRestorePathExcluded, visibleRename } from './core/excludes';
 import { reconstructWorkspaceAt, replayContentReferences } from './core/reconstruct';
 import { HistoricalFileReader } from './core/historicalFileReader';
+import { WorkspaceReferenceReader } from './core/workspaceReferenceReader';
 import { createHistoricalPathVisibility, isHistoricalPathVisible } from './core/historicalPathAccess';
 import { asGitApi, GitAwareness, type GitTransition } from './core/git';
 import { compareText } from './core/diff';
@@ -106,6 +107,7 @@ const activeVerificationTasks=new Set<Promise<void>>();
 const activeExperimentCancellations=new Set<vscode.CancellationTokenSource>();
 const activeExperimentTasks=new Set<Promise<void>>();
 const historicalFileReader=new HistoricalFileReader();
+const workspaceReferenceReader=new WorkspaceReferenceReader();
 let recoveringRestore=false;const promptedRestoreTransactions=new Set<string>();
 let testNextRecordAppendFailure:{path:string;contentHash:string}|undefined;
 let testLkwWorkspaceIdentityChanged=false;let testRestoreExclusionChangePath:string|undefined;
@@ -126,7 +128,7 @@ function assertRestoreContentsPassSecretDetection(...contents:(string|undefined)
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
  context.subscriptions.push({dispose:disposeWindowsWorkspaceRestores});
  activeContext=context;
- context.subscriptions.push(historicalFileReader);
+ context.subscriptions.push(historicalFileReader,workspaceReferenceReader);
  context.subscriptions.push(
   vscode.commands.registerCommand('parallax.addDevelopmentNote',()=>addDevelopmentNote()),
   vscode.commands.registerCommand('parallax.showDevelopmentNotes',()=>showDevelopmentNotes()),
@@ -2304,7 +2306,7 @@ async function compareLinkedVerificationPaths(history:VerificationStore,state:La
  if(roots.length!==1||!state.run.sessionId||!state.run.after?.complete||state.run.after.omitted!==0||state.run.after.files>5000)return;
  const links=await history.historyLinks(state.run.runId),link=links.find(item=>item.phase==='after');if(!link||link.rootCount!==1||link.sessionId!==state.run.sessionId||link.fingerprint!==state.fingerprint)return;
  const activeStore=store,workspaceId=workspaceIdentity(roots);if(!activeStore||activeStore.workspaceId!==workspaceId)return;
- const historical=await reconstructWorkspaceAt(activeStore,link.sessionId,link.sequence,{validateRestorePaths:true,shouldReadContent:()=>false,maxFiles:5000,maxSnapshotBytes:8*1024*1024});
+ const historical=await reconstructWorkspaceAt(activeStore,link.sessionId,link.sequence,{validateRestorePaths:true,shouldReadContent:()=>false,maxFiles:5000,maxSnapshotBytes:8*1024*1024,requireCompleteInventory:true});
  if(historical.size!==state.run.after.files||canonicalManifestFingerprint(Object.fromEntries(historical))!==state.fingerprint)return;
  const eligible:Record<string,string>={};let excludedPaths=0;for(const [relativePath,hash]of historical){if(isRestorePathExcluded(relativePath,patterns)){excludedPaths++;continue;}eligible[relativePath]=hash;}
  return{diff:compareVerificationManifestPaths(eligible,currentFiles),excludedPaths,sessionId:link.sessionId,sequence:link.sequence};
@@ -2339,7 +2341,7 @@ async function captureVerificationEndpoint(context:vscode.ExtensionContext,roots
  if(beforeFailures.length||afterFailures.length||!state.complete||!recording||!store||!session||session.id!==captured.sessionId||session.workspaceId!==workspaceId||workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId||!eventSequencer||eventSequencer.sequence!==seq)return{state};
  const activeStore=store,activeSession=session,sequence=seq,patterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);
  try{
-  const references=await reconstructWorkspaceAt(activeStore,activeSession.id,sequence,{validateRestorePaths:true,shouldReadContent:()=>false}),visible=Object.fromEntries([...references].filter(([relativePath])=>!isRestorePathExcluded(relativePath,patterns)));
+  const references=await reconstructWorkspaceAt(activeStore,activeSession.id,sequence,{validateRestorePaths:true,shouldReadContent:()=>false,requireCompleteInventory:true}),visible=Object.fromEntries([...references].filter(([relativePath])=>!isRestorePathExcluded(relativePath,patterns)));
   if(canonicalManifestFingerprint(visible)!==state.fingerprint)return{state};
   if(store!==activeStore||session?.id!==activeSession.id||!recording||eventSequencer?.sequence!==sequence)return{state};
   let recoveryMatched=false;
@@ -2423,7 +2425,7 @@ async function beginSession():Promise<void>{
  }
 }
 async function shutdown():Promise<void>{
-  shuttingDown=true;historicalFileReader.dispose();if(agentHookControlTimer)clearInterval(agentHookControlTimer);if(agentActivityRefreshTimer)clearInterval(agentActivityRefreshTimer);clearPendingDiagnosticActivity();const failures:unknown[]=[];try{if(activeContext)await refreshAgentHookControl(activeContext);}catch(error){failures.push(error);}
+  shuttingDown=true;historicalFileReader.dispose();workspaceReferenceReader.dispose();if(agentHookControlTimer)clearInterval(agentHookControlTimer);if(agentActivityRefreshTimer)clearInterval(agentActivityRefreshTimer);clearPendingDiagnosticActivity();const failures:unknown[]=[];try{if(activeContext)await refreshAgentHookControl(activeContext);}catch(error){failures.push(error);}
  try{await diagnosticActivityQueue.drain();}catch(error){failures.push(error);}
  for(const resource of taskActivitySubscriptions.splice(0).reverse())try{resource.dispose();}catch(error){failures.push(error);}
  for(const cancellation of activeVerificationCancellations)try{cancellation.cancel();}catch(error){failures.push(error);}
@@ -3043,8 +3045,11 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   const activeStore=store,activeSession=session,journalStore=restoreJournalStore,restoreContext:RestoreExecutionContext={historyStore:activeStore,session:activeSession,journalStore,generation:workspaceGeneration,rootSignature:workspaceRootSignature(vscode.workspace.workspaceFolders??[])},isContextCurrent=():boolean=>!deactivated&&!shuttingDown&&recording&&restoreExecutionContextMatches(restoreContext,{historyStore:store,session,journalStore:restoreJournalStore,generation:workspaceGeneration,rootSignature:workspaceRootSignature(vscode.workspace.workspaceFolders??[])});
   if(!activeStore||!activeSession||!journalStore||!isContextCurrent())throw new Error('Start recording before restoring so current files can be preserved.');
   for(const event of events){if(event.path)assertSafeRestorePath(event.path);if(event.oldPath)assertSafeRestorePath(event.oldPath);}
-  const targetSession=targetSessionOverride??viewedSessionId??activeSession.id,patterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);let baseline:Snapshot|undefined;for await(const candidate of activeStore.snapshotCandidates(targetSession,sequence)){if(!isContextCurrent())throw new Error('Workspace roots changed while preparing the restore preview.');if(candidate.inventoryComplete===true){baseline=candidate;break;}}if(!baseline)throw new Error('Full-workspace restore requires a valid complete inventory snapshot at or before this point.');const refs=await reconstructWorkspaceAt(activeStore,targetSession,sequence,{validateRestorePaths:true,shouldReadContent:historyPath=>{const location=historyLocation(historyPath);return !!location&&location.folder.uri.scheme==='file'&&!isRestorePathExcluded(location.relative,patterns);}});if(!isContextCurrent())throw new Error('Workspace roots changed while preparing the restore preview.');const paths=new Set<string>([...refs.keys(),...events.flatMap(e=>[e.path,e.oldPath].filter((p):p is string=>!!p))]);
-  const groups=new Map<string,{root:string;folderUri:string;entries:WorkspaceRestoreEntry[];historyPaths:string[];current:(string|undefined)[]}>(),previews:string[]=[],omitted:string[]=[...(baseline.omittedPaths??[])];if(baseline.omissionsTruncated)omitted.push('Additional unsupported or unsafe paths were omitted from this preview.');
+  const targetSession=targetSessionOverride??viewedSessionId??activeSession.id,patterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);
+  const baseline=await workspaceReferenceReader.read(activeStore,targetSession,sequence,()=>!isContextCurrent()||!verificationExclusionsMatch(patterns)),refs=new Map(baseline.entries);
+  if(!isContextCurrent())throw new Error('Workspace roots changed while preparing the restore preview.');if(!verificationExclusionsMatch(patterns))throw new Error('Exclusion settings changed while preparing the restore preview. No preview was opened.');
+  const paths=new Set<string>([...refs.keys(),...events.flatMap(e=>[e.path,e.oldPath].filter((p):p is string=>!!p))]);
+  const groups=new Map<string,{root:string;folderUri:string;entries:WorkspaceRestoreEntry[];historyPaths:string[];current:(string|undefined)[]}>(),previews:string[]=[],omitted:string[]=[...baseline.omittedPaths];if(baseline.omissionsTruncated)omitted.push('Additional unsupported or unsafe paths were omitted from this preview.');
   for(const historyPath of [...paths].sort()){
    if(!isContextCurrent())throw new Error('Workspace roots changed while preparing the restore preview.');if(!verificationExclusionsMatch(patterns))throw new Error('Exclusion settings changed while preparing the restore preview. No preview was opened.');
    const location=historyLocation(historyPath);if(!location||location.folder.uri.scheme!=='file'){omitted.push(historyPath);continue;}const {folder,relative:rel}=location;if(isRestorePathExcluded(rel,patterns)){omitted.push(`${historyPath} (excluded)`);continue;}

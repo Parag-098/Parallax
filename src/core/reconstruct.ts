@@ -91,18 +91,20 @@ export async function reconstructWorkspaceReferences(store:HistoryStore,events:H
  throw lastError instanceof Error?lastError:new Error('Workspace reconstruction failed');
 }
 
-export interface WorkspaceReconstructionOptions { validateRestorePaths?:boolean; shouldReadContent?:(path:string)=>boolean; maxFiles?:number; maxSnapshotBytes?:number; maxEvents?:number; }
+export interface WorkspaceReconstructionOptions { validateRestorePaths?:boolean; shouldReadContent?:(path:string)=>boolean; maxFiles?:number; maxSnapshotBytes?:number; maxEvents?:number; requireCompleteInventory?:boolean; onAnchor?:(snapshot:Snapshot)=>void; }
 class UnsafeWorkspaceRestorePathError extends Error { constructor(message:string){super(message);this.name='UnsafeWorkspaceRestorePathError';} }
 function validateWorkspaceRestorePath(relativePath:string):void{try{assertSafeRestorePath(relativePath);}catch(error){throw new UnsafeWorkspaceRestorePathError(error instanceof Error?error.message:'Unsafe restore path');}}
 export async function reconstructWorkspaceAt(store:HistoryStore,sessionId:string,target:number,options:WorkspaceReconstructionOptions={}):Promise<Map<string,string>>{
  if(!Number.isSafeInteger(target)||target<0||options.maxFiles!==undefined&&(!Number.isSafeInteger(options.maxFiles)||options.maxFiles<1)||options.maxSnapshotBytes!==undefined&&(!Number.isSafeInteger(options.maxSnapshotBytes)||options.maxSnapshotBytes<1||options.maxSnapshotBytes>256*1024*1024))throw new Error('Invalid historical reconstruction target or bound');let lastError:unknown;
  for await(const snapshot of snapshotAnchors(store,sessionId,target,options.maxSnapshotBytes,options.maxFiles))try{
+  if(options.requireCompleteInventory&&snapshot?.inventoryComplete!==true)continue;
  const start=snapshot?.sequence??0,tail=await store.eventsBetween(sessionId,start,target,options.maxEvents);let expected=start+1;const state=new Map<string,string>(Object.entries(snapshot?.files??{}));
   for(const [name,hash]of state){if(options.validateRestorePaths)validateWorkspaceRestorePath(name);else if(name.startsWith('/')||name.includes('\\')||name.split('/').some(p=>p==='..'))throw new Error('Unsafe or invalid path in snapshot');if(!/^[a-f0-9]{64}$/.test(hash))throw new Error('Unsafe or invalid path in snapshot');}
   if(!snapshot){const first=await store.firstEvent(sessionId);if(first&&first.sequence!==1)throw new Error('History before retained events is unavailable');}
   for(const event of tail){if(event.sequence!==expected++)throw new Error(`Incomplete event history at sequence ${expected-1}`);if(options.validateRestorePaths){if(event.path)validateWorkspaceRestorePath(event.path);if(event.oldPath)validateWorkspaceRestorePath(event.oldPath);}if(event.kind==='rename'&&event.path&&event.oldPath){const hash=state.get(event.oldPath);if(hash){state.delete(event.oldPath);state.set(event.path,hash);}continue;}if(!event.path)continue;if(event.kind==='delete')state.delete(event.path);else if(event.contentHash){state.set(event.path,event.contentHash);if(options.maxFiles!==undefined&&state.size>options.maxFiles)throw new Error(`Historical workspace exceeds the ${options.maxFiles}-file reconstruction limit`);}}
   if(expected<=target)throw new Error(`Incomplete event history at sequence ${expected}`);
-  for(const [file,hash] of state)if(options.shouldReadContent?.(file)!==false)await readHistoricalContent(store,hash,`Could not reconstruct workspace file ${file} in session ${sessionId} at sequence ${target}`);return state;
+  for(const [file,hash] of state)if(options.shouldReadContent?.(file)!==false)await readHistoricalContent(store,hash,`Could not reconstruct workspace file ${file} in session ${sessionId} at sequence ${target}`);
+  if(snapshot)options.onAnchor?.(snapshot);return state;
  }catch(error){if(error instanceof UnsafeWorkspaceRestorePathError)throw error;lastError=error;}
- throw lastError instanceof Error?lastError:new Error('Workspace reconstruction failed');
+ throw lastError instanceof Error?lastError:new Error(options.requireCompleteInventory?'Full-workspace restore requires a valid complete inventory snapshot at or before this point.':'Workspace reconstruction failed');
 }

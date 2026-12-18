@@ -286,6 +286,8 @@ Treat all messages as untrusted. Validate message type, required fields, identif
 
 The compiled React webview uses a shared CSS token layer backed by VS Code theme variables, a paginated chronological event list, session/checkpoint navigation, replay controls, event details, and line-aligned historical comparisons. Search results are handed to the host, which sends a session-scoped `history-focus` message containing a bounded event page and exact sequence target. Historical contents open through a `parallax-history` text-document provider; the custom URI is read-only and uses the file suffix for VS Code language services. The webview's inline code panel remains a read-only monospace preview. Its layout collapses to stacked panes in narrow widths, honors reduced motion, and includes high-contrast borders/focus indicators. Browser-DOM tests exercise the production bundle and message actions. Session-scoped request validation and response guards reject stale pages/content/comparisons after a session switch; checkpoint responses also carry a per-selection token. Workspace reconfiguration refreshes the open provider after initialization. Theme/width appearance has not been manually screenshot-reviewed in this environment.
 
+Full-workspace restore obtains historical references through a cancellable, read-only local worker. The host validates the bounded response, checks current exclusions and verifies eligible content before displaying the preview. See [workspace reconstruction responsiveness](docs/features/workspace-reconstruction-responsiveness.md) for limits.
+
 ## 11. Persistence and recovery
 
 The documented history location is VS Code-managed local extension storage. The precise subdirectory and serialization layout must be verified in source.
