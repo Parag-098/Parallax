@@ -4,7 +4,7 @@ import { constants as fsConstants } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { spawnSync } from 'child_process';
 import { HistoryStore } from '../../../src/core/store';
 import { materializeVerificationEndpoint } from '../../../src/core/causalRewind';
@@ -20,6 +20,9 @@ import { reconstructAt, reconstructWorkspaceAt } from '../../../src/core/reconst
 import { containsLikelySecret } from '../../../src/core/secretDetection';
 import { TemporalSymbolParser } from '../../../src/core/temporalSymbolParser';
 import { DevelopmentMemoryStore } from '../../../src/core/developmentMemory';
+import { CausalResultStore } from '../../../src/core/causalResults';
+import { createFileCausalChangePlan } from '../../../src/core/causalChangePlan';
+import type { RegressionInvestigation } from '../../../src/core/regressionInvestigation';
 
 /** Seed only the isolated integration store for journal-recovery fixtures. */
 async function writeFixtureContent(storage:string,text:string):Promise<string>{
@@ -71,7 +74,11 @@ async function exerciseSemanticWitnessNavigation(root:vscode.Uri,storage:string)
  await waitFor(async()=>{after=(await recordedEvents(storage)).find(e=>e.kind==='rename'&&e.oldPath===consumer&&e.path===moved);return !!after?.sequence;},'semantic consumer rename');
  assert.ok(before?.sessionId&&before.sequence&&after?.sessionId===before.sessionId&&after.sequence);
  const sequences=[before.sequence,after!.sequence!];let input=0;
- const descriptors=['showInputBox','createQuickPick'].map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ const descriptors=['showInputBox','createQuickPick','showTextDocument'].map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ const showDocument=vscode.window.showTextDocument.bind(vscode.window);let shown:vscode.TextEditor|undefined;
+ Object.defineProperty(vscode.window,'showTextDocument',{configurable:true,value:async(document:vscode.TextDocument,options?:vscode.TextDocumentShowOptions)=>{
+  shown=await showDocument(document,options);return shown;
+ }});
  Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=>String(sequences[input++])});
  Object.defineProperty(vscode.window,'createQuickPick',{configurable:true,value:()=>{
   let accept=()=>undefined;
@@ -85,14 +92,57 @@ async function exerciseSemanticWitnessNavigation(root:vscode.Uri,storage:string)
  }});
  try{
   await vscode.commands.executeCommand('parallax.semanticSymbolHistory');
-  const document=vscode.window.activeTextEditor?.document;
+  const document=shown?.document;
   assert.equal(document?.uri.scheme,'parallax-history');
   assert.equal(document?.getText(),use,'the moved import witness opens its recorded text');
   assert.ok(document?.uri.query.includes(moved),'the selected endpoint opens the moved consumer path');
-  assert.equal(vscode.window.activeTextEditor?.selection.active.line,1,'the editor selects the recorded import line');
+  assert.equal(shown?.selection.active.line,1,'the editor selects the recorded import line');
   assert.equal(await fs.readFile(vscode.Uri.joinPath(root,moved).fsPath,'utf8'),use);
  }finally{
   for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}
+ }
+}
+
+async function exerciseCausalMemoryNavigation(storage:string):Promise<void>{
+ const workspaceId=path.basename(storage),history=new HistoryStore(storage,workspaceId);
+ const sessionId=(await history.sessionsPage(100)).items[0]?.id;assert.ok(sessionId);
+ const reports=new CausalResultStore(storage,workspaceId),memory=new DevelopmentMemoryStore(storage,workspaceId);
+ const fingerprint=hashContent('host causal note');
+ const investigation={fingerprint,sessionId,passingRunId:randomUUID(),failingRunId:randomUUID(),
+  changes:[{id:hashContent('host change'),path:'semantic-host-core.ts',kind:'modified'}]} as unknown as RegressionInvestigation;
+ await reports.add(investigation,{status:'inconclusive',units:[],observations:[],cleanup:'complete'},createFileCausalChangePlan(investigation));
+ const report=(await reports.list()).reports.find(item=>item.fingerprint===fingerprint)!;assert.ok(report);
+ const descriptors=['showQuickPick','createQuickPick','showInputBox','showInformationMessage','showTextDocument'].map(key=>
+  [key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ const showDocument=vscode.window.showTextDocument.bind(vscode.window);let shown:vscode.TextEditor|undefined;
+ Object.defineProperty(vscode.window,'showTextDocument',{configurable:true,value:async(document:vscode.TextDocument,options?:vscode.TextDocumentShowOptions)=>{
+  shown=await showDocument(document,options);return shown;
+ }});
+ Object.defineProperty(vscode.window,'showQuickPick',{configurable:true,value:async(items:unknown[])=>{
+  if(items.includes('experiment'))return 'experiment';
+  if(items.includes('Causal experiment report'))return 'Causal experiment report';
+  if(items.includes('Open evidence'))return 'Open evidence';
+  return items.find(item=>typeof item==='object'&&item!==null&&(item as {reportId?:string}).reportId===report.id);
+ }});
+ Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async(options:{title?:string})=>
+  options.title==='Add Development Note'?'Host causal evidence note':options.title==='Search Development Memory'?'':undefined});
+ Object.defineProperty(vscode.window,'showInformationMessage',{configurable:true,value:async()=>undefined});
+ Object.defineProperty(vscode.window,'createQuickPick',{configurable:true,value:()=>{
+  let accept=()=>undefined;
+  return {items:[] as {label:string}[],get activeItems(){return this.items.filter(item=>item.label==='Host causal evidence note');},
+   onDidHide:()=>({dispose:()=>undefined}),onDidAccept:(callback:()=>undefined)=>{accept=callback;return {dispose:()=>undefined};},
+   show:()=>queueMicrotask(accept),dispose:()=>undefined};
+ }});
+ try{
+  await vscode.commands.executeCommand('parallax.addDevelopmentNote');
+  const note=(await memory.list()).notes.find(item=>item.text==='Host causal evidence note');assert.ok(note);
+  assert.deepEqual(note.evidence,{kind:'causal',reportId:report.id});
+  await vscode.commands.executeCommand('parallax.showDevelopmentNotes');
+  assert.ok(shown?.document.getText().includes(fingerprint),'the linked report opens as evidence');
+  await memory.remove(note.id);
+ }finally{
+  for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}
+  await reports.remove(report.id).catch(()=>undefined);
  }
 }
 
@@ -775,6 +825,7 @@ export async function run():Promise<void>{
  console.log('Parallax host phase: file capture verified');
  await markHostPhase('file-capture-verified');
  await exerciseStructuredDecision(initialStorage);
+ await exerciseCausalMemoryNavigation(initialStorage);await markHostPhase('causal-memory-navigation-verified');
    await exerciseDelayedDeleteAfterRecreate(root,initialStorage);await markHostPhase('delayed-delete-recreate-verified');
    await exerciseReorderedFileNotifications(root,initialStorage);await markHostPhase('reordered-file-notifications-verified');
    await exerciseDeleteStateAcrossSessions(root,initialStorage);await markHostPhase('delete-session-boundary-verified');

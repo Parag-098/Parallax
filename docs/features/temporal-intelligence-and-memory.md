@@ -164,3 +164,5 @@ Historical TypeScript project membership supports up to eight recorded `tsconfig
 Named-only configurations without a canonical `tsconfig.json` leave project membership unavailable. Identifier recovery supports inherited configurations for a single project that accounts for all recorded TypeScript sources. Multi-project inherited recovery remains unavailable.
 
 Dependency graphs and impact references also resolve inherited aliases when one canonical project includes every recorded TypeScript source as a root, with at most 75 files and 1 MiB of source text. JavaScript sources, multiple projects and unresolved membership retain the conservative fallback.
+
+Development notes can also link saved causal experiment reports. See [causal-linked notes](memory-causal-evidence.md) for validation, archive behavior and limitations.

@@ -2,7 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 import { hashContent } from './content';
 import { DevelopmentMemoryStore, MemoryEvidence, validateMemoryDraft } from './developmentMemory';
-import { createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys } from './developmentMemoryEvidence';
+import { createMemoryCausalResolver, createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys } from './developmentMemoryEvidence';
 import type { InspectionConfig } from './localInspection';
 import { HistoryStore } from './store';
 import { VerificationStore } from './verification';
@@ -15,6 +15,7 @@ export async function manageMemory(config: InspectionConfig, action: 'add'|'remo
   const history = new HistoryStore(config.directory, config.workspaceId, true);
   const resolveEvidence = async (evidence: MemoryEvidence): Promise<boolean> => {
     if (evidence.kind === 'task') return createMemoryTaskResolver(history)(evidence);
+    if (evidence.kind === 'causal') return createMemoryCausalResolver(history,config.patterns,config.rootPrefixes)(evidence);
     if (evidence.kind === 'event') {
       const keys = await visibleMemoryEventKeys(history, [evidence], config.patterns, config.rootPrefixes);
       return keys.has(memoryEventKey(evidence));

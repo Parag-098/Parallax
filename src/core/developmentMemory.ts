@@ -9,12 +9,13 @@ import { isHistoricalPathVisible } from './historicalPathAccess';
 export type MemoryEvidence=
   |{kind:'event';sessionId:string;sequence:number;eventId:string;file?:{path:string;contentHash:string};checkpointId?:string}
   |{kind:'verification';runId:string}
+  |{kind:'causal';reportId:string}
   |{kind:'task';runId:string;sessionId:string};
 export const MEMORY_CATEGORIES=['note','decision','architecture','attempt','reverted','configuration','failure','task','issue','checkpoint','experiment'] as const;
 export type MemoryCategory=typeof MEMORY_CATEGORIES[number];
 export interface DecisionDetails { rationale:string; alternatives:string; consequences:string; }
 export interface DevelopmentMemoryNote {
-  schemaVersion:1|2|3|4|5;id:string;workspaceId:string;createdAt:number;text:string;evidence:MemoryEvidence;category?:MemoryCategory;decision?:DecisionDetails;
+  schemaVersion:1|2|3|4|5|6;id:string;workspaceId:string;createdAt:number;text:string;evidence:MemoryEvidence;category?:MemoryCategory;decision?:DecisionDetails;
 }
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const ID=/^[\w-]{1,128}$/;
@@ -22,8 +23,8 @@ const MAX_NOTES=500,MAX_BYTES=16*1024;
 const delay=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function validEvidence(value:unknown):value is MemoryEvidence{
   if(!value||typeof value!=='object')return false;
-  const e=value as Partial<{kind:string;sessionId:string;sequence:number;eventId:string;runId:string;file:{path:string;contentHash:string};checkpointId:string}>;
-  const allowed=e.kind==='event'?['kind','sessionId','sequence','eventId','file','checkpointId']:e.kind==='task'?['kind','runId','sessionId']:['kind','runId'];
+  const e=value as Partial<{kind:string;sessionId:string;sequence:number;eventId:string;runId:string;reportId:string;file:{path:string;contentHash:string};checkpointId:string}>;
+  const allowed=e.kind==='event'?['kind','sessionId','sequence','eventId','file','checkpointId']:e.kind==='task'?['kind','runId','sessionId']:e.kind==='causal'?['kind','reportId']:['kind','runId'];
   if(Object.keys(value).some(key=>!allowed.includes(key)))return false;
   if(e.file!==undefined&&(!e.file||typeof e.file!=='object'||Array.isArray(e.file)||
    Object.keys(e.file).some(key=>!['path','contentHash'].includes(key))||typeof e.file.path!=='string'||
@@ -33,20 +34,22 @@ function validEvidence(value:unknown):value is MemoryEvidence{
   return e.kind==='event'&&typeof e.sessionId==='string'&&ID.test(e.sessionId)&&Number.isSafeInteger(e.sequence)&&
     Number(e.sequence)>=0&&Number(e.sequence)<Number.MAX_SAFE_INTEGER&&typeof e.eventId==='string'&&ID.test(e.eventId)||
     e.kind==='verification'&&typeof e.runId==='string'&&ID.test(e.runId)||
+    e.kind==='causal'&&typeof e.reportId==='string'&&UUID.test(e.reportId)||
     e.kind==='task'&&typeof e.runId==='string'&&UUID.test(e.runId)&&typeof e.sessionId==='string'&&UUID.test(e.sessionId);
 }
 function validateNote(value:unknown,workspaceId:string,id:string):DevelopmentMemoryNote{
   if(!value||typeof value!=='object')throw new Error('Invalid memory note');
   const n=value as DevelopmentMemoryNote;
   if(Object.keys(n).some(key=>!['schemaVersion','id','workspaceId','createdAt','text','evidence','category','decision'].includes(key)))throw new Error('Invalid memory note');
-  if((n.schemaVersion!==1&&n.schemaVersion!==2&&n.schemaVersion!==3&&n.schemaVersion!==4&&n.schemaVersion!==5)||
-    (n.schemaVersion===1?n.category!==undefined:n.schemaVersion===4||n.schemaVersion===5?n.category!==undefined&&!MEMORY_CATEGORIES.includes(n.category):!MEMORY_CATEGORIES.includes(n.category!))||n.id!==id||n.workspaceId!==workspaceId||!UUID.test(id)||
+  if((n.schemaVersion!==1&&n.schemaVersion!==2&&n.schemaVersion!==3&&n.schemaVersion!==4&&n.schemaVersion!==5&&n.schemaVersion!==6)||
+    (n.schemaVersion===1?n.category!==undefined:n.schemaVersion>=4?n.category!==undefined&&!MEMORY_CATEGORIES.includes(n.category):!MEMORY_CATEGORIES.includes(n.category!))||n.id!==id||n.workspaceId!==workspaceId||!UUID.test(id)||
     !Number.isSafeInteger(n.createdAt)||n.createdAt<0||typeof n.text!=='string'||!n.text.trim()||
     n.text.length>1000||containsLikelySecret(n.text)||!validEvidence(n.evidence))throw new Error('Invalid memory note');
   const enriched=n.evidence.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined);
   if(enriched!==(n.schemaVersion===4))throw new Error('Invalid memory evidence version');
   if((n.evidence.kind==='task')!==(n.schemaVersion===5))throw new Error('Invalid task evidence version');
-  if(n.schemaVersion===3||((n.schemaVersion===4||n.schemaVersion===5)&&n.decision!==undefined)){
+  if((n.evidence.kind==='causal')!==(n.schemaVersion===6))throw new Error('Invalid causal evidence version');
+  if(n.schemaVersion===3||(n.schemaVersion>=4&&n.decision!==undefined)){
    const d=n.decision;
    if(n.category!=='decision'||!d||typeof d!=='object'||Array.isArray(d)||
     Object.keys(d).some(key=>!['rationale','alternatives','consequences'].includes(key))||
@@ -181,8 +184,8 @@ export function validateMemoryDraft(workspaceId:string,value:unknown):{
   ...(draft.decision?{decision:draft.decision}:{})};
 }
 
-function memorySchemaVersion(evidence:MemoryEvidence,category?:MemoryCategory,decision?:DecisionDetails):1|2|3|4|5{
- return evidence?.kind==='task'?5:evidence?.kind==='event'&&(evidence.file!==undefined||evidence.checkpointId!==undefined)?4:decision?3:category?2:1;
+function memorySchemaVersion(evidence:MemoryEvidence,category?:MemoryCategory,decision?:DecisionDetails):1|2|3|4|5|6{
+ return evidence?.kind==='causal'?6:evidence?.kind==='task'?5:evidence?.kind==='event'&&(evidence.file!==undefined||evidence.checkpointId!==undefined)?4:decision?3:category?2:1;
 }
 
 /** Literal, case-insensitive search over user-authored notes. Evidence must still be resolved by the caller. */

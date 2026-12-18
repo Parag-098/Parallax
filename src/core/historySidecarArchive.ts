@@ -8,7 +8,7 @@ import type { HistoryStore } from './store';
 import { InspectionConfig } from './localInspection';
 import { containsLikelySecret } from './secretDetection';
 import { checkpointMatchesEvent } from './checkpointEvidence';
-import { memoryEventKindEligible } from './developmentMemoryEvidence';
+import { memoryEventKindEligible, visibleMemoryCausalReport } from './developmentMemoryEvidence';
 import { canonicalManifestFingerprint, summarizeVerificationEntries, validateVerificationEntry, validateVerificationHistoryLink, VerificationEntry,
  VerificationHistoryLink, VerificationStore } from './verification';
 import { sameVerificationFileIdentity, validateVerificationEvidence, VerificationEvidence } from './verificationEvidence';
@@ -116,7 +116,7 @@ function validateNote(value:unknown,workspaceId:string):asserts value is Develop
  if(typeof n.id!=='string'||!UUID.test(n.id)||n.workspaceId!==workspaceId||!Number.isSafeInteger(n.createdAt)||n.createdAt<0||
   n.category!==undefined&&!MEMORY_CATEGORIES.includes(n.category)||n.decision!==undefined&&!object(n.decision)||
   typeof n.text!=='string'||privateText(n.text)||n.decision&&Object.values(n.decision).some(v=>typeof v!=='string'||privateText(v))||
-  n.schemaVersion!==(n.evidence?.kind==='task'?5:n.evidence?.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined)?4:n.decision?3:n.category?2:1)||Buffer.byteLength(JSON.stringify(n),'utf8')>16*1024)
+  n.schemaVersion!==(n.evidence?.kind==='causal'?6:n.evidence?.kind==='task'?5:n.evidence?.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined)?4:n.decision?3:n.category?2:1)||Buffer.byteLength(JSON.stringify(n),'utf8')>16*1024)
   throw new Error('Invalid or private archived memory');
  const draft=validateMemoryDraft(workspaceId,{text:n.text,evidence:n.evidence,...(n.category?{category:n.category}:{}),...(n.decision?{decision:n.decision}:{})});
  if(draft.text!==n.text)throw new Error('Noncanonical archived memory');
@@ -175,6 +175,7 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
   }
  }
  if((value.schemaVersion===3||value.schemaVersion===4)&&value.verification===null)throw new Error('Selected sidecars require verification history');
+ const causalIds=new Set<string>();
  if(value.schemaVersion===4){
   if(!Array.isArray(value.causal)||value.causal.length>32||Buffer.byteLength(JSON.stringify(value.causal),'utf8')>MAX_CAUSAL)
    throw new Error('Causal sidecar exceeds its limit');
@@ -185,6 +186,7 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
    const report=validateStoredCausalResult(item,workspaceId,item.id);
    if(seen.has(report.id)||!causalLinked(report,runs,links,sessions,history.archive.contents,policy,budget))throw new Error('Duplicate or unlinked private causal report');
    seen.add(report.id);
+   if(visibleMemoryCausalReport(report,policy.patterns,policy.rootPrefixes))causalIds.add(report.id);
   }
  }
  const ids=new Set<string>();
@@ -193,7 +195,8 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
   for(const note of value.memory){
    validateNote(note,workspaceId);
    if(ids.has(note.id)||!(note.evidence.kind==='event'?memoryEventMatches(note.evidence):
-    note.evidence.kind==='verification'&&runs.has(note.evidence.runId)))throw new Error('Duplicate or unlinked memory');
+    note.evidence.kind==='verification'?runs.has(note.evidence.runId):
+    note.evidence.kind==='causal'&&causalIds.has(note.evidence.reportId)))throw new Error('Duplicate or unlinked memory');
    ids.add(note.id);
   }
  }
@@ -252,20 +255,6 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
    verification.evidence=evidence.filter(e=>keep.has(e.runId)&&completed.has(e.runId));
   }
  }
- if(selection.memory){
-  const listed=await new DevelopmentMemoryStore(config.directory,config.workspaceId).list();
-  const runIds=new Set(verification?.entries.filter(e=>e.kind==='started').map(e=>e.runId)??[]);
-  memory=[];
-  for(const note of listed.notes){
-   check();
-   try{
-    validateNote(note,config.workspaceId);
-    const e=note.evidence,linked=e.kind==='event'?matchesMemory(e):e.kind==='verification'&&runIds.has(e.runId);
-    if(linked)memory.push(note);else omitted.memory++;
-   }catch{omitted.memory++;}
-  }
-  omitted.memory+=listed.unavailable;
- }
  if(selection.causal&&verification){
   const listed=await new CausalResultStore(config.directory,config.workspaceId).list();
   const runs=new Map(summarizeVerificationEntries(verification.entries).map(run=>[run.runId,run]));
@@ -276,6 +265,22 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
    if(!causalLinked(report,runs,verification.links,sessions,archive.contents,config,budget)||size+bytes>MAX_CAUSAL){omitted.causal++;continue;}
    causal.push(report);size+=bytes;
   }
+ }
+ if(selection.memory){
+  const listed=await new DevelopmentMemoryStore(config.directory,config.workspaceId).list();
+  const runIds=new Set(verification?.entries.filter(e=>e.kind==='started').map(e=>e.runId)??[]);
+  const causalIds=new Set(causal?.filter(report=>visibleMemoryCausalReport(report,config.patterns,config.rootPrefixes)).map(report=>report.id)??[]);
+  memory=[];
+  for(const note of listed.notes){
+   check();
+   try{
+    validateNote(note,config.workspaceId);
+    const e=note.evidence,linked=e.kind==='event'?matchesMemory(e):
+     e.kind==='verification'?runIds.has(e.runId):e.kind==='causal'&&causalIds.has(e.reportId);
+    if(linked)memory.push(note);else omitted.memory++;
+   }catch{omitted.memory++;}
+  }
+  omitted.memory+=listed.unavailable;
  }
  check();
  const envelope:Envelope={schemaVersion:selection.causal?4:selection.verificationEvidence?3:2,kind:'parallax-history-sidecars',

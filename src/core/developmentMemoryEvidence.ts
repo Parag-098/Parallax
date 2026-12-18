@@ -7,6 +7,28 @@ import { checkpointMatchesEvent } from './checkpointEvidence';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { TaskActivityStore, TaskActivitySummary } from './taskActivity';
+import { CausalResultStore, StoredCausalResult } from './causalResults';
+import { createHistoricalPathVisibility } from './historicalPathAccess';
+
+/** A report needs a visible path plan before it can be linked to a note. */
+export function visibleMemoryCausalReport(report:StoredCausalResult,patterns:string[],prefixes:readonly string[]):boolean{
+ const visible=createHistoricalPathVisibility(patterns,prefixes);
+ return !!report.unitPlan&&report.unitPlan.units.every(unit=>visible(unit.path)&&
+  !containsLikelySecret(unit.path)&&!containsLikelySecret(unit.label));
+}
+
+/** Resolve causal references against validated reports in the current workspace. */
+export function createMemoryCausalResolver(store:HistoryStore,patterns:string[],prefixes:readonly string[],cache=false){
+ const reports=new CausalResultStore(store.storageDirectory,store.workspaceId);
+ const pending=new Map<string,Promise<boolean>>();
+ return async(e:Extract<MemoryEvidence,{kind:'causal'}>):Promise<boolean>=>{
+  const read=()=>reports.get(e.reportId).then(report=>!!report&&visibleMemoryCausalReport(report,patterns,prefixes)).catch(()=>false);
+  if(!cache||!pending.has(e.reportId)&&pending.size>=32)return read();
+  let result=pending.get(e.reportId);
+  if(!result){result=read();pending.set(e.reportId,result);}
+  return result;
+ };
+}
 
 /** Read bounded task metadata only from this workspace's regular sidecar. */
 export async function workspaceMemoryTaskRuns(store:HistoryStore):Promise<TaskActivitySummary[]>{

@@ -150,6 +150,7 @@ describe('opt-in history sidecar archives',()=>{
   const result={status:'inconclusive' as const,units:[],observations:[],cleanup:'complete' as const};
   const filePlan=createFileCausalChangePlan(investigation);
   await causal.add(investigation,result,filePlan);
+  await causal.add(investigation,result);
   await causal.add({...investigation,failingRunId:otherFailed},result,filePlan);
   const hunks=await deriveCausalHunks(investigation.changes[0]!,'initial\n','changed\n');
   const hunkPlan={...filePlan,mode:'hunk' as const,units:hunks,
@@ -161,12 +162,30 @@ describe('opt-in history sidecar archives',()=>{
    fingerprint:hashContent(JSON.stringify([1,'hunk',filePlan.investigationFingerprint,forgedUnits]))});
   const privateInvestigation={...investigation,changes:[{...investigation.changes[0]!,path:'Private/hidden.ts'}]};
   await causal.add(privateInvestigation,result,createFileCausalChangePlan(privateInvestigation));
+  const report=(await causal.list()).reports.find(row=>row.failingRunId===failed&&row.unitPlan?.fingerprint===filePlan.fingerprint)!;
+  const legacy=(await causal.list()).reports.find(row=>row.schemaVersion===1)!;
+  assert.ok(report);
+  assert.ok(legacy);
+  const note=await new DevelopmentMemoryStore(source,workspaceId).add('Review causal evidence',
+   {kind:'causal',reportId:report.id},async()=>true,'experiment');
+  assert.equal(note.schemaVersion,6);
+  const legacyNote=await new DevelopmentMemoryStore(source,workspaceId).add('Legacy report reference',
+   {kind:'causal',reportId:legacy.id},async()=>true,'experiment');
   config.patterns=['private/**'];
   const old=await prepareHistorySidecarArchive(config,{verification:true,memory:false});
   assert.equal(old.summary.schemaVersion,2);assert.equal(old.summary.causal,undefined);
   await assert.rejects(prepareHistorySidecarArchive(config,{verification:false,memory:true,causal:true}),/Select/);
-  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:false,causal:true,verificationEvidence:true});
-  assert.equal(prepared.summary.schemaVersion,4);assert.equal(prepared.summary.causal?.length,2);
+  const withoutReports=await prepareHistorySidecarArchive(config,{verification:true,memory:true});
+  assert.ok(!withoutReports.summary.memory?.some(item=>item.id===note.id));
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true,causal:true,verificationEvidence:true});
+  assert.equal(prepared.summary.schemaVersion,4);assert.equal(prepared.summary.causal?.length,3);
+  assert.ok(prepared.summary.memory?.some(item=>item.id===note.id));
+  assert.ok(!prepared.summary.memory?.some(item=>item.id===legacyNote.id));
+  const tampered=JSON.parse(prepared.bytes.toString()) as {memory:{id:string;evidence:{reportId?:string}}[]};
+  tampered.memory.find(item=>item.id===note.id)!.evidence.reportId=randomUUID();
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/unlinked memory/);
+  tampered.memory.find(item=>item.id===note.id)!.evidence.reportId=legacy.id;
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/unlinked memory/);
   assert.equal(prepared.summary.omitted.causal,3);
   const data=JSON.parse(prepared.bytes.toString()) as {causal:{id:string;failingRunId:string;fingerprint:string}[]};
   data.causal.push({...data.causal[0]!});

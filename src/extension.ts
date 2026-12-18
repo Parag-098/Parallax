@@ -58,7 +58,7 @@ import { containsDestructiveMigrationSql, isMigrationSqlCandidate } from './core
 import { TemporalSymbolSearchCancelledError } from './core/temporalSymbolParser';
 import { TemporalSymbolLimit, TemporalSymbolSearchPage, TemporalSymbolSearchResult, searchHistoricalSymbol } from './core/temporalSymbolSearch';
 import { DevelopmentMemoryStore, MemoryEvidence, MEMORY_CATEGORIES, searchMemoryNotes, exportMemoryNotes } from './core/developmentMemory';
-import { createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys, workspaceMemoryTaskRuns } from './core/developmentMemoryEvidence';
+import { createMemoryCausalResolver, createMemoryTaskResolver, memoryEventKey, visibleMemoryCausalReport, visibleMemoryEventKeys, workspaceMemoryTaskRuns } from './core/developmentMemoryEvidence';
 import { CheckpointActivityTracker, CheckpointSuggestionClaims, CheckpointTransitionClaims, CheckpointTrigger, checkpointTransitions, checkpointTriggerEnabled, verifiedCheckpointSuggestion } from './core/checkpointSuggestions';
 import { PreviewTrackingState, PreviewTrackingStore } from './core/previewTrackingStore';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './core/storageIdentity';
@@ -89,7 +89,7 @@ import { EXPERIMENT_WORKSPACE_MARKER, ExperimentWorkspaceManager, isManagedExper
 import { compareExperimentPerformance, parseExperimentPerformanceProfiles } from './core/experimentPerformance';
 import { measureExperimentTextChanges } from './core/experimentMetrics';
 import { listConfigurationHistory } from './core/configurationHistory';
-import { CausalResultStore } from './core/causalResults';
+import { CausalResultStore, StoredCausalResult } from './core/causalResults';
 import { buildCausalChangePlan, CausalChangePlan, createCausalRecoveryTarget } from './core/causalChangePlan';
 import { TerminalActivityStore, TerminalActivityStarted } from './core/terminalActivity';
 import { measureWorkspaceStorage } from './core/workspaceOverview';
@@ -1603,10 +1603,12 @@ async function showTaskActivityHistory(context:vscode.ExtensionContext):Promise<
 function memoryEvidenceResolver(currentStore:HistoryStore,access:ReturnType<typeof historicalAccessPolicy>,cacheVerification=true,prepared?:ReadonlySet<string>){
  let runs:Promise<Awaited<ReturnType<VerificationStore['runs']>>>|undefined;
  const resolveTask=createMemoryTaskResolver(currentStore,cacheVerification);
+ const resolveCausal=createMemoryCausalResolver(currentStore,access.patterns,access.rootPrefixes,cacheVerification);
  return async(evidence:MemoryEvidence):Promise<boolean>=>{
   if(store!==currentStore||!historicalAccessMatches(access))return false;
   try{
    if(evidence.kind==='task')return await resolveTask(evidence)&&store===currentStore&&historicalAccessMatches(access);
+   if(evidence.kind==='causal')return await resolveCausal(evidence)&&store===currentStore&&historicalAccessMatches(access);
    if(evidence.kind==='verification'){
     const read=()=>new VerificationStore(path.join(currentStore.storageDirectory,'verification'),currentStore.workspaceId).runs();
     const found=(await (cacheVerification?(runs??=read()):read())).some(run=>run.runId===evidence.runId);
@@ -1620,6 +1622,7 @@ function memoryEvidenceResolver(currentStore:HistoryStore,access:ReturnType<type
 function memoryEvidenceLabel(evidence:MemoryEvidence):string{
  return evidence.kind==='event'?
   `${evidence.file?evidence.file.path:evidence.checkpointId?'Checkpoint':'Event'} #${evidence.sequence} · ${evidence.sessionId.slice(0,8)}`:
+  evidence.kind==='causal'?`Causal report ${evidence.reportId.slice(0,8)}`:
   `${evidence.kind==='task'?'Task':'Verification'} ${evidence.runId.slice(0,8)}`;
 }
 let historyArchiveBusy=false;
@@ -1875,7 +1878,7 @@ async function addDevelopmentNote():Promise<void>{
   const category=await vscode.window.showQuickPick([...MEMORY_CATEGORIES],{title:'Choose a development memory category'});
   const selectedCategory=MEMORY_CATEGORIES.find(item=>item===category);
   if(!selectedCategory||!current())return;
-  const mode=await vscode.window.showQuickPick(['History event','Historical file version','Checkpoint','Verification run','Observed task run'],{title:'Choose evidence for a development note'});
+  const mode=await vscode.window.showQuickPick(['History event','Historical file version','Checkpoint','Verification run','Observed task run','Causal experiment report'],{title:'Choose evidence for a development note'});
   if(!mode||!current())return;
   let evidence:MemoryEvidence|undefined;
   if(mode==='History event'||mode==='Historical file version'||mode==='Checkpoint'){
@@ -1913,6 +1916,13 @@ async function addDevelopmentNote():Promise<void>{
    if(!current())return;
    const picked=await vscode.window.showQuickPick(runs.map(run=>({label:`${run.taskCategory} · ${run.outcome}`,description:new Date(run.startedAt).toLocaleString(),runId:run.runId})),{title:'Select a completed observed task'});
    if(picked)evidence={kind:'task',sessionId,runId:picked.runId};
+  }else if(mode==='Causal experiment report'){
+   const reports=(await new CausalResultStore(currentStore.storageDirectory,currentStore.workspaceId).list()).reports
+    .filter(report=>(!selectedSessionId||report.sessionId===selectedSessionId)&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes));
+   if(!current())return;
+   const picked=await vscode.window.showQuickPick(reports.map(report=>({label:report.result.status,
+    description:new Date(report.createdAt).toLocaleString(),reportId:report.id})),{title:'Select a saved causal experiment report'});
+   if(picked)evidence={kind:'causal',reportId:picked.reportId};
   }else{
    const runs=await new VerificationStore(path.join(currentStore.storageDirectory,'verification'),currentStore.workspaceId).runs();
    if(!current())return;
@@ -2000,6 +2010,9 @@ async function showDevelopmentNotes():Promise<void>{
     await vscode.commands.executeCommand('parallax.timeline.focus');
     if(!current()||!await memoryEvidenceResolver(currentStore,access,false)(picked.note.evidence)||!current())return;
     await provider?.focusSearchResult(picked.note.evidence.sessionId,picked.note.evidence.sequence,true);
+   }else if(picked.note.evidence.kind==='causal'){
+    const report=await new CausalResultStore(currentStore.storageDirectory,currentStore.workspaceId).get(picked.note.evidence.reportId);
+    if(report&&current()&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes))await showCausalReportDocument(report,current);
    }else if(picked.note.evidence.kind==='task'){
     const evidence=picked.note.evidence,run=(await workspaceMemoryTaskRuns(currentStore)).find(item=>item.runId===evidence.runId&&item.sessionId===evidence.sessionId);
     if(run&&current())await vscode.window.showInformationMessage(`Observed task: ${run.taskCategory} · ${run.outcome}`,{modal:true,
@@ -2245,7 +2258,10 @@ async function showCausalExperimentHistory(context:vscode.ExtensionContext):Prom
    if(confirmed==='Delete report'&&store===history)await results.remove(selected.report.id);
    return;
   }
-  const r=selected.report;
+  await showCausalReportDocument(selected.report,()=>store===history&&!shuttingDown&&!deactivated);
+ }catch(error){if(store===history&&!shuttingDown&&!deactivated)void vscode.window.showWarningMessage('Could not inspect causal reports. '+String(error));}
+}
+async function showCausalReportDocument(r:StoredCausalResult,current:()=>boolean):Promise<void>{
   const content=[
    'Causal experiment evidence','Investigation: '+r.fingerprint,'Session: '+r.sessionId,
    'Passing run: '+r.passingRunId,'Failing run: '+r.failingRunId,'Status: '+r.result.status,
@@ -2256,8 +2272,7 @@ async function showCausalExperimentHistory(context:vscode.ExtensionContext):Prom
    '', 'Results apply to the tested conditions. A saved report cannot authorize recovery.',
   ].join('\n');
   const document=await vscode.workspace.openTextDocument({language:'plaintext',content});
-  if(store===history)await vscode.window.showTextDocument(document,{preview:true});
- }catch(error){if(store===history&&!shuttingDown&&!deactivated)void vscode.window.showWarningMessage('Could not inspect causal reports. '+String(error));}
+  if(current())await vscode.window.showTextDocument(document,{preview:true});
 }
 
 async function showConfigurationHistory():Promise<void>{

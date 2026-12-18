@@ -84,6 +84,13 @@ export class CausalResultStore {
       catch{throw new InvalidCausalReportError('Invalid causal result content');}
     }finally{await handle.close();}
   }
+
+  /** Read one validated report from this workspace without creating storage. */
+  async get(id:string):Promise<StoredCausalResult|undefined>{
+    if(!UUID.test(id)||!await this.ensure(false))return undefined;
+    try{return await this.read(id);}
+    catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
+  }
   async list():Promise<{reports:StoredCausalResult[];unavailable:number;unreadableIds:string[]}>{
     if(!await this.ensure(false))return {reports:[],unavailable:0,unreadableIds:[]};
     const reports:StoredCausalResult[]=[],unreadableIds:string[]=[];let unavailable=0,entries=0;

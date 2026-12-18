@@ -1,5 +1,7 @@
 # Active checkpoint · 2026-12-18
 
+The [hosted run for 61ce6bc](https://github.com/Parag-098/Parallax/actions/runs/50205038596) exposed a Linux test race when reading the active editor. Navigation tests now capture the actual returned editor. The current milestone adds causal-report-linked development notes with validated path plans, local policy checks, CLI confirmation and opt-in archive linkage. Legacy reports without plans cannot be linked. Independent review approved the final changes. Focused tests, build, lint, type checking and Windows VS Code source-host lifecycle passed. Push and verify hosted Windows, Linux and audit for this revision.
+
 The [hosted run for 0c229cc](https://github.com/Parag-098/Parallax/actions/runs/50203005256) passed Linux and dependency audit. Windows packaged-host validation timed out in the diagnostic-cap fixture. The fixture now uses independent diagnostic collections and unique paths for each cap, avoiding removal notifications from the preceding fixture. Independent review approved the correction.
 
 Current changes trace identical, unique moved semantic consumers and let users open their recorded import witnesses. Ambiguous mappings are withheld. Focused tests, lint, type checking, Windows source-host navigation and installed-VSIX host validation passed. Push the combined milestone and inspect hosted results.
