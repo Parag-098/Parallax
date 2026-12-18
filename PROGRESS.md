@@ -1,5 +1,10 @@
 # Progress - 2026-12-18
 
+## Current milestone · 2026-12-18
+
+Structural symbol history and bounded Python causal import hints are integrated. The isolated Linux regression demo verified interacting changes and preservation of unrelated edits. See [the checkpoint](RESUME_CHECKPOINT.md) and [the demonstration](docs/demos/regression-workflow.md) for evidence and limits. Full release acceptance remains partial.
+
+
 Validated causal-linked notes, opt-in task-note archives and their compaction paths. Added a default-off debug lifecycle observer with bounded local metadata and explicit opt-out checks. Release acceptance remains partial. See [the checkpoint](RESUME_CHECKPOINT.md) for current validation.
 
 # Final local progress - 2026-12-17

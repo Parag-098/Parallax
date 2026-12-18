@@ -104,6 +104,39 @@ async function exerciseSemanticWitnessNavigation(root:vscode.Uri,storage:string)
  }
 }
 
+async function exerciseStructuralHistoryNavigation(root:vscode.Uri,storage:string):Promise<void>{
+ const file='structural-host.ts',before='// Structural fixture\n\nexport function value(x: number) {\n return x + 1;\n}\n';
+ const after=before.replace('x + 1','x + 2'),live=before.replace('x + 1','x + 3'),uri=vscode.Uri.joinPath(root,file);
+ await vscode.workspace.fs.writeFile(uri,Buffer.from(before));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',file,'create');
+ await waitFor(async()=>(await recordedEvents(storage)).some(e=>e.path===file&&e.contentHash===hashContent(before)),'structural baseline capture');
+ await vscode.workspace.fs.writeFile(uri,Buffer.from(after));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',file,'modify');
+ let historicalSequence:number|undefined;
+ await waitFor(async()=>{historicalSequence=(await recordedEvents(storage)).find(e=>e.path===file&&e.contentHash===hashContent(after))?.sequence;return historicalSequence!==undefined;},'structural modification capture');
+ await vscode.workspace.fs.writeFile(uri,Buffer.from(live));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',file,'modify');
+ await waitFor(async()=>(await recordedEvents(storage)).some(e=>e.path===file&&e.contentHash===hashContent(live)),'structural live revision capture');
+ const descriptors=['showQuickPick','showTextDocument'].map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ const showDocument=vscode.window.showTextDocument.bind(vscode.window);let shown:vscode.TextEditor|undefined,detail:string|undefined;
+ Object.defineProperty(vscode.window,'showQuickPick',{configurable:true,value:async(items:{name?:string;label:string;detail?:string;description?:string}[])=>{
+  const source=items.find(item=>item.name===file);if(source)return source;
+  const change=items.find(item=>item.label==='modified · value · function'&&item.detail?.includes('body')&&item.description?.endsWith('#'+historicalSequence));
+  detail=change?.detail;return change;
+ }});
+ Object.defineProperty(vscode.window,'showTextDocument',{configurable:true,value:async(document:vscode.TextDocument,options?:vscode.TextDocumentShowOptions)=>{
+  shown=await showDocument(document,options);return shown;
+ }});
+ try{
+  await vscode.commands.executeCommand('parallax.structuralSymbolHistory');
+  assert.ok(detail?.includes('body'),'structural history labels the recorded body change');
+  assert.equal(shown?.document.uri.scheme,'parallax-history');assert.equal(shown?.document.getText(),after);
+  const query=JSON.parse(shown!.document.uri.query) as {path:string;sequence:number};
+  assert.equal(query.path,file);assert.equal(query.sequence,historicalSequence);
+  assert.equal(shown?.selection.active.line,2);assert.equal(await fs.readFile(uri.fsPath,'utf8'),live);
+ }finally{for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}}
+}
+
 async function exerciseCausalMemoryNavigation(storage:string):Promise<void>{
  const workspaceId=path.basename(storage),history=new HistoryStore(storage,workspaceId);
  const sessionId=(await history.sessionsPage(100)).items[0]?.id;assert.ok(sessionId);
@@ -846,6 +879,7 @@ export async function run():Promise<void>{
  await markHostPhase('baseline-verified');
  await exerciseVerificationCommand(root,initialStorage);await markHostPhase('verification-command-verified');
  await exerciseSemanticWitnessNavigation(root,initialStorage);await markHostPhase('semantic-witness-navigation-verified');
+ await exerciseStructuralHistoryNavigation(root,initialStorage);await markHostPhase('structural-history-navigation-verified');
  await vscode.commands.executeCommand('parallax.openTimeline');
  await vscode.workspace.fs.writeFile(file,Buffer.from("export const version = 'first';\n"));
  const hasRecordedPath=async(storage:string,expectedPath:string):Promise<boolean>=>{for(const filePath of await filesUnder(storage)){if(!path.basename(filePath).startsWith('events-'))continue;try{const rows=(await fs.readFile(filePath,'utf8')).split('\n').filter(Boolean);if(rows.some(row=>{try{const event=JSON.parse(row) as {path?:string};return event.path===expectedPath||event.path?.endsWith(`/${expectedPath}`);}catch{return false;}}))return true;}catch{/* event may be in the middle of an append */}}return false;};

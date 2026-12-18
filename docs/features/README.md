@@ -29,7 +29,7 @@ Statuses below reflect the repository implementation as currently verified.
 | [Snapshots, checkpoints, and replay](snapshots-checkpoints-and-replay.md) | Partial | Fingerprinted snapshots, retention anchors, checkpoints, and replay navigation. |
 | [Git awareness](git-awareness.md) | Partial | Public Git API commits/checkouts and generic observed HEAD transitions. |
 | [Session Explorer](session-explorer.md) | Partial | Browse local sessions and inspect a selected session. |
-| [History Search](history-search.md) | Partial | Local metadata search has cancellable bounded scans, a checksummed 1,000-row catalog head, explicit legacy-backfill/overflow status, and in-memory 200-result pages; paging beyond the head and manual verification remain. |
+| [History Search](history-search.md) | Partial | Local metadata search has cancellable bounded scans, authoritative paging beyond the 1,000-row index head and in-memory 200-result pages. Large-catalog performance and manual verification remain. |
 | [Historical Content Search](historical-content-search.md) | Partial | A separate local query over SHA-verified event-linked versions with exclusions, explicit bounds, paged catalog reads, original baseline search and read-only historical navigation; bounded discovery and manual keyboard/theme review remain limits. |
 | [Configuration History](configuration-history.md) | Partial | Bounded dependency, configuration and migration history with read-only navigation. |
 | [Timeline experience](timeline-experience.md) | Partial | Theme-aware history workspace, replay, historical editor handoff, comparisons, checkpoints, and restore actions. |

@@ -1,5 +1,16 @@
 # Active checkpoint · 2026-12-18
 
+## Current work · 2026-12-18
+
+The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
+
+Structural history now labels bounded TypeScript, JavaScript and Python syntax changes. JSX and Python f-strings retain exact evidence without a structural label. Focused tests, build, lint and independent review passed. Commit `c4b2ead` was pushed.
+
+Causal dependency hints now use bounded Python syntax parsing, yielding between sources for cancellation. Focused tests, build, lint and independent review passed. Commit `4696966` was pushed. The real delegated Linux regression demo then completed 18 isolated calls, selected both interacting changes and preserved the unrelated endpoint change and later edit. The fixture and evidence were pushed as `6466a9a`. The agent boundary in the demo is manually reported.
+
+Hosted validation for [c4b2ead](https://github.com/Parag-098/Parallax/actions/runs/50217926757) passed Windows, Linux and audit. Later hosted runs are still being checked. Windows VS Code 1.150 source-host integration passed the structural navigation regression, including selection of an earlier revision and a nonzero editor position. Independent review approved. Full release acceptance remains open, including manual accessibility and legal review, platform isolation limits and the remaining requirements in the matrix.
+
+
 Hosted validation passed Windows, Linux and audit for [c12b350](https://github.com/Parag-098/Parallax/actions/runs/50211997780) and [d2e69aa](https://github.com/Parag-098/Parallax/actions/runs/50211230199). The current milestone adds separately opted-in Codex post-tool category observations, consent controls, sidecar maintenance and workspace-scoped timeline rows. Build, lint, type checking, focused tests and Windows VS Code source-host validation passed. Independent review approved. Codex 0.169.0 discovered and trusted the hook, but local execution policy blocked the synthetic shell command before post-hook delivery. Real delivery remains unverified. Push and verify hosted validation.
 
 The debug boundary milestone is pushed as `d2e69aa`. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50211230199) is in progress. The current follow-up integrates exact-session debug boundaries into the unified timeline with isolated source failures and paging checks. Focused reader and webview tests, lint, type checking and Windows source-host validation passed. Independent source review approved. The host probe uses simulated debug boundaries; real public debugger delivery remains unverified. Push the follow-up and verify hosted results.

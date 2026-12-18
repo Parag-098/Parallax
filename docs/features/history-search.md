@@ -40,7 +40,7 @@ Selecting an event, checkpoint, or session result focuses the timeline on the ma
 
 - No event schema or content hash changes in this increment. A checksummed, rebuildable `catalog-v1/state.json` sidecar stores at most the newest 1,000 timestamp/ID pairs for sessions and checkpoints; source JSON records remain authoritative.
 - A completed catalog records a source-directory change stamp. If the stamp changes, the catalog becomes incomplete and bounded backfill restarts, including when an older extension wrote source metadata without updating the sidecar. Unrelated top-level store writes can also trigger conservative revalidation; the source stamp is not refreshed after known writes because no cross-version write barrier prevents masking concurrent legacy writes.
-- Search reads bounded session/checkpoint pages and bounded JSONL ranges through `HistoryStore` and its regenerable sparse event index. It opens at most 1,000 source rows of each metadata type per query.
+- Search reads bounded session/checkpoint pages and bounded JSONL ranges through `HistoryStore` and its regenerable sparse event index. It reads up to 5,000 source rows of each metadata type per query. Pages beyond the catalog head use authoritative directory scans.
 - Missing or corrupt sparse indexes are rebuilt by the existing store reader from event history.
 - Search results contain only navigation metadata; content blobs are never opened.
 - Event result rows associated with a path excluded by the current `parallax.excludePatterns` are omitted.
@@ -60,7 +60,7 @@ Selecting an event, checkpoint, or session result focuses the timeline on the ma
 - Invalid filters and dates are reported in the query input before search starts.
 - Storage or index-rebuild errors are shown as a search error; source history is not modified.
 - If an event result's sequence (including legacy sequence zero) or another positive result sequence is no longer present when selected, the timeline keeps its current position and reports that the historical position is unavailable.
-- A query reads at most 1,000 session records and 1,000 checkpoint records from the catalog head, scans at most 25,000 sequence slots across those sessions, prioritizes newer sessions and newer sequence ranges, retains up to 5,000 ordered result records, and reveals them in 200-result UI pages. If the legacy catalog is still backfilling, the 1,000-row head overflowed, or another bound omits possible matches, the UI labels the result set incomplete.
+- A query reads up to 5,000 session records and 5,000 checkpoint records, scans at most 25,000 sequence slots across those sessions, prioritizes newer sessions and newer sequence ranges, retains up to 5,000 ordered result records, and reveals them in 200-result UI pages. The UI labels results incomplete when migration, concurrent changes or a bound may omit matches.
 - Date filters apply to the scanned portion. An old date may return no matches while the UI reports that older history was not scanned.
 - Cancellation takes effect between storage operations; it cannot interrupt a file read already in progress. Legacy backfill opens at most 32 source metadata records per call and advances a filename cursor; the implementation streams the flat storage directory to discover the next batch, so migration discovery time still grows with the number of root entries. Warm catalog queries read a compact state file and only the requested source page.
 - The UI can page through the retained result list without rescanning. It does not continue beyond the 25,000-sequence scan cap or 5,000-result retention cap; narrower filters are needed when either cap is reached.
@@ -90,7 +90,7 @@ The feature adds one command and reads existing records without migration. Older
 
 ## Open questions
 
-- Add paging beyond the newest 1,000 indexed session/checkpoint records and measure large catalogs. During legacy backfill, finding each bounded source batch still streams the flat storage root. The snapshot-retention benchmark measures a 10,000-checkpoint/1,001-snapshot fixture, but larger stores and cold storage remain unmeasured; streaming scan time remains linear in store entries.
+- Measure larger catalogs and cold storage. Paging beyond the 1,000 indexed session/checkpoint records uses authoritative directory scans. During legacy backfill, finding each bounded source batch also streams the flat storage root. The snapshot-retention benchmark measures a 10,000-checkpoint/1,001-snapshot fixture; streaming scan time remains linear in store entries.
 - Consider a separate rebuildable metadata index only after its storage cost, crash recovery, and exclusion refresh behavior are specified.
 
 
