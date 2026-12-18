@@ -170,7 +170,15 @@ export class VerificationStore {
  private readonly maxBytes:number;
  private readonly maxHistoryLinkEntries:number;
 
- constructor(private readonly root:string,readonly workspaceId:string,limits:VerificationStoreLimits={}){
+ /** Bind production writes to the history store even for legacy stores without schema.json. */
+ static forHistory(historyRoot:string,workspaceId:string,limits:VerificationStoreLimits={}):VerificationStore{
+  if(!path.isAbsolute(historyRoot))throw new Error('Invalid verification history location');
+  const resolved=path.resolve(historyRoot);
+  return new VerificationStore(path.join(resolved,'verification'),workspaceId,limits,resolved);
+ }
+
+ constructor(private readonly root:string,readonly workspaceId:string,limits:VerificationStoreLimits={},
+  private readonly historyRoot?:string){
   if(!HASH.test(workspaceId))throw new Error('Invalid verification workspace identity');
   this.file=path.join(root,'verification-v1.jsonl');
   this.historyLinksFile=path.join(root,'verification-history-links-v1.jsonl');
@@ -192,11 +200,63 @@ export class VerificationStore {
    catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;await this.reclaimStaleLock();await new Promise<void>(resolve=>setTimeout(resolve,50));}
   }
   if(!acquired)throw new Error('Verification history is being updated by another Parallax window');
-  try{return await task();}
+  try{
+   // A deletion can be interrupted after publishing its marker and releasing
+   // the writer lock. Check while holding that same lock before changing rows.
+   const directory=path.resolve(this.root),name=path.basename(directory);
+   const history=this.historyRoot??((process.platform==='win32'?name.toLowerCase()==='verification':name==='verification')?path.dirname(directory):undefined);
+   if(history){
+    try{
+     await fs.lstat(path.join(history,'.parallax-history-deletion-pending'));
+     throw new Error('History deletion is pending; restore the retained history backup before updating verification');
+    }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+   }
+   return await task();
+  }
   finally{try{const owner=JSON.parse(await fs.readFile(this.lockFile,'utf8')) as {token?:string};if(owner.token===token)await fs.unlink(this.lockFile);}catch{/* A replacement lock belongs to another process. */}}
  }
 
  private async reclaimStaleLock():Promise<void>{await reclaimDeadWriterLock(this.lockFile,this.reclaimDir);}
+
+ /** Recheck a queued start after acquiring the shared writer lock. Standalone
+  * verification stores without a Parallax schema retain their existing behavior.
+  */
+ private async assertHistorySession(sessionId:string):Promise<void>{
+  const directory=path.resolve(this.root),name=path.basename(directory);
+  if(!this.historyRoot&&!(process.platform==='win32'?name.toLowerCase()==='verification':name==='verification'))return;
+  const parent=this.historyRoot??path.dirname(directory);
+  if(!this.historyRoot){
+   try{await fs.lstat(path.join(parent,'schema.json'));}
+   catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return;throw error;}
+  }
+  const file=path.join(parent,'session-'+sessionId+'.json');
+  let located:Awaited<ReturnType<typeof fs.lstat>>;
+  try{located=await fs.lstat(file,{bigint:true});}
+  catch(error){
+   if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('Verification session was deleted; start a new verification in the current session');
+   throw error;
+  }
+  if(!located.isFile()||located.isSymbolicLink()||located.nlink!==1n||located.size>4096n)
+   throw new Error('Verification session is unavailable');
+  let handle:Awaited<ReturnType<typeof fs.open>>;
+  try{handle=await fs.open(file,fsConstants.O_RDONLY|(process.platform==='win32'?0:(fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0)));}
+  catch(error){
+   if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('Verification session was deleted; start a new verification in the current session');
+   throw error;
+  }
+  try{
+   const info=await handle.stat({bigint:true}),current=await fs.lstat(file,{bigint:true});
+   const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+   if(!info.isFile()||info.nlink!==1n||info.size>4096n||!current.isFile()||current.isSymbolicLink()||
+    !sameVerificationFileIdentity(info,located)||!sameVerificationFileIdentity(info,current)||!same(await fs.realpath(file),file))throw new Error('Verification session is unavailable');
+   const bytes=Buffer.alloc(Number(info.size));let offset=0;
+   while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw new Error('Verification session changed');offset+=read.bytesRead;}
+   const after=await handle.stat({bigint:true}),value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+   if(after.size!==info.size||after.mtimeNs!==info.mtimeNs||after.ctimeNs!==info.ctimeNs||!value||typeof value!=='object'||
+    (value as {id?:unknown}).id!==sessionId||(value as {workspaceId?:unknown}).workspaceId!==this.workspaceId)
+    throw new Error('Verification session is unavailable');
+  }finally{await handle.close();}
+ }
 
  private async readRaw():Promise<string>{
   let handle;try{handle=await fs.open(this.file,fsConstants.O_RDONLY|(fsConstants.O_NOFOLLOW??0));}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return'';throw error;}
@@ -214,6 +274,7 @@ export class VerificationStore {
   const serialized=JSON.stringify(entry)+'\n';
   if(Buffer.byteLength(serialized,'utf8')>16*1024)throw new Error('Verification record exceeds the size limit');
   return this.serialize(()=>this.withFileLock(async()=>{
+   if(entry.kind==='started'&&entry.sessionId)await this.assertHistorySession(entry.sessionId);
    await fs.mkdir(this.root,{recursive:true});
    for(const name of await fs.readdir(this.root)){if(name.startsWith('verification-v1.jsonl.')&&name.endsWith('.tmp'))await fs.unlink(path.join(this.root,name)).catch(()=>undefined);}
    let existing=await this.readRaw();

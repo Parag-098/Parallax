@@ -545,7 +545,7 @@ async function runVerification(context:vscode.ExtensionContext,recovery?:Recover
  try{cwd=await resolveVerificationWorkingDirectory(root.uri.fsPath,selected.profile.cwd);}catch(error){if(!shuttingDown&&!deactivated)void vscode.window.showErrorMessage(`Verification working directory is invalid: ${String(error)}`);return;}
  if(shuttingDown||deactivated)return;
  const confirmation=await vscode.window.showWarningMessage(`Run “${selected.profile.program}” for the configured “${selected.profile.label}” profile in “${root.name}”? The process inherits the extension host environment and can access local project files. Parallax stores file fingerprints and the exit result; command arguments, environment values, and output are not saved.${selected.profile.evidence?.environment?' Host environment fingerprints are enabled.':''}${(selected.profile.evidence?.jestReport||selected.profile.evidence?.junitReport)?' Hashed test IDs and statuses are enabled.':''}${selected.profile.evidence?.mutations?' Workspace change notification counts are enabled.':''}`,{modal:true},'Run verification');if(shuttingDown||deactivated||confirmation!=='Run verification')return;
- const workspaceId=workspaceIdentity(roots);if(workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId){void vscode.window.showWarningMessage('The workspace roots changed while verification was being prepared. Run the profile again for the current workspace.');return;}const verificationStore=new VerificationStore(path.join(context.globalStorageUri.fsPath,workspaceId,'verification'),workspaceId);
+ const workspaceId=workspaceIdentity(roots);if(workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId){void vscode.window.showWarningMessage('The workspace roots changed while verification was being prepared. Run the profile again for the current workspace.');return;}const verificationStore=VerificationStore.forHistory(path.join(context.globalStorageUri.fsPath,workspaceId),workspaceId);
  const progressTask=Promise.resolve(vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:`Parallax: ${selected.profile.label}`,cancellable:true},async(_progress,token)=>{
   const cancellation=new vscode.CancellationTokenSource();activeVerificationCancellations.add(cancellation);let workspaceChanged=false;const cancelFromUser=token.onCancellationRequested(()=>cancellation.cancel()),cancelFromWorkspace=vscode.workspace.onDidChangeWorkspaceFolders(()=>{workspaceChanged=true;cancellation.cancel();});
   const mutationObservation=selected.profile.evidence?.mutations?watchVerificationMutations(roots):undefined;
@@ -1796,12 +1796,12 @@ async function manageClosedHistoryDeletion(mode:'delete'|'restore'):Promise<void
    });
   await ensurePolicy();
   const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify({
-   operation:mode, ...preview, ...(mode==='delete'?{contentRetained:true,backupContainsSourceText:true}:{})
+   operation:mode, ...preview, ...(mode==='delete'?{contentRetained:true,backupContainsSourceText:true,backupMayContainOtherVerificationMetadata:preview.verificationRuns.length>0}:{})
   },null,2)});
   await ensurePolicy();await vscode.window.showTextDocument(document,{preview:true});
   const action=mode==='delete'?'Delete selected sessions':'Restore history';
   const confirmed=await vscode.window.showWarningMessage(mode==='delete'?
-   'Create the private backup and delete the displayed closed sessions? Source blobs will remain in storage.':
+   'Create the private backup and delete the displayed closed sessions? Source blobs remain in storage.'+(preview.verificationRuns.length?' The backup may include other verification metadata.':''):
    'Restore the displayed missing history from this backup? Existing changed files will be preserved and cause a refusal.',
    {modal:true},action);
   if(confirmed!==action)return;

@@ -14,6 +14,90 @@ type Binding={consumer:string;consumerHash:string;localName:string;typeOnly:bool
 const digest=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex');
 const unavailable=():SemanticBindingAnalysis=>({status:'unavailable',entries:[]});
 const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
+const relativeImport=(name:string)=>/^\.{1,2}\//.test(name);
+const bareImport=(name:string)=>!!name&&name.length<=1024&&!/^(?:[.\/\\]|[a-z]:)/i.test(name)&&!/[\\\0]/.test(name);
+const matchesAlias=(alias:string,name:string)=>{
+ const star=alias.indexOf('*');
+ return star<0?alias===name:name.startsWith(alias.slice(0,star))&&name.endsWith(alias.slice(star+1))&&name.length>=alias.length-1;
+};
+
+/** Read alias names for discovery only. The project resolver validates every
+ * actual resolution, including inherited options and competing file paths. */
+function configuredAliasNames(files:Record<string,string>,config:string):string[]|undefined{
+ const seen=new Set<string>();
+ while(!seen.has(config)&&seen.size<8&&Object.hasOwn(files,config)){
+  seen.add(config);const text=files[config]!;if(Buffer.byteLength(text)>128*1024)return undefined;
+  const parsed=ts.parseConfigFileTextToJson(config,text);
+  const raw=parsed.config as {compilerOptions?:{paths?:unknown};extends?:unknown}|undefined;
+  if(parsed.error||!raw||typeof raw!=='object'||Array.isArray(raw)||raw.compilerOptions!==undefined&&
+   (!raw.compilerOptions||typeof raw.compilerOptions!=='object'||Array.isArray(raw.compilerOptions)))return undefined;
+  const paths=raw.compilerOptions?.paths;
+  if(paths!==undefined){
+   if(!paths||typeof paths!=='object'||Array.isArray(paths))return undefined;
+   const names=Object.keys(paths);
+   if(names.length>128||names.some(name=>!name||name.length>256||name.startsWith('.')||name.startsWith('/')||name.split('*').length>2))return undefined;
+   return names;
+  }
+  const parent=raw.extends;
+  if(parent===undefined)return [];
+  if(typeof parent!=='string'||!relativeImport(parent)||parent.length>512||/[\\:\0]/.test(parent))return undefined;
+  config=path.posix.normalize(path.posix.join(path.posix.dirname(config),parent));
+  if(config.startsWith('../')||!HISTORICAL_TS_CONFIG_FILE.test(path.posix.basename(config)))return undefined;
+ }
+ return undefined;
+}
+
+/** An invalid project cannot supply evidence. Determine whether its recorded
+ * paths could compete for this target, conservatively treating unknown
+ * inheritance or malformed mappings as potentially relevant. */
+function couldAliasTarget(files:Record<string,string>,config:string,spec:string,target:string):boolean{
+ const seen=new Set<string>();
+ let paths:Record<string,unknown>|undefined,pathsDirectory:string|undefined,base:string|undefined;
+ while(true){
+  if(seen.has(config)||seen.size>=8||!Object.hasOwn(files,config))return true;
+  seen.add(config);const text=files[config]!;if(Buffer.byteLength(text)>128*1024)return true;
+  const parsed=ts.parseConfigFileTextToJson(config,text);
+  const raw=parsed.config as {compilerOptions?:{paths?:unknown;baseUrl?:unknown};extends?:unknown}|undefined;
+  if(parsed.error||!raw||typeof raw!=='object'||Array.isArray(raw))return true;
+  const options=raw.compilerOptions;
+  if(options!==undefined&&(!options||typeof options!=='object'||Array.isArray(options)))return true;
+  if(paths===undefined&&options?.paths!==undefined){
+   if(!options.paths||typeof options.paths!=='object'||Array.isArray(options.paths))return true;
+   paths=options.paths as Record<string,unknown>;pathsDirectory=path.posix.dirname(config);
+  }
+  if(base===undefined&&options?.baseUrl!==undefined){
+   if(typeof options.baseUrl!=='string'||/[\\:\0]/.test(options.baseUrl)||path.posix.isAbsolute(options.baseUrl))return true;
+   base=path.posix.normalize(path.posix.join(path.posix.dirname(config),options.baseUrl));
+   if(base==='..'||base.startsWith('../'))return true;
+  }
+  if(raw.extends===undefined)break;
+  const parent=raw.extends;
+  if(typeof parent!=='string'||!relativeImport(parent)||parent.length>512||/[\\:\0]/.test(parent))return true;
+  config=path.posix.normalize(path.posix.join(path.posix.dirname(config),parent));
+  if(config.startsWith('../')||!HISTORICAL_TS_CONFIG_FILE.test(path.posix.basename(config)))return true;
+ }
+ if(!paths||!pathsDirectory)return true;
+ const stem=(name:string)=>name.replace(/(?:\.d)?\.(?:tsx?|jsx?)$/i,'');
+ const mayMatch=(directory:string,substitution:string)=>{
+  const candidate=path.posix.normalize(path.posix.join(directory,substitution));
+  return stem(candidate)===stem(target)||stem(path.posix.join(candidate,'index'))===stem(target);
+ };
+ if(base!==undefined&&mayMatch(base,spec))return true; // TypeScript can fall back to baseUrl.
+ let matched=false;
+ for(const [alias,targets] of Object.entries(paths)){
+  if(!matchesAlias(alias,spec))continue;
+  matched=true;
+  if(alias.split('*').length>2||!Array.isArray(targets)||!targets.length||targets.length>16)return true;
+  const star=alias.indexOf('*'),capture=star<0?'':spec.slice(star,spec.length-(alias.length-star-1));
+  for(const value of targets){
+   if(typeof value!=='string'||value.length>512||/[\\:\0]/.test(value)||path.posix.isAbsolute(value)||
+    value.split('*').length>2||value.includes('*')&&star<0)return true;
+   const substituted=value.replace('*',()=>capture);
+   if(mayMatch(base??pathsDirectory,substituted))return true;
+  }
+ }
+ return !matched;
+}
 
 function projectBindings(files:Record<string,string>,target:string,anchor=target):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
@@ -48,6 +132,14 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
   if(parsed.error||parsed.config?.compilerOptions?.outDir!==undefined)return undefined;
  }
  const resolver=historicalTsResolver(project.resolutionFiles);if(resolver.incomplete)return undefined;
+ let projectAliases:string[]=[];
+ if(externalTarget){
+  const config=Object.entries(project.resolutionFiles).find(([name])=>HISTORICAL_TS_CONFIG.test(name));
+  if(config){
+   const parsed=JSON.parse(config[1]) as {compilerOptions?:{paths?:Record<string,unknown>}};
+   projectAliases=Object.keys(parsed.compilerOptions?.paths??{});
+  }
+ }
  const sources=new Map(project.sourceFiles.map(name=>[ROOT+'/'+name,files[name]!]));
  if(externalTarget)sources.set(ROOT+'/'+target,files[target]!);
  // Exact consumer text can witness a move only when no other recorded
@@ -59,7 +151,8 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
  const uniqueConsumers=new Set([...hashCounts].filter(([,count])=>count===1).map(([hash])=>hash));
  const resolveInProject=(from:string,spec:string)=>{
   const result=resolver.resolve(from,spec);
-  if(externalTarget&&result.path===target&&!/^\.{1,2}\//.test(spec))return {incomplete:true};
+  if(externalTarget&&result.path===target&&!relativeImport(spec)&&!projectAliases.some(alias=>matchesAlias(alias,spec)))
+   return {incomplete:true};
   return result.path&&!sources.has(ROOT+'/'+result.path)?{incomplete:true}:result;
  };
  const dirs=new Set<string>([ROOT,'/']);
@@ -230,32 +323,57 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
  const owner=(name:string)=>byDepth.find(config=>{
   const directory=path.posix.dirname(config);return directory==='.'||name.startsWith(directory+'/');
  });
- const targetOwner=owner(target),candidates=new Map<string,string[]>();
+ const targetOwner=owner(target),candidates=new Map<string,string[]>(),relativeCandidates=new Set<string>();
+ const aliasNames=new Map<string,string[]|undefined>(),unknownAliasCandidates=new Set<string>();
+ const aliasesFor=(config:string)=>{
+  if(!aliasNames.has(config))aliasNames.set(config,configuredAliasNames(files,config));
+  return aliasNames.get(config);
+ };
  const stem=(name:string)=>name.replace(/(?:\.d)?\.(?:tsx?|jsx?)$/i,'');
- // Inspect only potential direct relative imports before parsing another
- // project. An ancestor config may include nested roots ambiguously, and an
- // unrelated invalid project cannot affect this target's evidence.
+ // Inspect potential direct imports before parsing another project. Alias
+ // names are discovery hints only and never establish a binding.
  for(const [name,text] of Object.entries(files)){
   if(!/\.(?:ts|tsx)$/i.test(name))continue;
   const config=owner(name);if(!config||config===targetOwner)continue;
   const imports=ts.preProcessFile(text,true,false).importedFiles;
-  if(!imports.some(item=>/^\.{1,2}\//.test(item.fileName)&&
-   stem(path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName)))===stem(target)))continue;
+  let possible=false;
+  for(const item of imports){
+   if(relativeImport(item.fileName)){
+    if(stem(path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName)))===stem(target)){
+     possible=true;relativeCandidates.add(config);
+    }
+   }else{
+    const aliases=aliasesFor(config);
+    // Unknown inheritance may hide a competing paths mapping. A bare
+    // import cannot safely be classified as unrelated in this project.
+    if(!aliases){if(bareImport(item.fileName)){unknownAliasCandidates.add(config);possible=true;}}
+    else if(aliases.some(alias=>matchesAlias(alias,item.fileName)))possible=true;
+   }
+  }
+  if(!possible)continue;
   const names=candidates.get(config)??[];names.push(name);candidates.set(config,names);
  }
- if(candidates.size>3){primary.incomplete=true;return primary;}
+ // Bound config parsing separately from the number of contributing projects.
+ if(candidates.size>8){primary.incomplete=true;return primary;}
+ let contributing=0;
  for(const [config,possibleConsumers] of candidates){
+  const potentiallyRelevant=()=>relativeCandidates.has(config)||unknownAliasCandidates.has(config)||possibleConsumers.some(name=>
+   ts.preProcessFile(files[name]!,true,false).importedFiles.some(item=>
+    !relativeImport(item.fileName)&&aliasesFor(config)?.some(alias=>matchesAlias(alias,item.fileName))&&
+    couldAliasTarget(files,config,item.fileName,target)));
   const directory=path.posix.dirname(config),anchor=path.posix.join(directory,'__parallax_anchor__.ts');
   const project=historicalTsProject(files,anchor);
-  if(!project){primary.incomplete=true;continue;}
+  if(!project){if(potentiallyRelevant())primary.incomplete=true;continue;}
   if(project.sourceFiles.includes(target))continue;
   const resolver=historicalTsResolver(project.resolutionFiles);
-  if(resolver.incomplete){primary.incomplete=true;continue;}
+  if(resolver.incomplete){if(potentiallyRelevant())primary.incomplete=true;continue;}
   const importsTarget=possibleConsumers.some(name=>{
    const imports=ts.preProcessFile(files[name]!,true,false).importedFiles;
-   return imports.some(item=>/^\.{1,2}\//.test(item.fileName)&&resolver.resolve(name,item.fileName).path===target);
+   return imports.some(item=>(relativeImport(item.fileName)||aliasesFor(config)?.some(alias=>matchesAlias(alias,item.fileName)))&&
+    resolver.resolve(name,item.fileName).path===target);
   });
-  if(!importsTarget)continue;
+  if(!importsTarget){if(unknownAliasCandidates.has(config))primary.incomplete=true;continue;}
+  if(++contributing>3){primary.incomplete=true;break;}
   const external=projectBindings(files,target,anchor);
   if(!external){primary.incomplete=true;continue;}
   primary.incomplete||=external.incomplete;

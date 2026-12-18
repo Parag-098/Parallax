@@ -36,7 +36,7 @@ describe('historical semantic binding evidence',()=>{
   const excludedResult=historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts');
   assert.equal(excludedResult.status,'bounded');assert.deepEqual(excludedResult.entries,[]);
  });
- it('withholds cross-project evidence for references, indirect targets and path aliases',()=>{
+ it('withholds cross-project evidence for references and indirect targets',()=>{
   const files={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
    'lib/core.ts':'export function value() { return 1; }',
    'lib/dependency.ts':'export const n = 1;',
@@ -46,14 +46,67 @@ describe('historical semantic binding evidence',()=>{
    {'app/tsconfig.json':'{"compilerOptions":{"rootDir":"."}}'},
    {'lib/core.ts':"import { n } from './dependency'; export function value() { return n; }"},
    {'lib/core.ts':"export type Value = import('./dependency').N; export function value() { return 1; }"},
-   {'app/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"lib":["../lib/core"]}}}',
-    'app/use.ts':"import { value } from 'lib';"},
    {'app/barrel.ts':"export { value } from '../lib/core';",'app/use.ts':"import { value } from './barrel';"}
   ];
   for(const extra of cases){
    const input={...files,...extra};
    assert.deepEqual(historicalSemanticBindings(input,input,'lib/core.ts').entries,[]);
   }
+ });
+ it('checks cross-project explicit path aliases and inherited wildcard mappings',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{"extends":"../tsconfig.base.json"}',
+   'tsconfig.base.json':'{"compilerOptions":{"baseUrl":".","paths":{"@lib/*":["lib/*"]}}}',
+   'lib/core.ts':'export function oldName() { return 1; }',
+   'app/use.ts':"import { oldName as run } from '@lib/core'; run();"};
+  const after={...before,'lib/core.ts':'export function newName() { return 1; }',
+   'app/use.ts':"import { newName as run } from '@lib/core'; run();"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/use.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+ });
+ it('honors alias fallback order and ignores invalid unrelated projects',()=>{
+  const files={'lib/tsconfig.json':'{}','app/tsconfig.json':
+   '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../other/core","../lib/core"]}}}',
+   'bad/tsconfig.json':'{"references":[{"path":"../lib"}],"compilerOptions":{"paths":{"@lib":["../elsewhere"]}}}',
+   'lib/core.ts':'export const value=1;','other/core.ts':'export const value=2;',
+   'app/use.ts':"import { value } from '@lib';",'bad/use.ts':"import { value } from '@lib';"};
+  const result=historicalSemanticBindings(files,files,'lib/core.ts');
+  assert.equal(result.status,'bounded');assert.deepEqual(result.entries,[]);
+  const selected={...files,'app/tsconfig.json':
+   '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core","../other/core"]}}}'};
+  const linked=historicalSemanticBindings(selected,selected,'lib/core.ts');
+  assert.equal(linked.status,'bounded');assert.deepEqual(linked.entries.map(entry=>entry.consumer),['app/use.ts']);
+ });
+ it('marks an invalid target-directed alias project incomplete despite a valid rename witness',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':
+   '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'bad/tsconfig.json':'{"references":[{"path":"../lib"}],"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'lib/core.ts':'export function oldName() { return 1; }',
+   'app/use.ts':"import { oldName as run } from '@lib';",
+   'bad/use.ts':"import { oldName as other } from '@lib';"};
+  const after={...before,'lib/core.ts':'export function newName() { return 1; }',
+   'app/use.ts':"import { newName as run } from '@lib';",
+   'bad/use.ts':"import { newName as other } from '@lib';"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'incomplete');assert.equal(result.entries[0]?.consumer,'app/use.ts');
+ });
+ it('marks unknown inherited or malformed alias configurations incomplete for bare imports',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':
+   '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'lib/core.ts':'export function oldName() { return 1; }',
+   'app/use.ts':"import { oldName as run } from '@lib';",
+   'bad/use.ts':"import { oldName as other } from '@unknown';"};
+  const after={...before,'lib/core.ts':'export function newName() { return 1; }',
+   'app/use.ts':"import { newName as run } from '@lib';"};
+  for(const config of ['{"extends":"@missing/config"}','{"extends":"../missing/tsconfig.json"}',
+   '{"compilerOptions":{"paths":null}}','{ invalid json',' '.repeat(128*1024+1)+'{}']){
+   const result=historicalSemanticBindings({...before,'bad/tsconfig.json':config},
+    {...after,'bad/tsconfig.json':config},'lib/core.ts');
+   assert.equal(result.status,'incomplete',config.slice(0,80));
+   assert.equal(result.entries[0]?.consumer,'app/use.ts');
+  }
+  const unrelated={'bad/tsconfig.json':'{"extends":"@missing/config"}','bad/use.ts':"import { other } from './other';"};
+  assert.equal(historicalSemanticBindings({...before,...unrelated},{...after,...unrelated},'lib/core.ts').status,'bounded');
  });
  it('resolves direct cross-project declaration files using the checker',()=>{
   const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',

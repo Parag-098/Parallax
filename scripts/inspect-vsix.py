@@ -26,7 +26,7 @@ def main():
                 'out/core/developmentMemoryEvidence.js', 'out/core/storageGarbageCollection.js',
                 'out/core/verificationEvidence.js', 'out/core/verificationWatchPath.js', 'out/verificationMutationWatch.js',
                 'out/core/historySidecarArchive.js', 'out/manage.js', 'out/historyArchive.js',
-                'out/core/historySessionDeletion.js', 'out/core/historyDeletionUiPolicy.js',
+                'out/core/historySessionDeletion.js', 'out/core/historyDeletionVerification.js', 'out/core/historyDeletionUiPolicy.js',
                 'out/core/historicalTsResolution.js', 'out/core/activeHistoryMerge.js',
                 'out/core/crossFileDeclarationCandidates.js', 'out/core/checkpointEvidence.js',
                 'out/core/migrationRisk.js', 'out/onboarding.js', 'out/mergeHistory.js', 'media/main.js', 'media/style.css',

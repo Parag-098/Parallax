@@ -36,7 +36,7 @@ Stop recording in every window using the workspace. Run **Parallax: Export Selec
 
 ## Deleting or restoring closed sessions
 
-Stop recording in every window and close older Parallax hosts. Run **Parallax: Delete Closed History Sessions** to select sessions, choose a private backup outside the workspace and review the preview. Confirm to delete the selected metadata. Content blobs remain until separately collected. **Parallax: Restore Deleted History** previews restoration from the retained backup. Stores with sidecar records are currently refused. See [closed-session deletion](docs/features/history-session-deletion.md) for limits and interrupted recovery.
+Stop recording in every window and close older Parallax hosts. Run **Parallax: Delete Closed History Sessions** to select sessions, choose a private backup outside the workspace and review the preview. Confirm to delete the selected metadata. Content blobs remain until separately collected. **Parallax: Restore Deleted History** previews restoration from the retained backup. Validated event-linked notes and completed, exactly linked verification runs can be included. The private backup may contain other verification metadata. Unsupported sidecars and indirect links are refused. See [closed-session deletion](docs/features/history-session-deletion.md) for limits and interrupted recovery.
 
 ## Troubleshooting
 

@@ -5,6 +5,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import { containsLikelySecret } from './secretDetection';
 import { isHistoricalPathVisible } from './historicalPathAccess';
+import { assertHistoryImportComplete } from './store';
 
 export type MemoryEvidence=
   |{kind:'event';sessionId:string;sequence:number;eventId:string;file?:{path:string;contentHash:string};checkpointId?:string}
@@ -128,6 +129,9 @@ export class DevelopmentMemoryStore{
     }
     if(!acquired)throw new Error('Memory write lock is busy or abandoned; see the recovery instructions');
     try{
+      // Check under the writer lock so an interrupted history operation cannot
+      // race a queued memory mutation or cleanup of its staged files.
+      await assertHistoryImportComplete(path.dirname(this.directory));
       const directory=await fs.opendir(this.directory);let count=0;
       for await(const entry of directory){
         if(++count>MAX_NOTES+32)throw new Error('Memory directory exceeds its limit');

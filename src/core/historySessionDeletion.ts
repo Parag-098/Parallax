@@ -16,6 +16,7 @@ import { replayContentReferences } from './reconstruct';
 import { containsLikelySecret } from './secretDetection';
 import { runWithCleanup } from './runWithCleanup';
 import { inspectHistorySidecarArchive } from './historySidecarArchive';
+import { isDeletionVerificationFile, planDeletionVerification } from './historyDeletionVerification';
 
 const PENDING='.parallax-history-deletion-pending';
 const HASH=/^[a-f0-9]{64}$/, ID=/^[\w-]{1,128}$/;
@@ -94,8 +95,10 @@ async function clearPublication(directory:string,identity:Identity,name:string,e
 /** Never reopen a store while a prior guarded unlink may have retained evidence. */
 async function assertNoRemovalStages(root:string):Promise<void>{
  const directories=[root,path.join(root,'content'),path.join(root,'catalog-v1')];
- const memory=path.join(root,'memory-v1');
- try{await directoryIdentity(memory);directories.push(memory);}catch(error){if(!missing(error))throw error;}
+ for(const name of ['memory-v1','verification']){
+  const directory=path.join(root,name);
+  try{await directoryIdentity(directory);directories.push(directory);}catch(error){if(!missing(error))throw error;}
+ }
  for(const directory of directories){
   const identity=await directoryIdentity(directory);
   const scan=async(base:string)=>{
@@ -295,11 +298,20 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  store:import('./store').HistoryStore,cancelled:()=>boolean){
  await assertNoRemovalStages(config.directory);
  const inventory=await inspectClosedStorage(config,backup,false,check,cancelled,store,true);
- if(inventory.entries.some(entry=>!coreEntry(entry.name)&&!MEMORY_FILE.test(entry.name)))
+ if(inventory.entries.some(entry=>!coreEntry(entry.name)&&!MEMORY_FILE.test(entry.name)&&!isDeletionVerificationFile(entry.name)))
   throw new Error('History deletion cannot safely associate these sidecar records');
  const prepared=await prepareHistoryArchive(config,cancelled,store,false,ids);
  const archive=inspectHistoryArchive(prepared.bytes,config,config.workspaceId).archive;
  const selected=idsFromArchive(archive),files:FileEntry[]=[],notes:unknown[]=[];
+ const verificationEntries=inventory.entries.filter(entry=>isDeletionVerificationFile(entry.name));
+ const verificationBytes=new Map<string,Buffer>();
+ for(const entry of verificationEntries){
+  const bytes=await readCompactionFile(config.directory,entry.name,8*1024*1024);
+  if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Verification sidecar changed');
+  verificationBytes.set(entry.name,bytes);
+ }
+ const verification=planDeletionVerification(verificationBytes,prepared.bytes,config);
+ if(verification.runIds.length)files.push(...verificationEntries);
  const validation=validationFor(config);
  let catalog:FileEntry|undefined;
  for(const entry of inventory.entries){
@@ -323,7 +335,7 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  files.sort((a,b)=>a.name.localeCompare(b.name));requiredFiles(archive,files);
  if(files.reduce((sum,file)=>sum+file.size,0)>64*1024*1024)throw new Error('Deletion metadata exceeds its size limit');
  const token=hash(JSON.stringify(['history-session-delete-v1',inventory.confirmation,ids,files,catalog,hash(prepared.bytes),policyHash(config)]));
- return {files,catalog,archiveBytes:prepared.bytes,token};
+ return {files,catalog,archiveBytes:prepared.bytes,token,verification};
 }
 
 /** Preview or delete complete closed sessions. Content remains until separately collected. */
@@ -336,7 +348,8 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   const plan=await selectedPlan(config,backup,ids,check,_store,cancelled);
   const result={sessions:ids,files:plan.files.length,memoryNotes:plan.files.flatMap(file=>{
    const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];
-  }),bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
+  }),verificationRuns:plan.verification.runIds,backupMayContainOtherVerificationMetadata:plan.verification.runIds.length>0,
+   bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
    backup,confirmation:plan.token,contentRetained:true};
   if(confirmation===undefined)return result;
   if(confirmation!==plan.token)throw new Error('History deletion preview changed');
@@ -350,7 +363,9 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   for(const file of plan.files){
    await check();
    const bytes=await readCompactionFile(config.directory,file.name);
-   if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids);
+   if(isDeletionVerificationFile(file.name)){
+    if(bytes.length!==file.size||hash(bytes)!==file.hash)throw new Error('Verification sidecar changed');
+   }else if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids);
    else validateFile(file,bytes,archive,selected.ids,selected.checkpoints,validation);
    if(!copied.has(file.hash)){await writeNew(objects,objectsIdentity,file.hash,bytes,native);copied.add(file.hash);}
   }
@@ -370,10 +385,14 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
     await check();await ensurePolicy();const loc=fileLocation(config.directory,plan.catalog.name);
     await unlinkVerified(loc.directory,await directoryIdentity(loc.directory),loc.name,plan.catalog.hash,plan.catalog.size,undefined,native);
    }
-  for(const file of [...plan.files].sort((a,b)=>Number(MEMORY_FILE.test(b.name))-Number(MEMORY_FILE.test(a.name)))){
+   for(const file of [...plan.files].sort((a,b)=>Number(MEMORY_FILE.test(b.name))-Number(MEMORY_FILE.test(a.name)))){
     await check();await ensurePolicy();
     const loc=fileLocation(config.directory,file.name);
-    await unlinkVerified(loc.directory,await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),loc.name,file.hash,file.size,undefined,native);
+    const identity=await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity);
+    const after=plan.verification.after.get(file.name);
+    if(after&&hash(after)===file.hash)continue;
+    await unlinkVerified(loc.directory,identity,loc.name,file.hash,file.size,undefined,native);
+    if(after)await writeNew(loc.directory,identity,loc.name,after,native);
    }
    await check();await ensurePolicy();
    await unlinkVerified(config.directory,rootIdentity,PENDING,hash(marker),marker.length,undefined,native);
@@ -418,16 +437,22 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  requiredFiles(archive,journal.files);
  const objects=path.join(backup,'objects');await directoryIdentity(objects);
  const contents=new Map<string,Buffer>(),objectsByHash=new Map<string,Buffer>(),notes:unknown[]=[];
+ const verificationBytes=new Map<string,Buffer>();
  const validation=validationFor(config);
  for(const file of journal.files){
   let content=objectsByHash.get(file.hash);
   if(!content){content=await readCompactionFile(objects,file.hash,file.size);objectsByHash.set(file.hash,content);}
-  if(MEMORY_FILE.test(file.name))notes.push(memoryFile(file,content,selected.ids));
+  if(isDeletionVerificationFile(file.name)){
+   if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up verification sidecar');
+   verificationBytes.set(file.name,content);
+  }else if(MEMORY_FILE.test(file.name))notes.push(memoryFile(file,content,selected.ids));
   else validateFile(file,content,archive,selected.ids,selected.checkpoints,validation);
   contents.set(file.name,content);
  }
  validateSelectedMemory(notes,archiveBytes,config);
- return {journal,checksum:wrapper.sha256,archive,contents};
+ const verification=planDeletionVerification(verificationBytes,archiveBytes,config);
+ if(verificationBytes.size&&!verification.runIds.length)throw new Error('Unrelated backed-up verification sidecar');
+ return {journal,checksum:wrapper.sha256,archive,contents,verification};
 }
 
 /** Restore a retained backup or roll back an interrupted deletion, without overwriting changed files. */
@@ -438,13 +463,23 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
  return locked(config,true,async(check,_store,native,rootIdentity)=>{
   await ensurePolicy();
   await assertNoRemovalStages(config.directory);
-  const {journal,checksum,archive,contents}=await loadBackup(config,backup,rootIdentity);
+  const {journal,checksum,archive,contents,verification}=await loadBackup(config,backup,rootIdentity);
   const markerBytes=Buffer.from(JSON.stringify({version:1,backup,checksum}));
   const markerState=await inspectPublication(config.directory,rootIdentity,PENDING,hash(markerBytes),markerBytes.length);
-  const states=new Map<string,Publication>();
+  const states=new Map<string,Publication>(),versions=new Map<string,'before'|'after'>();
   for(const file of journal.files){
    await check();const loc=fileLocation(config.directory,file.name);
-   states.set(file.name,await inspectPublication(loc.directory,await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),loc.name,file.hash,file.size));
+   const identity=await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),after=verification.after.get(file.name);
+   let state:Publication;
+   try{state=await inspectPublication(loc.directory,identity,loc.name,file.hash,file.size);versions.set(file.name,'before');}
+   catch(error){
+    if(!after||hash(after)===file.hash)throw error;
+    try{state=await inspectPublication(loc.directory,identity,loc.name,hash(after),after.length);}
+    catch{throw error;}
+    versions.set(file.name,'after');
+   }
+   if(after&&!state.present&&!markerState.present)throw new Error('Verification sidecar is missing without a pending deletion');
+   states.set(file.name,state);
   }
   const contentDir=path.join(config.directory,'content'),contentIdentity=await directoryIdentity(contentDir);
   const blobs=new Map<string,{state:Publication;size:number}>();
@@ -454,9 +489,10 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
    blobs.set(id,{state,size:bytes.length});
    if(hash(bytes)!==id)throw new Error('History recovery content integrity failed');
   }
-  const token=hash(JSON.stringify(['history-session-delete-restore-v1',checksum,rootIdentity,[...states],[...blobs],markerState,policyHash(config)]));
-  const result={sessions:journal.sessions,files:[...states.values()].filter(state=>!state.present).length,
+  const token=hash(JSON.stringify(['history-session-delete-restore-v1',checksum,rootIdentity,[...states],[...versions],[...blobs],markerState,policyHash(config)]));
+  const result={sessions:journal.sessions,files:[...states].filter(([name,state])=>!state.present||versions.get(name)==='after').length,
    memoryNotes:journal.files.flatMap(file=>{const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];}),
+   verificationRuns:verification.runIds,
    contentFiles:[...blobs.values()].filter(({state})=>!state.present).length,backup,confirmation:token};
   if(confirmation===undefined)return result;
   if(token!==confirmation)throw new Error('History recovery preview changed');
@@ -474,8 +510,11 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
    for(const file of ordered){
     const state=states.get(file.name)!,loc=fileLocation(config.directory,file.name);
     const identity=await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity);
-    await check();await clearPublication(loc.directory,identity,loc.name,file.hash,file.size,state,native);
-    if(state.present)continue;
+    const after=verification.after.get(file.name),isAfter=versions.get(file.name)==='after';
+    const currentHash=isAfter&&after?hash(after):file.hash,currentSize=isAfter&&after?after.length:file.size;
+    await check();await clearPublication(loc.directory,identity,loc.name,currentHash,currentSize,state,native);
+    if(state.present&&!isAfter)continue;
+    if(state.present&&isAfter)await unlinkVerified(loc.directory,identity,loc.name,currentHash,currentSize,undefined,native);
     await ensurePolicy();await writeNew(loc.directory,identity,loc.name,contents.get(file.name)!,native);
    }
    // Verify every restored endpoint before reopening the store.

@@ -6,6 +6,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore, snapshotHash } from '../src/core/store';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
+import { createVerificationState, VerificationStore } from '../src/core/verification';
 import { deleteHistorySessions, initializeDeletionCatalogLock, restoreDeletedHistory } from '../src/core/historySessionDeletion';
 import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
@@ -45,14 +46,101 @@ describe('closed session deletion',function(){
    await store.snapshot(session.id,2,{'src/a.ts':contentHash},true);
    await store.append({...common,id:eventId,sequence:3,kind:'save',path:'src/a.ts',contentHash},100);
    await store.append({...common,id:randomUUID(),sequence:4,kind:'session-end'},100);await store.endSession(session);
-   return {sessionId:session.id,eventId};
+   return {sessionId:session.id,eventId,contentHash};
   }finally{await store.releaseWriterLease();}
  }
+ async function linkedVerification(session:{sessionId:string;contentHash:string}){
+  const store=VerificationStore.forHistory(root,workspaceId),runId=randomUUID();
+  const state=createVerificationState({'src/a.ts':session.contentHash},true,0),now=Date.now();
+  await store.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId:session.sessionId,
+   profileId:'test',startedAt:now,before:state});
+  await store.append({schemaVersion:1,kind:'completed',runId,workspaceId,profileId:'test',endedAt:now+1,
+   durationMs:1,result:'passed',exitCode:0,after:state,stateRelation:'exact'});
+  for(const phase of ['before','after'] as const)await store.appendHistoryLink({schemaVersion:1,kind:'endpoint-link',
+   runId,workspaceId,phase,sessionId:session.sessionId,sequence:3,rootCount:1,fingerprint:state.fingerprint,linkedAt:now+1});
+  await store.appendEvidence({schemaVersion:1,runId,workspaceId,mutations:{basis:'vscode-file-events',
+   coverage:'observed-only',fileEvents:1,documentChanges:0}});
+  return {store,runId};
+ }
+ test('removes and restores only exact session-linked verification runs and evidence',async()=>{
+  const a=await linkedMemorySession('linked a'),b=await linkedMemorySession('linked b');
+  const va=await linkedVerification(a),vb=await linkedVerification(b);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(preview.verificationRuns,[va.runId]);assert.equal(preview.backupMayContainOtherVerificationMetadata,true);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual((await va.store.runs()).map(run=>run.runId),[vb.runId]);
+  assert.equal(await va.store.evidence(va.runId),undefined);assert.ok(await va.store.evidence(vb.runId));
+  assert.equal((await va.store.historyLinks()).length,2);
+  const state=createVerificationState({'src/a.ts':a.contentHash},true,0);
+  await assert.rejects(va.store.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,
+   sessionId:a.sessionId,profileId:'test',startedAt:Date.now(),before:state}),/session was deleted/);
+  const restore=await restoreDeletedHistory(config,backup);assert.deepEqual(restore.verificationRuns,[va.runId]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await va.store.runs()).map(run=>run.runId)),new Set([va.runId,vb.runId]));
+  assert.equal((await va.store.historyLinks()).length,4);assert.ok(await va.store.evidence(va.runId));
+ });
+ test('recovers a verification replacement interrupted between unlink and publication',async()=>{
+  const a=await linkedMemorySession('linked a'),b=await linkedMemorySession('linked b');
+  const va=await linkedVerification(a);await linkedVerification(b);
+  const maintenance=require('../src/core/storageGarbageCollection') as typeof import('../src/core/storageGarbageCollection');
+  const original=maintenance.writeNew,dir=path.join(root,'verification');
+  Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(args[0]===dir&&args[2]==='verification-v1.jsonl')throw new Error('injected publication failure');
+   return original(...args);
+  }});
+  try{
+   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation),/interrupted/);
+  }finally{Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:original});}
+  await assert.rejects(fs.stat(path.join(dir,'verification-v1.jsonl')),{code:'ENOENT'});
+  const state=createVerificationState({'src/a.ts':a.contentHash},true,0);
+  await assert.rejects(va.store.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,
+   sessionId:a.sessionId,profileId:'test',startedAt:Date.now(),before:state}),/deletion is pending.*restore/);
+  await assert.rejects(fs.stat(path.join(dir,'verification-v1.jsonl')),{code:'ENOENT'});
+  const restore=await restoreDeletedHistory(config,backup);await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.ok((await va.store.runs()).some(run=>run.runId===va.runId));
+ });
+ test('refuses unlinked verification and mismatched endpoint fingerprints',async()=>{
+  const a=await linkedMemorySession('linked a'),verification=await linkedVerification(a);
+  const dir=path.join(root,'verification'),entries=path.join(dir,'verification-v1.jsonl');
+  const links=path.join(dir,'verification-history-links-v1.jsonl');
+  const original=await fs.readFile(entries,'utf8'),originalLinks=await fs.readFile(links,'utf8');
+  const fingerprint=createVerificationState({'src/a.ts':a.contentHash},true,0).fingerprint;
+  await fs.writeFile(entries,original.replaceAll(fingerprint,'f'.repeat(64)));
+  await fs.writeFile(links,originalLinks.replaceAll(fingerprint,'f'.repeat(64)));
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/endpoint does not match history/);
+  await fs.writeFile(entries,original);await fs.writeFile(links,originalLinks);
+  const now=Date.now(),state=createVerificationState({'src/a.ts':a.contentHash},true,0);
+  await verification.store.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,
+   profileId:'test',startedAt:now,before:state});
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));
+  await assert.rejects(fs.stat(backup),{code:'ENOENT'});
+ });
+ test('refuses to overwrite verification changed after deletion',async()=>{
+  const a=await linkedMemorySession('linked a');await linkedVerification(a);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  const file=path.join(root,'verification','verification-v1.jsonl');await fs.writeFile(file,'changed\n');
+  await assert.rejects(restoreDeletedHistory(config,backup),/conflicts/);
+  assert.equal(await fs.readFile(file,'utf8'),'changed\n');
+ });
+ test('rejects a queued verification start after deleting schema-less legacy history',async()=>{
+  const a=await linkedMemorySession('legacy'),verification=await linkedVerification(a);
+  const schema=path.join(root,'schema.json');await fs.rm(schema,{force:true});
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  // Some readers migrate a legacy schema during inspection. Exercise the
+  // writer with the schema marker absent in either case.
+  await fs.rm(schema,{force:true});
+  const state=createVerificationState({'src/a.ts':a.contentHash},true,0);
+  await assert.rejects(verification.store.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,
+   sessionId:a.sessionId,profileId:'test',startedAt:Date.now(),before:state}),/session was deleted/);
+ });
  test('deletes and restores only explicitly event-linked memory notes',async()=>{
   const a=await linkedMemorySession('linked a'),b=await linkedMemorySession('linked b');
   const memory=new DevelopmentMemoryStore(root,workspaceId);
-  const noteA=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
-  const noteB=await memory.add('Unrelated note',{kind:'event',...b,sequence:3},async()=>true);
+  const noteA=await memory.add('Selected note',{kind:'event',sessionId:a.sessionId,eventId:a.eventId,sequence:3},async()=>true);
+  const noteB=await memory.add('Unrelated note',{kind:'event',sessionId:b.sessionId,eventId:b.eventId,sequence:3},async()=>true);
   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
   assert.deepEqual(preview.memoryNotes,[noteA.id]);assert.ok(!JSON.stringify(preview).includes('Selected note'));
   await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
@@ -63,7 +151,7 @@ describe('closed session deletion',function(){
  });
  test('recovers interrupted note deletion without overwriting substituted notes',async()=>{
   const a=await linkedMemorySession('linked');const memory=new DevelopmentMemoryStore(root,workspaceId);
-  const note=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
+  const note=await memory.add('Selected note',{kind:'event',sessionId:a.sessionId,eventId:a.eventId,sequence:3},async()=>true);
   const maintenance=require('../src/core/storageGarbageCollection') as typeof import('../src/core/storageGarbageCollection');
   const original=maintenance.unlinkVerified;
   Object.defineProperty(maintenance,'unlinkVerified',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
@@ -86,13 +174,13 @@ describe('closed session deletion',function(){
   const a=await linkedMemorySession('linked'),memory=new DevelopmentMemoryStore(root,workspaceId);
   const indirect=await memory.add('Indirect',{kind:'verification',runId:randomUUID()},async()=>true);
   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));await memory.remove(indirect.id);
-  await memory.add('Invalid event',{kind:'event',...a,eventId:randomUUID(),sequence:3},async()=>true);
+  await memory.add('Invalid event',{kind:'event',sessionId:a.sessionId,eventId:randomUUID(),sequence:3},async()=>true);
   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));
   await assert.rejects(fs.stat(backup),{code:'ENOENT'});
  });
  test('rejects forged private memory in a retained backup',async()=>{
   const a=await linkedMemorySession('linked'),memory=new DevelopmentMemoryStore(root,workspaceId);
-  const note=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
+  const note=await memory.add('Selected note',{kind:'event',sessionId:a.sessionId,eventId:a.eventId,sequence:3},async()=>true);
   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
   await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
   const journalPath=path.join(backup,'journal.json');
