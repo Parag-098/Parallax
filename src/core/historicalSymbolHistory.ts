@@ -20,6 +20,7 @@ export interface SymbolHistoryEvidence {
 }
 export interface HistoricalSymbolChange {
   change:'added'|'modified'|'removed'; kind:TemporalDeclaration['kind']; name:string;
+  changeDetail?:'signature'|'body'|'signature-and-body'|'structure'|'formatting-or-comments';
   container:string[]; occurrence:number; sequence:number; timestamp:number; eventKind:HistoryEvent['kind'];
   before?:SymbolHistoryEvidence; after?:SymbolHistoryEvidence;
 }
@@ -28,6 +29,7 @@ export interface SymbolHistoryOptions {
   maxEvents?:number; maxVersions?:number; maxTotalBytes?:number; maxChanges?:number; maxDurationMs?:number;
   isCancelled?:()=>boolean;
   includeNameIndependentFingerprint?:boolean;
+  includeStructure?:boolean;
 }
 export interface SymbolHistoryResult {
   changes:HistoricalSymbolChange[]; coverage:'complete'|'partial'; limits:Limit[];
@@ -155,8 +157,16 @@ export async function compareHistoricalSymbols(store:HistoryStore,sessionId:stri
     for(const [key,old] of prior.declarations){
       const current=next.declarations.get(key);
       if(!current)emit({...common(old),change:'removed',before:evidence(prior.version,old)});
-      else if(old.fingerprint!==current.fingerprint)emit({...common(current),change:'modified',
-        before:evidence(prior.version,old),after:evidence(next.version,current)});
+      else if(old.fingerprint!==current.fingerprint){
+        const a=old.structure,b=current.structure;
+        let changeDetail:HistoricalSymbolChange['changeDetail'];
+        if(a?.signature&&b?.signature){
+          const signature=a.signature!==b.signature,body=a.body!==b.body;
+          changeDetail=signature&&body?'signature-and-body':signature?'signature':body?'body':'formatting-or-comments';
+        }else if(a?.whole&&b?.whole)changeDetail=a.whole===b.whole?'formatting-or-comments':'structure';
+        emit({...common(current),change:'modified',...(changeDetail?{changeDetail}:{}),
+          before:evidence(prior.version,old),after:evidence(next.version,current)});
+      }
     }
     for(const [key,current] of next.declarations)if(!prior.declarations.has(key))
       emit({...common(current),change:'added',after:evidence(next.version,current)});
@@ -189,7 +199,7 @@ export async function compareHistoricalSymbols(store:HistoryStore,sessionId:stri
       result.bytesRead+=read.byteLength;
       if(containsLikelySecret(read.text)){limits.add('credential-like');previous=undefined;continue;}
       let parsed;
-      try{parsed=await parser.parse(read.text,extension,()=>cancelled()||Date.now()>=deadline,undefined,true,options.includeNameIndependentFingerprint===true);}
+      try{parsed=await parser.parse(read.text,extension,()=>cancelled()||Date.now()>=deadline,undefined,true,options.includeNameIndependentFingerprint===true,options.includeStructure===true);}
       catch(error){check();if(timedOut())break;throw error;}
       check();if(timedOut())break;
       if(parsed.status!=='ok'){

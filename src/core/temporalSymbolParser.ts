@@ -19,6 +19,8 @@ export interface TemporalDeclaration {
   fingerprint?: string;
   /** Exact declaration text with only its own top-level name omitted. */
   nameIndependentFingerprint?: string;
+  /** Syntax-tree evidence, available for supported TypeScript/JavaScript declarations. */
+  structure?: {whole?:string;signature?:string;body?:string};
 }
 
 export type TemporalParserOutcome =
@@ -44,7 +46,7 @@ interface PendingRequest {
   reject: (error: Error) => void;
   timeout: NodeJS.Timeout;
   cancellationPoll: NodeJS.Timeout;
-  message: { id:number; fileName:string; text:string; symbolName?:string; includeFingerprint:boolean; includeNameIndependentFingerprint:boolean };
+  message: { id:number; fileName:string; text:string; symbolName?:string; includeFingerprint:boolean; includeNameIndependentFingerprint:boolean; includeStructure:boolean };
 }
 
 interface ParserWorkerOptions {
@@ -74,7 +76,8 @@ function validWorkerResponse(value: unknown): value is WorkerResponse {
   if (outcome.status === 'incomplete') return ['syntax-diagnostics', 'node-limit', 'declaration-limit', 'fingerprint-limit', 'parser-error', 'worker-error', 'timeout'].includes(outcome.reason ?? '');
   if (outcome.status !== 'ok' || typeof outcome.parserVersion !== 'string' || !Array.isArray(outcome.declarations) || !Number.isSafeInteger(outcome.unsupportedDeclarationCount)) return false;
   if (outcome.declarations.length > 20_000 || outcome.unsupportedDeclarationCount! < 0 || outcome.unsupportedDeclarationCount! > 1_000_000) return false;
-  return outcome.declarations.every(item => !!item && ['function','class','interface','type','enum','method','method signature','property','getter','setter'].includes(item.kind) && typeof item.name === 'string' && item.name.length <= 512 && Array.isArray(item.container) && item.container.length <= 256 && item.container.every(part => typeof part === 'string' && part.length <= 512) && Number.isSafeInteger(item.line) && item.line > 0 && Number.isSafeInteger(item.column) && item.column > 0 && Number.isSafeInteger(item.occurrence) && item.occurrence > 0 && (item.fingerprint === undefined || typeof item.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(item.fingerprint)) && (item.nameIndependentFingerprint === undefined || typeof item.nameIndependentFingerprint === 'string' && /^[a-f0-9]{64}$/.test(item.nameIndependentFingerprint)));
+  const hash=(value:unknown)=>value===undefined||typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  return outcome.declarations.every(item => !!item && ['function','class','interface','type','enum','method','method signature','property','getter','setter'].includes(item.kind) && typeof item.name === 'string' && item.name.length <= 512 && Array.isArray(item.container) && item.container.length <= 256 && item.container.every(part => typeof part === 'string' && part.length <= 512) && Number.isSafeInteger(item.line) && item.line > 0 && Number.isSafeInteger(item.column) && item.column > 0 && Number.isSafeInteger(item.occurrence) && item.occurrence > 0 && hash(item.fingerprint) && hash(item.nameIndependentFingerprint) && (item.structure===undefined||!!item.structure&&typeof item.structure==='object'&&Object.keys(item.structure).every(key=>['whole','signature','body'].includes(key))&&hash(item.structure.whole)&&hash(item.structure.signature)&&hash(item.structure.body)));
 }
 
 /** A single serial parser isolate is created lazily for each explicit search. */
@@ -86,7 +89,7 @@ export class TemporalSymbolParser {
   private ready = false;
   constructor(private readonly options:ParserWorkerOptions={}) {}
 
-  async parse(text: string, extension: string, isCancelled: () => boolean, symbolName?: string, includeFingerprint = false, includeNameIndependentFingerprint = false): Promise<TemporalParserOutcome> {
+  async parse(text: string, extension: string, isCancelled: () => boolean, symbolName?: string, includeFingerprint = false, includeNameIndependentFingerprint = false, includeStructure = false): Promise<TemporalParserOutcome> {
     if (this.disposed) throw new Error('Temporal symbol parser is disposed');
     if (!supportedExtensions.has(extension.toLowerCase())) return { status: 'unsupported', reason: 'extension' };
     if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_TEMPORAL_SYMBOL_FILE_BYTES) return { status: 'unsupported', reason: 'too-large' };
@@ -103,7 +106,7 @@ export class TemporalSymbolParser {
         if (isCancelled()) this.cancelWorker();
       }, 25);
       this.pending = { id, resolve, reject, timeout, cancellationPoll,
-        message:{ id, fileName:workerFileName(extension.toLowerCase()), text, symbolName, includeFingerprint, includeNameIndependentFingerprint } };
+        message:{ id, fileName:workerFileName(extension.toLowerCase()), text, symbolName, includeFingerprint, includeNameIndependentFingerprint, includeStructure } };
       if(this.ready)this.dispatch(worker,this.pending);
     });
   }

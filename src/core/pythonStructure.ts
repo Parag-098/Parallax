@@ -11,7 +11,7 @@ export interface PythonStructure {
 }
 
 /** Syntax-only analysis. Python code is parsed locally and is never executed. */
-export function inspectPython(text:string,symbolName?:string,includeFingerprint=false):PythonStructure{
+export function inspectPython(text:string,symbolName?:string,includeFingerprint=false,includeStructure=false):PythonStructure{
  const tree=parser.parse(text),declarations:TemporalDeclaration[]=[],imports:PythonImport[]=[];
  const lines=[0];for(let i=0;i<text.length;i++)if(text.charCodeAt(i)===10)lines.push(i+1);
  const position=(offset:number):{line:number;column:number}=>{
@@ -20,7 +20,24 @@ export function inspectPython(text:string,symbolName?:string,includeFingerprint=
   return {line:low+1,column:offset-lines[low]!+1};
  };
  const occurrences=new Map<string,number>();
- let visited=0,count=0,units=0;
+ let visited=0,count=0,units=0,structureNodes=0,unsupportedStructure=false;
+ type PythonNode=typeof tree.topNode;
+ const structureHash=(root:PythonNode,exclude?:PythonNode):string|undefined=>{
+  const hash=createHash('sha256').update('parallax-python-tree-v1\0'),nodes=[root];
+  while(nodes.length){
+   const current=nodes.pop()!;
+   if(++structureNodes>400_000)return undefined;
+   // Lezer omits literal spans inside f-strings and exposes only escapes inside strings.
+   if(current.name==='FormatString'){unsupportedStructure=true;return undefined;}
+   if(current.name==='String'){hash.update(JSON.stringify(['String',0,text.slice(current.from,current.to)]));continue;}
+   if(exclude&&current.name===exclude.name&&current.from===exclude.from&&current.to===exclude.to){hash.update('body;');continue;}
+   const children:PythonNode[]=[];
+   for(let child=current.firstChild;child;child=child.nextSibling)if(child.name!=='Comment')children.push(child);
+   hash.update(JSON.stringify(children.length?[current.name,children.length]:[current.name,0,text.slice(current.from,current.to)]));
+   for(let i=children.length-1;i>=0;i--)nodes.push(children[i]!);
+  }
+  return hash.digest('hex');
+ };
  type Frame={node:typeof tree.topNode;container:string[];parentKind?:'class'|'function'};
  const stack:Frame[]=[{node:tree.topNode,container:[]}];
  const incomplete=(reason:'syntax-diagnostics'|'node-limit'|'declaration-limit'|'fingerprint-limit'):PythonStructure=>
@@ -45,7 +62,20 @@ export function inspectPython(text:string,symbolName?:string,includeFingerprint=
      units+=decorated.to-decorated.from;if(units>FINGERPRINT_LIMIT)return incomplete('fingerprint-limit');
      fingerprint=createHash('sha256').update(text.slice(decorated.from,decorated.to),'utf8').digest('hex');
     }
-    declarations.push({kind,name,container,occurrence,...position(decorated.from),...(fingerprint?{fingerprint}:{})});
+    let structure:TemporalDeclaration['structure'];
+    if(includeStructure){
+     unsupportedStructure=false;
+     units+=decorated.to-decorated.from;if(units>FINGERPRINT_LIMIT)return incomplete('fingerprint-limit');
+     if(isClass){
+      const whole=structureHash(decorated);if(!whole&&!unsupportedStructure)return incomplete('fingerprint-limit');if(whole)structure={whole};
+     }else{
+      const body=node.getChild('Body'),signature=structureHash(decorated,body??undefined);
+      const bodyHash=signature&&body?structureHash(body):undefined;
+      if((!signature||body&&!bodyHash)&&!unsupportedStructure)return incomplete('fingerprint-limit');
+      if(signature&&!unsupportedStructure)structure={signature,...(bodyHash?{body:bodyHash}:{})};
+     }
+    }
+    declarations.push({kind,name,container,occurrence,...position(decorated.from),...(fingerprint?{fingerprint}:{}),...(structure?{structure}:{})});
    }
    nextContainer=[...container,name];nextKind=isClass?'class':'function';
   }else if(node.name==='ImportStatement'){

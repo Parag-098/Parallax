@@ -909,13 +909,13 @@ async function showStructuralSymbolHistory():Promise<void>{
   if(!selected||!current())return;
   const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Comparing structural symbol history',cancellable:true},
    async(_progress,token)=>compareHistoricalSymbols(history,sessionId,selected.name,{excludePatterns:policy.patterns,
-    multiRootPrefixes:policy.rootPrefixes,isCancelled:()=>token.isCancellationRequested||!current()}));
+    multiRootPrefixes:policy.rootPrefixes,includeStructure:true,isCancelled:()=>token.isCancellationRequested||!current()}));
   if(!current())return;
   if(!result.changes.length){void vscode.window.showInformationMessage(`No supported declaration changes found. Coverage is ${result.coverage}.`);return;}
   const picked=await vscode.window.showQuickPick(result.changes.map(change=>({
    label:`${change.change} · ${change.name} · ${change.kind}`,
    description:`${change.container.length?change.container.join('.')+'.':''}#${change.sequence}`,
-   detail:`${change.after?.path??change.before?.path??selected.name} · syntactic declaration evidence`,change,
+   detail:`${change.after?.path??change.before?.path??selected.name} · ${change.changeDetail?.replace(/-/g,' ')??'syntactic declaration evidence'}`,change,
   })),{title:'Structural symbol changes',placeHolder:`${result.coverage} coverage · ${result.versionsScanned} versions · ${result.limits.join(', ')}`,
    matchOnDescription:true,matchOnDetail:true});
   if(!picked||!current())return;

@@ -40,6 +40,7 @@ Statuses below reflect the repository implementation as currently verified.
 | [Agent Observability and Risk](agent-observability-and-risk.md) | Partial | Real offline Codex turn and Claude Code session boundaries, plus manual risk review, are supported. Provider semantics and broader policy coverage remain limited. |
 | [Experiments and Parallel Workspaces](experiments-and-parallel-workspaces.md) | Partial | Manage, compare, archive and selectively merge local copies. Manual copies have no execution sandbox. |
 | [Temporal Intelligence and Memory](temporal-intelligence-and-memory.md) | Partial | Bounded syntax search, [TypeScript semantic lineage](semantic-symbol-lineage.md), and evidence-linked memory are available. Broader project resolution remains open. |
+| [Historical structure details](historical-structure-details.md) | Implemented | Classify bounded TypeScript, JavaScript and Python declaration changes. |
 | [CLI, MCP, and Bug Packages](cli-mcp-and-bug-packages.md) | Partial | Bounded read-only inspection and confirmation-gated bundle staging are available. |
 | [Smart Checkpoints and Productivity](smart-checkpoints-and-productivity.md) | Partial | Opt-in triggers, summaries and cross-session comparisons use recorded activity. |
 | [Optional AI Intelligence](optional-ai-intelligence.md) | Partial | A consent-gated local Ollama adapter explains aggregate session observations. |

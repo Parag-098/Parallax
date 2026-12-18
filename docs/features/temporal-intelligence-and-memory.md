@@ -7,6 +7,8 @@
 
 The TypeScript checker can trace named-import witnesses across two to six recorded endpoints, including unchanged-body moves and renames. Hidden sources, ambiguity and unsupported projects fail closed. The result provides continuity evidence without establishing unique semantic identity. See [semantic symbol lineage](semantic-symbol-lineage.md) for limits and recovery behavior.
 
+The structural history command also distinguishes bounded TypeScript, JavaScript and Python signature, body, structural, and formatting/comment changes. See [historical structure details](historical-structure-details.md).
+
 ## Problem
 
 File-level history does not directly answer where a symbol existed, what changed it, or which prior attempts and verified states are relevant.
