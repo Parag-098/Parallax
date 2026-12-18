@@ -55,9 +55,9 @@ ${windowsWorkspaceRestoreSource}
    } finally {$session.Dispose()}
    [Console]::Out.WriteLine('OK|'+$result)
   } catch {
-   $ex=$_.Exception;$recovery=$false;$reason='refused'
-   while($null -ne $ex){if($ex.Message.StartsWith('Recovery required:')){$recovery=$true};if($ex -is [System.ComponentModel.Win32Exception]){$reason=if($ex.NativeErrorCode -in @(681,4395)){'reparse'}else{'native-'+$ex.NativeErrorCode}};if($ex -is [System.IO.InvalidDataException] -and $ex.Message -in @('Unsupported workspace file','Workspace file exceeds its size limit','Workspace file changed','Workspace file appeared','Workspace file disappeared','Workspace root changed','Reparse, hardlink or unsupported entry','Workspace parent missing','Invalid restore endpoints')){$reason=$ex.Message};$ex=$ex.InnerException}
-   if($recovery){[Console]::Out.WriteLine('ERR|recovery')}else{[Console]::Out.WriteLine('ERR|refused|'+$reason)}
+   $ex=$_.Exception;$recovery=$false;$reason='refused';$phase='unknown';$native='unknown'
+   while($null -ne $ex){if($ex.Message.StartsWith('Recovery required:')){$recovery=$true;$phase=switch($ex.Message){'Recovery required: original retained at backup'{'original'}'Recovery required: staging cleanup failed'{'staging'}'Recovery required: backup directory retained'{'directory'}'Recovery required: workspace changed before cleanup failed'{'published'}'Recovery required: publication completed but cleanup failed'{'published'}default{'unknown'}}};if($ex -is [System.ComponentModel.Win32Exception]){$native=[string]$ex.NativeErrorCode;$reason=if($ex.NativeErrorCode -in @(681,4395)){'reparse'}else{'native-'+$ex.NativeErrorCode}};if($ex -is [System.IO.InvalidDataException] -and $ex.Message -in @('Unsupported workspace file','Workspace file exceeds its size limit','Workspace file changed','Workspace file appeared','Workspace file disappeared','Workspace root changed','Reparse, hardlink or unsupported entry','Workspace parent missing','Invalid restore endpoints')){$reason=$ex.Message};$ex=$ex.InnerException}
+   if($recovery){[Console]::Out.WriteLine('ERR|recovery|'+$phase+'|'+$native)}else{[Console]::Out.WriteLine('ERR|refused|'+$reason)}
   }
   [Console]::Out.Flush()
  }
@@ -106,7 +106,7 @@ ${windowsWorkspaceRestoreSource}
    if(!this.started&&line==='READY'){this.started=true;this.readyResolve();this.arm(120000);continue;}
    const pending=this.pending;if(!pending){this.fail();return;}
    this.pending=undefined;this.arm(120000);
-   if(line==='ERR|recovery')pending.reject(new Error('Workspace restore recovery required; inspect the journal and backup'));
+   if(/^ERR\|recovery\|(original|staging|directory|published|unknown)\|(?:\d+|unknown)$/.test(line))pending.reject(new Error('Workspace restore recovery required ('+line.split('|').slice(2).join(', ')+'); inspect the journal and backup'));
    else if(line.startsWith('ERR|refused|')){
     const reason=line.slice(12);
     pending.reject(new Error('Workspace restore refused: '+(reason==='reparse'?'symlink or reparse point':reason)));

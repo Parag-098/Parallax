@@ -1,11 +1,23 @@
 import * as ts from 'typescript';
 import { hashContent } from './content';
 import { historicalSemanticBindings } from './semanticBindingHistory';
-import { historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG, historicalTsResolver } from './historicalTsResolution';
+import { historicalTsProject } from './historicalTsProject';
 
 export interface SemanticRenameSelection {
  id:string; label:string;
  files:{path:string;base:string;desired:string}[];
+}
+
+function recoveryResolver(files:Record<string,string>,target:string):ReturnType<typeof historicalTsResolver>|undefined{
+ const configs=Object.keys(files).filter(name=>HISTORICAL_TS_CONFIG.test(name));
+ if(configs.length!==1)return historicalTsResolver(files);
+ const project=historicalTsProject(files,target);
+ const sources=Object.keys(files).filter(name=>/\.(?:ts|tsx)$/i.test(name));
+ // Recovery scans every consumer. Withhold choices if the selected project
+ // cannot account for all recorded source files.
+ if(!project||project.sourceFiles.length!==sources.length)return undefined;
+ return historicalTsResolver(project.resolutionFiles);
 }
 
 /** Build identifier-only recovery choices from verified historical binding evidence.
@@ -15,8 +27,8 @@ export interface SemanticRenameSelection {
 export function semanticRenameRecoverySelections(current:Record<string,string>,historical:Record<string,string>,target:string):SemanticRenameSelection[]{
  const analysis=historicalSemanticBindings(current,historical,target);
  if(analysis.status!=='bounded')return [];
- const resolver=historicalTsResolver(current),pastResolver=historicalTsResolver(historical);
- if(resolver.incomplete||pastResolver.incomplete)return [];
+ const resolver=recoveryResolver(current,target),pastResolver=recoveryResolver(historical,target);
+ if(!resolver||!pastResolver||resolver.incomplete||pastResolver.incomplete)return [];
  const groups=new Map<string,typeof analysis.entries>();
  for(const entry of analysis.entries){
   if(entry.relation!=='rename-candidate')continue;

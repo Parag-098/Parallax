@@ -84,6 +84,17 @@ public sealed class ParallaxWorkspaceRestore : IDisposable {
         try {for(int i=0;i<IntPtr.Size*2;i++)Marshal.WriteByte(io,i,0);Marshal.WriteByte(data,1);Complete(NtSetInformationFile(file,io,data,1,13),file,io);}
         finally {Marshal.FreeHGlobal(io);Marshal.FreeHGlobal(data);}
     }
+    // NTFS may retain a delete-pending child while another reader closes its
+    // handle. Retry only the already-pinned directory's deletion, never the write.
+    static void DeleteEmptyDirectory(SafeFileHandle directory) {
+        for(int attempt=0;;attempt++) {
+            try {DeleteHandle(directory);return;}
+            catch(Win32Exception ex) {
+                if((ex.NativeErrorCode!=145&&ex.NativeErrorCode!=32)||attempt>=20)throw;
+                System.Threading.Thread.Sleep(50);
+            }
+        }
+    }
     static byte[] Bytes(SafeFileHandle file) {
         FileInfo before=Info(file);ulong length=((ulong)before.SizeHigh<<32)|before.SizeLow;
         if(length>MaxBytes)throw new InvalidDataException("Workspace file exceeds its size limit");
@@ -272,7 +283,7 @@ public sealed class ParallaxWorkspaceRestore : IDisposable {
             }
             if(temporary!=null) {Rename(temporary,Parent,name);published=true;}
             if(original!=null) {DeleteHandle(original);original.Dispose();original=null;moved=false;committed=true;}
-            if(backupDir!=null) {DeleteHandle(backupDir);backupDir.Dispose();backupDir=null;}
+            if(backupDir!=null) {DeleteEmptyDirectory(backupDir);backupDir.Dispose();backupDir=null;}
         } catch(Exception ex) {
             // Never replace a competing file during compensation. Preserve named
             // evidence when a rollback cannot be completed without clobbering.

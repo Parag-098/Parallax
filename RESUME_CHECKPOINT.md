@@ -2,6 +2,10 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+Commit `1b0a51b98bdadf8826899ab9189d7338f5cd1df1` added historical TypeScript inheritance. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50192912200) failed both unit suites on an invalid no-base-URL alias fixture. The fixture is corrected. The follow-up adds named base configuration capture and single-project recovery, rejects ambiguous named-only projects, and fixes graph source selection. Independent review approved the changes.
+
+The preceding Windows host run exposed an intermittent restore cleanup failure. Windows now retries deletion of the same pinned backup directory for bounded sharing/nonempty errors and reports bounded recovery diagnostics. The Windows identity-change test seam remains active until explicitly reset. Independent review approved the cleanup changes. Windows full tests passed with 723 passing and 22 pending on the preceding build, followed by 12 focused final tests, build, lint, typecheck and Windows source-host acceptance on the final changes. Push this milestone and verify the hosted jobs, including packaged hosts.
+
 Commit `334ce179fefc75f489c593d12b087338c8a7fca4` moved verification reconstruction into the bounded worker. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50191895132) is being checked. Current changes support bounded relative TypeScript configuration inheritance and reject ambiguous project roots, invalid aliases and triple-slash references. Independent review approved the corrected source. Build, lint, typecheck and 50 focused tests passed. Push this milestone and verify hosted results.
 
 Commit `23e86a4555faa191387f35cebc8c4863065da795` added complete-anchor workspace reconstruction. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50189742187) passed Linux and audit and failed Windows in a follow-up preview test. The test declined the existing-copy cleanup prompt, leaving no new copy to assert. The harness now explicitly handles the cleanup prompt.

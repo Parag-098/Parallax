@@ -2,6 +2,7 @@ import * as path from 'path';
 import * as ts from 'typescript';
 
 export const HISTORICAL_TS_CONFIG = /(^|\/)tsconfig\.json$/i;
+export const HISTORICAL_TS_CONFIG_FILE = /(^|\/)tsconfig(?:\.[a-z0-9_-]+)*\.json$/i;
 const SOURCE = /\.(?:ts|tsx|js|jsx)$/i;
 const ROOT = '/parallax-history';
 const MAX_CONFIGS = 64;
@@ -30,7 +31,9 @@ export function historicalTsResolver(files:Record<string,string>):{
  incomplete:boolean;
 } {
  const sources = new Map<string,string>(), dirs = new Set<string>(['/',ROOT]), configs = new Map<string,Config>();
- let incomplete = false;
+ const namedOnly=Object.keys(files).some(name=>HISTORICAL_TS_CONFIG_FILE.test(name))&&
+  !Object.keys(files).some(name=>HISTORICAL_TS_CONFIG.test(name));
+ let incomplete = namedOnly;
  for (const [name,text] of Object.entries(files)) {
   if (!SOURCE.test(name) && !HISTORICAL_TS_CONFIG.test(name)) continue;
   if (!safeRelative(name) || path.posix.normalize(name) !== name || name.startsWith('../')) { incomplete=true; continue; }
@@ -111,6 +114,7 @@ export function historicalTsResolver(files:Record<string,string>):{
   host, incomplete,
   optionsFor:from=>configFor(from)?.options??defaults,
   resolve:(from,spec)=>{
+   if(namedOnly)return {incomplete:true};
    if (!SOURCE.test(from) || !safeRelative(from) || path.posix.normalize(from)!==from || from.startsWith('../') ||
        !spec || spec.length>1024 || spec.includes('\\') || spec.includes('\0') || spec.startsWith('/') || /^[a-z]:/i.test(spec)) return {incomplete:true};
    const config=configFor(from);

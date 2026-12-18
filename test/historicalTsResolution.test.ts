@@ -8,7 +8,7 @@ describe('historical TypeScript project aliases', () => {
    'tsconfig.json':'{ // recorded config\n "compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}} }',
    'src/core.ts':'export const run=1;',
    'src/use.ts':"import {run} from '@app/core';",
-   'packages/other/tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["lib/*"]}}}',
+   'packages/other/tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["./lib/*"]}}}',
    'packages/other/lib/core.ts':'export const run=2;',
    'packages/other/use.js':"import {run} from '@app/core';",
   });
@@ -38,6 +38,12 @@ describe('historical TypeScript project aliases', () => {
   }
  });
 
+ it('withholds resolution when only named project configurations are recorded',()=>{
+  const resolver=historicalTsResolver({'tsconfig.app.json':'{"include":["src/core.ts"]}',
+   'src/core.ts':'export const value=1;','src/use.ts':"import {value} from './core';"});
+  assert.equal(resolver.incomplete,true);assert.deepEqual(resolver.resolve('src/use.ts','./core'),{incomplete:true});
+ });
+
  it('links changed exports and transitive dependents through recorded aliases', async () => {
   const result=await analyzeImpactSources({target:'src/core.ts',before:'export function run(){return 1;}',files:{
    'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}',
@@ -52,7 +58,7 @@ describe('historical TypeScript project aliases', () => {
 
  it('marks unresolved explicit aliases incomplete', async () => {
   const result=await analyzeImpactSources({target:'src/core.ts',files:{
-   'tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["src/*"]}}}',
+   'tsconfig.json':'{"compilerOptions":{"paths":{"@app/*":["./src/*"]}}}',
    'src/core.ts':'export const run=1;',
    'src/use.ts':"import '@app/missing';",
   }});

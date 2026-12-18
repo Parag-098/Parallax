@@ -14,7 +14,7 @@ describe('historical dependency graph index',()=>{
    const workspaceId=hashContent('graph-workspace'),store=new HistoryStore(root,workspaceId),session=await store.startSession();
    const files:Record<string,string>={};
    for(const [name,source] of Object.entries({
-    'pkg/__init__.py':'','pkg/core.py':'def run(): pass\n','pkg/use.py':'from .core import run\n',
+    'aaa/tsconfig.base.json':'{}','pkg/__init__.py':'','pkg/core.py':'def run(): pass\n','pkg/use.py':'from .core import run\n',
     'private/secret.py':'from pkg.core import run\n',
    }))files[name]=await store.storeContent(source);
    const common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:1};

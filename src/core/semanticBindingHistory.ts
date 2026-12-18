@@ -2,7 +2,7 @@ import * as path from 'path';
 import * as ts from 'typescript';
 import { createHash } from 'crypto';
 import { SemanticBindingAnalysis, SemanticBindingEvidence } from './changeImpactTypes';
-import { HISTORICAL_TS_CONFIG, historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG, HISTORICAL_TS_CONFIG_FILE, historicalTsResolver } from './historicalTsResolution';
 import { historicalTsProject } from './historicalTsProject';
 
 const ROOT='/parallax-history';
@@ -17,7 +17,7 @@ const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 
 function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
- const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG.test(name));
+ const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name));
  // JavaScript inclusion and output-directory rules remain outside the bounded model.
  if(entries.some(([name])=>/\.(?:js|jsx)$/i.test(name)||name.split('/').some(part=>part.startsWith('.')||/^(?:node_modules|bower_components|jspm_packages)$/i.test(part))))return undefined;
  if(!SOURCE.test(target)||!Object.hasOwn(files,target)||entries.length>MAX_FILES||

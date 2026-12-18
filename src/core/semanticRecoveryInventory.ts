@@ -4,8 +4,9 @@ import { hashContent } from './content';
 import { isExcluded, isExcludedDirectory } from './excludes';
 import { containsLikelySecret } from './secretDetection';
 import { readWorkspaceSelectiveCurrent } from './workspaceSelectiveRecovery';
+import { HISTORICAL_TS_CONFIG_FILE as CONFIG } from './historicalTsResolution';
 
-const SOURCE=/\.(?:ts|tsx|js|jsx)$/i,CONFIG=/(^|\/)tsconfig\.json$/i;
+const SOURCE=/\.(?:ts|tsx|js|jsx)$/i;
 
 /** Verify the complete eligible source inventory before a semantic recovery.
  * Only selected files may differ from the recorded endpoint. */

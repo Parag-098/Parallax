@@ -17,6 +17,15 @@ describe('semantic rename recovery selections',()=>{
   assert.ok(plan.files.every(f=>f.status==='ready'));
   assert.equal(plan.files.find(f=>f.path==='src/use.ts')?.after,"import { older as run } from './core';\n\n// context\n\nrun(42);\n");
  });
+ it('uses the same flattened inherited configuration for recovery',()=>{
+  const config={'tsconfig.json':'{"extends":"./tsconfig.base.json","include":["src/**/*.ts"]}',
+   'tsconfig.base.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["src/core"]}}}'};
+  const a={...current,...config,'src/use.ts':current['src/use.ts'].replace("'./core'","'@core'")};
+  const b={...historical,...config,'src/use.ts':historical['src/use.ts'].replace("'./core'","'@core'")};
+  const choices=semanticRenameRecoverySelections(a,b,'src/core.ts');
+  assert.equal(choices.length,1);assert.equal(choices[0]?.files.length,3);
+  assert.ok(choices[0]?.files.find(file=>file.path==='src/use.ts')?.desired.includes('older as run'));
+ });
  it('refuses unaliased, namespace, re-export, dynamic and conflicting uses',()=>{
   for(const extra of ["import { newer } from './core'; newer();","import * as core from './core';",
    "export * from './core';","const core=require('./core');","const newer=2;"]){

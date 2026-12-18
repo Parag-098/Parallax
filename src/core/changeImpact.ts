@@ -9,6 +9,7 @@ import { DependencyGraphIndex, DependencyGraphSnapshot } from './dependencyGraph
 import { hashContent } from './content';
 import { SemanticRenameSelection } from './semanticRenameRecovery';
 import type { SemanticHistoryEndpoint, SemanticHistoryResult } from './semanticBindingHistory';
+import { HISTORICAL_TS_CONFIG_FILE as HISTORICAL_TS_CONFIG } from './historicalTsResolution';
 
 /** Load only verified, visible historical text for bounded semantic recovery. */
 export async function semanticRecoverySources(store:HistoryStore,sessionId:string,before:number,after:number,
@@ -54,7 +55,6 @@ export function runSemanticRecoveryWorker(input:{current:Record<string,string>;h
 }
 
 
-const HISTORICAL_TS_CONFIG=/(^|\/)tsconfig\.json$/i;
 const SOURCE=/\.(?:ts|tsx|js|jsx|py)$/i;
 const FILE_LIMIT=2000,FILE_BYTES=512*1024,TOTAL_BYTES=16*1024*1024;
 
@@ -272,7 +272,7 @@ export async function historicalDependencyGraph(store:HistoryStore,sessionId:str
   files[name]=value.text;
  }
  check();
- const target=Object.keys(files)[0];
+ const target=Object.keys(files).find(name=>SOURCE.test(name));
  const result=target?await analyzeImpactSources({files,target,includeGraph:true,tsConfigUnavailable},isCancelled):undefined;
  check();
  const graph:DependencyGraphSnapshot={edges:result?.graph??[],incomplete:incomplete||!!result?.incomplete,

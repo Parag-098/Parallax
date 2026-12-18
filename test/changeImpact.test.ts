@@ -104,6 +104,19 @@ describe('structural change impact', () => {
     assert.ok(f.reads.includes(hashContent(config)));
   });
 
+  it('loads named historical TypeScript base configurations for semantic bindings', async () => {
+    const base='{"compilerOptions":{"baseUrl":".","paths":{"@core":["src/core"]}}}';
+    const config='{"extends":"./tsconfig.base.json","include":["src/**/*.ts"]}';
+    const core='export function run(){return 2;}';
+    const f=historyFixture({'tsconfig.json':config,'tsconfig.base.json':base,'src/core.ts':'export function run(){return 1;}',
+      'src/use.ts':"import {run} from '@core'; run();"},
+      [event(3,'modify',{path:'src/core.ts',contentHash:hashContent(core)})],[core]);
+    const result=await analyzeHistoricalChangeImpact(f.history,sessionId,2,3,'src/core.ts',[]);
+    assert.ok(f.reads.includes(hashContent(base)),'the recorded base configuration is read');
+    assert.equal(result.semanticBindings?.status,'bounded');
+    assert.equal(result.semanticBindings?.entries[0]?.consumer,'src/use.ts');
+  });
+
   it('resolves changed TypeScript exports through aliases without matching unrelated names', async () => {
     const result = await analyzeImpactSources({
       target: 'src/core.ts', before: 'export function run() { return 1; }',

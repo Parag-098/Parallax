@@ -1,7 +1,7 @@
 import * as path from 'path';
 import * as ts from 'typescript';
 import { ImpactReferences, ImpactSymbolChange } from './changeImpactTypes';
-import { HISTORICAL_TS_CONFIG, historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG_FILE, historicalTsResolver } from './historicalTsResolution';
 
 const ROOT = '/parallax-history';
 const SOURCE = /\.(?:ts|tsx|js|jsx)$/i;
@@ -15,7 +15,7 @@ export function historicalImpactReferences(files: Record<string, string>, target
   const unavailable: ImpactReferences = { status: 'unavailable', entries: [] };
   if (!SOURCE.test(target) || !Object.hasOwn(files, target)) return unavailable;
   if (!changes.length) return { status: 'bounded', entries: [] };
-  const entries = Object.entries(files).filter(([name]) => SOURCE.test(name) || HISTORICAL_TS_CONFIG.test(name));
+  const entries = Object.entries(files).filter(([name]) => SOURCE.test(name) || HISTORICAL_TS_CONFIG_FILE.test(name));
   if (entries.length > MAX_FILES || entries.reduce((n, [, text]) => n + Buffer.byteLength(text), 0) > MAX_BYTES) return unavailable;
   if (entries.some(([name]) => name.includes('\\') || name.includes('\0') || path.posix.isAbsolute(name) ||
     path.posix.normalize(name) !== name || name === '..' || name.startsWith('../'))) return unavailable;

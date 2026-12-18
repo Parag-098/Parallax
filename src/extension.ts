@@ -2289,7 +2289,7 @@ async function searchHistoricalSymbolCommand():Promise<void>{
 }
 interface VerificationManifestCapture {state:ReturnType<typeof createVerificationState>;files:Record<string,string>;patterns:string[];}
 function verificationExclusionsMatch(patterns:readonly string[]):boolean{return JSON.stringify(vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]))===JSON.stringify(patterns);}
-function lastKnownWorkingStateWorkspaceMatches(workspaceId:string):boolean{if(process.env.PARALLAX_TEST_HOOKS==='true'&&testLkwWorkspaceIdentityChanged){testLkwWorkspaceIdentityChanged=false;return false;}return workspaceIdentity(vscode.workspace.workspaceFolders??[])===workspaceId;}
+function lastKnownWorkingStateWorkspaceMatches(workspaceId:string):boolean{if(process.env.PARALLAX_TEST_HOOKS==='true'&&testLkwWorkspaceIdentityChanged)return false;return workspaceIdentity(vscode.workspace.workspaceFolders??[])===workspaceId;}
 async function captureVerificationManifest(context:vscode.ExtensionContext,roots:readonly vscode.WorkspaceFolder[]):Promise<VerificationManifestCapture>{
  const config=vscode.workspace.getConfiguration('parallax'),patterns=config.get<string[]>('excludePatterns',[]);
  const descriptors=roots.map(root=>{

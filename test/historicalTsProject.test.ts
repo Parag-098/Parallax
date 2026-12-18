@@ -59,6 +59,20 @@ describe('historical TypeScript project membership',()=>{
    {sequence:2,target:'pkg/core.ts',files:state}]);
   assert.equal(result.status,'bounded');assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['pkg/use.ts']);
  });
+ it('loads named recorded base configurations without treating them as project roots',()=>{
+  const state={'tsconfig.base.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["pkg/core"]}}}',
+   'pkg/tsconfig.json':'{"extends":"../tsconfig.base.json","include":["*.ts"]}',
+   'pkg/core.ts':'export const value=1;', 'pkg/use.ts':"import { value } from '@core'; value();"};
+  assert.deepEqual(historicalTsProject(state,'pkg/core.ts')?.rootFiles.sort(),['pkg/core.ts','pkg/use.ts']);
+  const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
+   {sequence:2,target:'pkg/core.ts',files:state}]);
+  assert.equal(result.status,'bounded');assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['pkg/use.ts']);
+  const missing={...state};delete (missing as Record<string,string>)['tsconfig.base.json'];
+  assert.equal(historicalTsProject(missing,'pkg/core.ts'),undefined);
+  const namedOnly={'tsconfig.app.json':'{"include":["core.ts"]}','core.ts':'export const value=1;',
+   'use.ts':"import {value} from './core';"};
+  assert.equal(historicalTsProject(namedOnly,'core.ts'),undefined);
+ });
  it('rejects cyclic, external and unrecorded configuration inheritance',()=>{
   for(const parent of ['../missing/tsconfig.json','../../tsconfig.json','@company/config','./tsconfig.json']){
    assert.equal(historicalTsProject({...files,'pkg/tsconfig.json':JSON.stringify({extends:parent}),
