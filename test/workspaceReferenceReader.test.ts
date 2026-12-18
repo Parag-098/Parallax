@@ -5,7 +5,7 @@ import * as path from 'path';
 import { HistoryStore } from '../src/core/store';
 import { reconstructWorkspaceAt } from '../src/core/reconstruct';
 import { WorkspaceReferenceCancelledError, WorkspaceReferenceReader } from '../src/core/workspaceReferenceReader';
-import { isWorkspaceReferenceResult } from '../src/core/workspaceReferenceProtocol';
+import { isWorkspaceReferenceResult, validateWorkspaceReferenceResult } from '../src/core/workspaceReferenceProtocol';
 
 describe('workspace reference worker',()=>{
  let root:string,store:HistoryStore,sessionId:string,reader:WorkspaceReferenceReader;
@@ -37,14 +37,29 @@ describe('workspace reference worker',()=>{
   assert.deepEqual(new Map(result.entries),expected);assert.deepEqual([...expected.keys()],['b.ts']);
   assert.deepEqual(result.omittedPaths,['omitted.bin']);
  });
+ it('enforces narrower verification limits and rejects invalid bounds',async()=>{
+  await assert.rejects(reader.read(store,sessionId,3,()=>false,{maxEvents:1}),/exceeds 1 events/);
+  await assert.rejects(reader.read(store,sessionId,3,()=>false,{maxSnapshotBytes:1}),/complete inventory/);
+  await assert.rejects(reader.read(store,sessionId,3,()=>false,{maxFiles:100_001}),/Invalid/);
+  const hash=await store.storeContent('new');await store.append({schemaVersion:1,workspaceId:'workspace',sessionId,id:'four',sequence:4,timestamp:1,kind:'create',path:'new.ts',contentHash:hash},100);
+  await assert.rejects(reader.read(store,sessionId,4,()=>false,{maxFiles:1}),/limit/);
+ });
  it('cancels active work and rejects new work after disposal',async()=>{
   let cancelled=false;const pending=reader.read(store,sessionId,3,()=>cancelled);cancelled=true;
   await assert.rejects(pending,WorkspaceReferenceCancelledError);
   const next=reader.read(store,sessionId,3);reader.dispose();await assert.rejects(next,WorkspaceReferenceCancelledError);
   await assert.rejects(reader.read(store,sessionId,3),WorkspaceReferenceCancelledError);
  });
- it('rejects concurrent work and malformed or unsafe results',async()=>{
-  const pending=reader.read(store,sessionId,3);await assert.rejects(reader.read(store,sessionId,3),/already running/);await pending;
+ it('serializes concurrent work and cancels queued requests',async()=>{
+  let cancelled=false;const first=reader.read(store,sessionId,3),queued=reader.read(store,sessionId,3,()=>cancelled);
+  cancelled=true;await assert.rejects(queued,WorkspaceReferenceCancelledError);await first;
+  const results=await Promise.all([reader.read(store,sessionId,3),reader.read(store,sessionId,3)]);
+  assert.deepEqual(results[0],results[1]);
+ });
+ it('bounds the queue and rejects malformed or unsafe results',async()=>{
+  let cancelled=false;const pending=Array.from({length:8},()=>reader.read(store,sessionId,3,()=>cancelled));
+  const settled=Promise.allSettled(pending);await assert.rejects(reader.read(store,sessionId,3),/Too many/);
+  cancelled=true;assert.ok((await settled).every(result=>result.status==='rejected'));
   const hash='a'.repeat(64),valid={entries:[['a.ts',hash]],omittedPaths:[],omissionsTruncated:false};
   assert.equal(isWorkspaceReferenceResult(valid),true);
   assert.equal(isWorkspaceReferenceResult({...valid,entries:[['../outside',hash]]}),false);
@@ -59,5 +74,11 @@ describe('workspace reference worker',()=>{
   await new Promise<void>(resolve=>setImmediate(()=>{hostResponded=true;resolve();}));
   const result=await pending;assert.equal(hostResponded,true);assert.equal(result.entries.length,5000);
   assert.ok(result.entries.every(([,value])=>value===hash));
+ });
+ it('yields and can cancel during response validation',async()=>{
+  const hash='a'.repeat(64),result={entries:Array.from({length:20_000},(_,index)=>[`src/file-${index}.ts`,hash]),omittedPaths:[],omissionsTruncated:false};
+  let cancelled=false;const validation=validateWorkspaceReferenceResult(result,()=>cancelled);
+  setImmediate(()=>{cancelled=true;});assert.equal(await validation,false);
+  assert.equal(await validateWorkspaceReferenceResult(result,()=>false),true);
  });
 });

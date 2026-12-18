@@ -14,9 +14,9 @@ import { HistoryEvent, Session, Snapshot } from './core/model';
 import { decodeUtf8Text, hashContent, isSupportedText } from './core/content';
 import { containsLikelySecret } from './core/secretDetection';
 import { isExcluded, isExcludedDirectory, isRestorePathExcluded, visibleRename } from './core/excludes';
-import { reconstructWorkspaceAt, replayContentReferences } from './core/reconstruct';
+import { replayContentReferences } from './core/reconstruct';
 import { HistoricalFileReader } from './core/historicalFileReader';
-import { WorkspaceReferenceReader } from './core/workspaceReferenceReader';
+import { WorkspaceReferenceCancelledError, WorkspaceReferenceReader } from './core/workspaceReferenceReader';
 import { createHistoricalPathVisibility, isHistoricalPathVisible } from './core/historicalPathAccess';
 import { asGitApi, GitAwareness, type GitTransition } from './core/git';
 import { compareText } from './core/diff';
@@ -487,7 +487,8 @@ async function runVerification(context:vscode.ExtensionContext,recovery?:Recover
   const cancellation=new vscode.CancellationTokenSource();activeVerificationCancellations.add(cancellation);let workspaceChanged=false;const cancelFromUser=token.onCancellationRequested(()=>cancellation.cancel()),cancelFromWorkspace=vscode.workspace.onDidChangeWorkspaceFolders(()=>{workspaceChanged=true;cancellation.cancel();});
   const mutationObservation=selected.profile.evidence?.mutations?watchVerificationMutations(roots):undefined;
   try{
-  const startedAt=Date.now(),runId=randomUUID();let beforeEndpoint:VerificationEndpointCapture;try{beforeEndpoint=await captureVerificationEndpoint(context,roots,workspaceId,recovery);}catch(error){void vscode.window.showErrorMessage(`Could not fingerprint the workspace before verification: ${String(error)}`);return;}const before=beforeEndpoint.state;
+  const startedAt=Date.now(),runId=randomUUID();let beforeEndpoint:VerificationEndpointCapture;try{beforeEndpoint=await captureVerificationEndpoint(context,roots,workspaceId,recovery,()=>cancellation.token.isCancellationRequested);}catch(error){if(!(error instanceof WorkspaceReferenceCancelledError))void vscode.window.showErrorMessage(`Could not fingerprint the workspace before verification: ${String(error)}`);return;}const before=beforeEndpoint.state;
+  if(cancellation.token.isCancellationRequested)return;
   if(recovery&&(!beforeEndpoint.recoveryMatched||!beforeEndpoint.historyPoint)){void vscode.window.showWarningMessage('Verification was not started. The recovered state could not be matched to current recorded history. Run a regular verification profile if needed.');return;}
   if(cancellation.token.isCancellationRequested)return;
   if(workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId){void vscode.window.showWarningMessage('The workspace roots changed before verification could start. Run the profile again for the current workspace.');return;}
@@ -501,7 +502,7 @@ async function runVerification(context:vscode.ExtensionContext,recovery?:Recover
    catch(error){void vscode.window.showWarningMessage(`Verification was not started because its recovery link could not be saved: ${String(error)}`);return;}
   }
   const {process:processResult,evidence:baseEvidence}=await runVerificationWithEvidence(selected.profile,cwd,cancellation.token,runId,workspaceId);
-  let afterEndpoint;try{afterEndpoint=await captureVerificationEndpoint(context,roots,workspaceId);if(workspaceChanged||!processResult.executionScopeStopped)afterEndpoint={...afterEndpoint,state:{...afterEndpoint.state,complete:false},historyPoint:undefined};}catch(error){console.warn('Parallax could not fingerprint the workspace after verification',error);}const after=afterEndpoint?.state;
+  let afterEndpoint;try{afterEndpoint=await captureVerificationEndpoint(context,roots,workspaceId,undefined,()=>cancellation.token.isCancellationRequested);if(workspaceChanged||!processResult.executionScopeStopped)afterEndpoint={...afterEndpoint,state:{...afterEndpoint.state,complete:false},historyPoint:undefined};}catch(error){if(!(error instanceof WorkspaceReferenceCancelledError))console.warn('Parallax could not fingerprint the workspace after verification',error);}const after=afterEndpoint?.state;
   const mutations=mutationObservation?.finish(),evidence=mutations?attachVerificationMutations(baseEvidence,runId,workspaceId,mutations):baseEvidence;
   const endpointRelation=verificationStateRelation(before,after),relation=endpointRelation==='exact'&&mutations&&(mutations.coverage==='incomplete'||mutations.fileEvents+mutations.documentChanges>0)?'incomplete':endpointRelation,completedAt=Math.max(startedAt,processResult.endedAt),completion:VerificationRunCompleted={schemaVersion:1,kind:'completed',runId,workspaceId,profileId:selected.profile.id,endedAt:completedAt,durationMs:Math.max(0,completedAt-startedAt),result:processResult.result,...(processResult.exitCode!==undefined?{exitCode:processResult.exitCode}:{}),...(after?{after}:{}),stateRelation:relation};
   try{await verificationStore.append(completion);}catch(error){void vscode.window.showErrorMessage(`Verification finished, but Parallax could not save its result: ${String(error)}`);return;}
@@ -2306,7 +2307,7 @@ async function compareLinkedVerificationPaths(history:VerificationStore,state:La
  if(roots.length!==1||!state.run.sessionId||!state.run.after?.complete||state.run.after.omitted!==0||state.run.after.files>5000)return;
  const links=await history.historyLinks(state.run.runId),link=links.find(item=>item.phase==='after');if(!link||link.rootCount!==1||link.sessionId!==state.run.sessionId||link.fingerprint!==state.fingerprint)return;
  const activeStore=store,workspaceId=workspaceIdentity(roots);if(!activeStore||activeStore.workspaceId!==workspaceId)return;
- const historical=await reconstructWorkspaceAt(activeStore,link.sessionId,link.sequence,{validateRestorePaths:true,shouldReadContent:()=>false,maxFiles:5000,maxSnapshotBytes:8*1024*1024,requireCompleteInventory:true});
+ const references=await workspaceReferenceReader.read(activeStore,link.sessionId,link.sequence,()=>shuttingDown||deactivated||store!==activeStore||workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId||!verificationExclusionsMatch(patterns),{maxFiles:5000,maxSnapshotBytes:8*1024*1024}),historical=new Map(references.entries);
  if(historical.size!==state.run.after.files||canonicalManifestFingerprint(Object.fromEntries(historical))!==state.fingerprint)return;
  const eligible:Record<string,string>={};let excludedPaths=0;for(const [relativePath,hash]of historical){if(isRestorePathExcluded(relativePath,patterns)){excludedPaths++;continue;}eligible[relativePath]=hash;}
  return{diff:compareVerificationManifestPaths(eligible,currentFiles),excludedPaths,sessionId:link.sessionId,sequence:link.sequence};
@@ -2336,12 +2337,15 @@ async function openLastKnownWorkingStateCopy(context:vscode.ExtensionContext,sta
  }
 }
 interface VerificationEndpointCapture{state:ReturnType<typeof createVerificationState>;historyPoint?:{sessionId:string;sequence:number;rootCount:number};recoveryMatched?:boolean;}
-async function captureVerificationEndpoint(context:vscode.ExtensionContext,roots:readonly vscode.WorkspaceFolder[],workspaceId:string,recovery?:RecoveryVerificationReference[]):Promise<VerificationEndpointCapture>{
- const beforeFailures=await drainCaptureWork(),captured=await schedule(async()=>({manifest:await captureVerificationManifest(context,roots),sessionId:session?.id})),afterFailures=await drainCaptureWork(),state=captured.manifest.state;
+async function captureVerificationEndpoint(context:vscode.ExtensionContext,roots:readonly vscode.WorkspaceFolder[],workspaceId:string,recovery?:RecoveryVerificationReference[],isCancelled:()=>boolean=()=>false):Promise<VerificationEndpointCapture>{
+ const checkCancellation=()=>{if(isCancelled())throw new WorkspaceReferenceCancelledError();};checkCancellation();
+ const beforeFailures=await drainCaptureWork();checkCancellation();
+ const captured=await schedule(async()=>{checkCancellation();return{manifest:await captureVerificationManifest(context,roots),sessionId:session?.id};});checkCancellation();
+ const afterFailures=await drainCaptureWork();checkCancellation();const state=captured.manifest.state;
  if(beforeFailures.length||afterFailures.length||!state.complete||!recording||!store||!session||session.id!==captured.sessionId||session.workspaceId!==workspaceId||workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId||!eventSequencer||eventSequencer.sequence!==seq)return{state};
  const activeStore=store,activeSession=session,sequence=seq,patterns=vscode.workspace.getConfiguration('parallax').get<string[]>('excludePatterns',[]);
  try{
-  const references=await reconstructWorkspaceAt(activeStore,activeSession.id,sequence,{validateRestorePaths:true,shouldReadContent:()=>false,requireCompleteInventory:true}),visible=Object.fromEntries([...references].filter(([relativePath])=>!isRestorePathExcluded(relativePath,patterns)));
+  const references=await workspaceReferenceReader.read(activeStore,activeSession.id,sequence,()=>isCancelled()||shuttingDown||deactivated||store!==activeStore||session?.id!==activeSession.id||!recording||eventSequencer?.sequence!==sequence||!verificationExclusionsMatch(patterns)),visible=Object.fromEntries(references.entries.filter(([relativePath])=>!isRestorePathExcluded(relativePath,patterns)));
   if(canonicalManifestFingerprint(visible)!==state.fingerprint)return{state};
   if(store!==activeStore||session?.id!==activeSession.id||!recording||eventSequencer?.sequence!==sequence)return{state};
   let recoveryMatched=false;
@@ -2358,7 +2362,7 @@ async function captureVerificationEndpoint(context:vscode.ExtensionContext,roots
     !historicalAccessMatches(policy)||!verificationExclusionsMatch(captured.manifest.patterns))return{state};
   }
   return{state,historyPoint:{sessionId:activeSession.id,sequence,rootCount:roots.length},...(recovery?{recoveryMatched}:{})};
- }catch(error){console.warn('Parallax could not validate a verification endpoint against recorded history',error);return{state};}
+ }catch(error){if(error instanceof WorkspaceReferenceCancelledError)checkCancellation();else console.warn('Parallax could not validate a verification endpoint against recorded history',error);return{state};}
 }
 function installGit(_context:vscode.ExtensionContext,_workspaceRoot:vscode.WorkspaceFolder,generation:number):void{const extension=vscode.extensions.getExtension<unknown>('vscode.git');if(!extension)return;void extension.activate().then(async exports=>{await sessionReady;if(deactivated||generation!==workspaceGeneration)return;const getApi=exports&&typeof exports==='object'?(exports as {getAPI?:unknown}).getAPI:undefined;if(typeof getApi!=='function')return;const api=asGitApi((getApi as (this:unknown,version:number)=>unknown).call(exports,1));if(!api)return;const observer=new GitAwareness(api,transition=>{if(stopping||deactivated)return;enqueue(()=>recordGitTransition(transition));});if(deactivated||generation!==workspaceGeneration){observer.dispose();return;}workspaceResources.push({dispose:()=>observer.dispose()});}).then(undefined,(error:unknown)=>console.warn('Parallax Git API unavailable',error));}
 async function recordGitTransition(transition:GitTransition):Promise<void>{

@@ -2,6 +2,12 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+Commit `23e86a4555faa191387f35cebc8c4863065da795` added complete-anchor workspace reconstruction. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50189742187) passed Linux and audit and failed Windows in a follow-up preview test. The test declined the existing-copy cleanup prompt, leaving no new copy to assert. The harness now explicitly handles the cleanup prompt.
+
+Current changes extend the local reference worker to verification endpoint capture and linked comparisons. A bounded serialized queue, cancellation and yielding response validation protect the host. Independent source review approved the changes. Focused Windows and Linux tests, build, lint, typecheck and Windows source-host and installed-VSIX checks passed. The inspected candidate in `artifacts/final-acceptance/verification-worker-20261218` has SHA-256 `f64930f872368e5f6b6dbbf759ba37113b741631e2c7a3cf2846fb9c014044a6`, 206 matching runtime files and no forbidden entries or packaged credential matches. Inspect hosted jobs for this revision after pushing.
+
+## Previous checkpoint
+
 Commit `3face649966d16da563d172b0fa1efc11a937933` added anchored restore and journal safety. Its hosted [run 50187611059](https://github.com/Parag-098/Parallax/actions/runs/50187611059) passed Linux and dependency audit. Windows failed a Last Known Working State follow-up copy assertion. The failure log did not identify the missing action. Test diagnostics now capture the warnings and information messages.
 
 Current changes move full-workspace reference reconstruction to a cancellable read-only worker. Review found that a newer incomplete snapshot could supersede an older complete inventory. Restore now replays from a complete anchor and returns that anchor's omission metadata. Verification links use the same complete-anchor rule. Independent review approved the fix. Focused Windows and WSL tests passed, including incomplete-anchor and cancellation regressions. Build, lint and type checks passed.
