@@ -7,6 +7,7 @@ import { promisify } from 'util';
 import { HistoryStore, snapshotHash } from '../src/core/store';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
+import { DiagnosticActivityStore, DiagnosticObservation } from '../src/core/diagnosticActivity';
 import { deleteHistorySessions, initializeDeletionCatalogLock, restoreDeletedHistory } from '../src/core/historySessionDeletion';
 import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
@@ -62,6 +63,80 @@ describe('closed session deletion',function(){
    coverage:'observed-only',fileEvents:1,documentChanges:0}});
   return {store,runId};
  }
+ async function diagnosticFor(sessionId:string):Promise<DiagnosticObservation>{
+  const session=await new HistoryStore(root,workspaceId,true).getSession(sessionId);assert.ok(session);
+  return {schemaVersion:1,kind:'observation',observationId:randomUUID(),workspaceId,sessionId,
+   observedAt:session.startedAt,sampledUris:1,diagnostics:{error:1,warning:0,information:0,hint:0},truncated:false};
+ }
+ test('deletes and restores only session-linked diagnostics while preserving unrelated rows',async()=>{
+  const a=await linkedMemorySession('diagnostics a'),b=await linkedMemorySession('diagnostics b');
+  const store=DiagnosticActivityStore.forHistory(root,workspaceId),one=await diagnosticFor(a.sessionId),two=await diagnosticFor(b.sessionId);
+  await store.append(one);await store.append(two);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(preview.diagnosticObservations,[one.observationId]);assert.equal(preview.backupMayContainOtherDiagnosticMetadata,true);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual(await store.observations(),[two]);
+  await assert.rejects(store.append({...one,observationId:randomUUID()}),/session was deleted/);
+  const restore=await restoreDeletedHistory(config,backup);assert.deepEqual(restore.diagnosticObservations,[one.observationId]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await store.observations()).map(row=>row.observationId)),new Set([one.observationId,two.observationId]));
+ });
+ test('keeps schema-less diagnostic previews read-only and stable',async()=>{
+  const a=await linkedMemorySession('legacy a'),b=await linkedMemorySession('legacy b');
+  const store=DiagnosticActivityStore.forHistory(root,workspaceId);
+  await store.append(await diagnosticFor(a.sessionId));await store.append(await diagnosticFor(b.sessionId));
+  const schema=path.join(root,'schema.json');await fs.rm(schema,{force:true});
+  const firstPreview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  await assert.rejects(fs.stat(schema),{code:'ENOENT'});
+  const secondPreview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.equal(secondPreview.confirmation,firstPreview.confirmation);
+  await assert.rejects(fs.stat(schema),{code:'ENOENT'});
+  await deleteHistorySessions(config,backup,[a.sessionId],firstPreview.confirmation);
+  const restore=await restoreDeletedHistory(config,backup);await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.equal((await store.observations()).length,2);
+ });
+ test('recovers an interrupted diagnostic replacement and fences concurrent writes',async()=>{
+  const a=await linkedMemorySession('diagnostics'),store=DiagnosticActivityStore.forHistory(root,workspaceId);
+  const observation=await diagnosticFor(a.sessionId);await store.append(observation);
+  const maintenance=require('../src/core/storageGarbageCollection') as typeof import('../src/core/storageGarbageCollection');
+  const original=maintenance.writeNew,dir=path.join(root,'black-box');
+  Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(args[0]===dir&&args[2]==='diagnostic-observations-v1.jsonl')throw new Error('injected diagnostic publication failure');
+   return original(...args);
+  }});
+  try{
+   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation),/interrupted/);
+  }finally{Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:original});}
+  await assert.rejects(store.append({...observation,observationId:randomUUID()}),/deletion is pending.*restore/);
+  const restore=await restoreDeletedHistory(config,backup);await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(await store.observations(),[observation]);
+ });
+ test('refuses corrupt or unlinked diagnostic records',async()=>{
+  const a=await linkedMemorySession('diagnostics'),store=DiagnosticActivityStore.forHistory(root,workspaceId);
+  const observation=await diagnosticFor(a.sessionId);await store.append(observation);
+  const file=path.join(root,'black-box','diagnostic-observations-v1.jsonl'),original=await fs.readFile(file,'utf8');
+  for(const bad of [{...observation,sessionId:randomUUID()},{...observation,message:'private diagnostic text'}]){
+   await fs.writeFile(file,JSON.stringify(bad)+'\n');
+   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));
+  }
+  await fs.writeFile(file,original);await assert.rejects(fs.stat(backup),{code:'ENOENT'});
+ });
+ test('refuses deletion while a diagnostic writer holds the shared lock',async()=>{
+  const a=await linkedMemorySession('diagnostics'),store=DiagnosticActivityStore.forHistory(root,workspaceId);
+  const observation=await diagnosticFor(a.sessionId);
+  const durable=require('../src/core/durableSidecar') as typeof import('../src/core/durableSidecar');
+  const original=durable.publishDurableSidecar;let entered!:()=>void,release!:()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve;}),continueWrite=new Promise<void>(resolve=>{release=resolve;});
+  Object.defineProperty(durable,'publishDurableSidecar',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(path.basename(args[0])==='diagnostic-observations-v1.jsonl'){entered();await continueWrite;}
+   return original(...args);
+  }});
+  const writing=store.append(observation);
+  try{await started;await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/Black Box writer/);}
+  finally{release();await writing;Object.defineProperty(durable,'publishDurableSidecar',{configurable:true,writable:true,value:original});}
+  assert.deepEqual(await store.observations(),[observation]);
+ });
  test('removes and restores only exact session-linked verification runs and evidence',async()=>{
   const a=await linkedMemorySession('linked a'),b=await linkedMemorySession('linked b');
   const va=await linkedVerification(a),vb=await linkedVerification(b);

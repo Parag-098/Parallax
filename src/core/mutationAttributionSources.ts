@@ -48,18 +48,28 @@ export async function regressionMutationAttribution(history: HistoryStore, black
     for(let i=page.length-1;i>=0;i--){
       const event=page[i]!;
       if(event.workspaceId!==history.workspaceId||event.sessionId!==sessionId||event.sequence<=before||event.sequence>after||!event.path)continue;
-      if(!visible(event.path)||event.oldPath&&!visible(event.oldPath))continue;
       if(!['create','modify','delete','rename','save'].includes(event.kind))continue;
+      if((event.kind==='modify'||event.kind==='save')&&event.contentHash&&event.previousHash===event.contentHash)continue;
       // A rename can remove its source and also identify a hashed destination.
       const names=event.kind==='rename'&&event.oldPath?[event.path,event.oldPath]:[event.path];
+      if(!visible(event.path)||event.oldPath&&!visible(event.oldPath)){
+        // A hidden rename can still invalidate an earlier visible endpoint.
+        for(const name of names)pending.delete(name);
+        continue;
+      }
       for(const name of new Set(names)){
         const change=pending.get(name);
         if(!change)continue;
-        // A matching endpoint prevents attribution to an unrelated intermediate version.
-        const renamedAway=event.kind==='rename'&&event.oldPath===name&&change.kind==='removed';
-        if(change.afterHash ? event.contentHash!==change.afterHash : event.kind!=='delete'&&!renamedAway)continue;
+        // Only the latest observed operation can explain the endpoint. A
+        // contradictory or unhashable operation blocks older matching events.
+        pending.delete(name);
+        const renamedAway=event.kind==='rename'&&event.oldPath===name&&event.path!==name;
+        const matches=change.afterHash
+          ? !renamedAway&&event.kind!=='delete'&&event.contentHash===change.afterHash
+          : change.kind==='removed'&&(event.kind==='delete'||renamedAway);
+        if(!matches)continue;
         const attribution=attributeMutation(event,evidence);
-        if(attribution){result[change.id]=attribution;pending.delete(name);}
+        if(attribution)result[change.id]=attribution;
       }
     }
     const next=page[0]!.sequence;

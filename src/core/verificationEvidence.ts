@@ -146,7 +146,7 @@ export async function runVerificationWithEvidence(profile:VerificationProfile,cw
   const result=await runVerificationProcess(execution,cwd,token);
   if(evidence.environment)evidence.environment.after=verificationEnvironmentFingerprint();
   if(temp&&result.executionScopeStopped&&(result.result==='passed'||result.result==='failed')){
-   try{if(!await sameReportDirectory(temp))throw new Error('Verification report directory changed');const report=await readReport(path.join(temp.path,temp.fileName));evidence.tests=profile.evidence.junitReport?parseJunitVerificationReport(report):parseJestVerificationReport(JSON.parse(report));}
+   try{if(!await sameReportDirectory(temp))throw new Error('Verification report directory changed');const report=await readReport(path.join(temp.path,temp.fileName));evidence.tests=profile.evidence.junitReport?parseJunitVerificationReport(report,profile.evidence.junitFileIdentity):parseJestVerificationReport(JSON.parse(report));}
    catch{evidence.tests={basis:profile.evidence.junitReport?'configured-junit-xml':'configured-jest-json',complete:false,cases:[]};}
   }else if(temp)evidence.tests={basis:profile.evidence.junitReport?'configured-junit-xml':'configured-jest-json',complete:false,cases:[]};
   return{process:result,evidence};

@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { constants as fsConstants } from 'fs';
 import { randomUUID } from 'crypto';
+import { sameStableStorageIdentity } from './storageIdentity';
 
 export interface DiagnosticSeverityCounts {
   error: number;
@@ -96,7 +97,14 @@ export class DiagnosticActivityStore {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
 
-  constructor(private readonly root: string, readonly workspaceId: string, limits: DiagnosticActivityStoreLimits = {}) {
+  static forHistory(historyRoot:string,workspaceId:string,limits:DiagnosticActivityStoreLimits={}):DiagnosticActivityStore {
+    if(!path.isAbsolute(historyRoot))throw new Error('Invalid diagnostic history location');
+    const resolved=path.resolve(historyRoot);
+    return new DiagnosticActivityStore(path.join(resolved,'black-box'),workspaceId,limits,resolved);
+  }
+
+  constructor(private readonly root: string, readonly workspaceId: string, limits: DiagnosticActivityStoreLimits = {},
+    private readonly historyRoot?:string) {
     if (!HASH.test(workspaceId)) throw new Error('Invalid diagnostic activity workspace identity');
     this.file = path.join(root, 'diagnostic-observations-v1.jsonl');
     this.lockFile = `${this.file}.lock`;
@@ -138,6 +146,12 @@ export class DiagnosticActivityStore {
     }
     if (!acquired) throw new Error('Diagnostic activity history is being updated by another Parallax window');
     try {
+      if(this.historyRoot){
+        try{
+          await fs.lstat(path.join(this.historyRoot,'.parallax-history-deletion-pending'));
+          throw new Error('History deletion is pending; restore the retained history backup before updating diagnostics');
+        }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+      }
       return await task();
     } finally {
       const owner = await this.readLockOwner().catch(() => undefined);
@@ -147,6 +161,32 @@ export class DiagnosticActivityStore {
 
   private async reclaimStaleLock(): Promise<void> {
     await reclaimDeadWriterLock(this.lockFile, this.reclaimDir);
+  }
+
+  private async assertHistorySession(sessionId:string):Promise<void>{
+    if(!this.historyRoot)return;
+    const file=path.join(this.historyRoot,'session-'+sessionId+'.json');
+    let located;
+    try{located=await fs.lstat(file,{bigint:true});}
+    catch(error){
+      if((error as NodeJS.ErrnoException).code==='ENOENT')throw new Error('Diagnostic session was deleted; start capture in the current session');
+      throw error;
+    }
+    if(!located.isFile()||located.isSymbolicLink()||located.nlink!==1n||located.size>4096n)throw new Error('Diagnostic session is unavailable');
+    const handle=await fs.open(file,fsConstants.O_RDONLY|(process.platform==='win32'?0:(fsConstants.O_NOFOLLOW??0)|(fsConstants.O_NONBLOCK??0)));
+    try{
+      const info=await handle.stat({bigint:true}),current=await fs.lstat(file,{bigint:true});
+      const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+      if(!info.isFile()||info.nlink!==1n||info.size>4096n||!current.isFile()||current.isSymbolicLink()||
+        !sameStableStorageIdentity(info,located)||!sameStableStorageIdentity(info,current)||!same(await fs.realpath(file),file))
+        throw new Error('Diagnostic session is unavailable');
+      const bytes=Buffer.alloc(Number(info.size));let offset=0;
+      while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw new Error('Diagnostic session changed');offset+=read.bytesRead;}
+      const after=await handle.stat({bigint:true}),value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+      if(after.size!==info.size||after.mtimeNs!==info.mtimeNs||after.ctimeNs!==info.ctimeNs||!value||typeof value!=='object'||
+        (value as {id?:unknown}).id!==sessionId||(value as {workspaceId?:unknown}).workspaceId!==this.workspaceId)
+        throw new Error('Diagnostic session is unavailable');
+    }finally{await handle.close();}
   }
 
   private async readLockOwner(): Promise<{ token?: string; pid?: number; host?: string } | undefined> {
@@ -209,6 +249,7 @@ export class DiagnosticActivityStore {
     const serialized = JSON.stringify(observation);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_RECORD_BYTES) throw new Error('Diagnostic activity record exceeds its size limit');
     await this.serialize(() => this.withFileLock(async () => {
+      await this.assertHistorySession(observation.sessionId);
       const entries = this.parseEntries(await this.readRaw());
       if (entries.some(item => item.observationId === observation.observationId)) throw new Error('Duplicate diagnostic activity observation');
       entries.push(observation);

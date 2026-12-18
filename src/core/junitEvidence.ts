@@ -17,7 +17,7 @@ interface Frame {
 }
 
 /** Read a bounded JUnit report without retaining names, messages or output. */
-export function parseJunitVerificationReport(xml: string): TestEvidence {
+export function parseJunitVerificationReport(xml: string, bindFileIdentity = false): TestEvidence {
   const result: TestEvidence = { basis: 'configured-junit-xml', complete: true, cases: [] };
   if (Buffer.byteLength(xml, 'utf8') > 4 * 1024 * 1024) return { ...result, complete: false };
   const parser = new SaxesParser({ xmlns: false });
@@ -36,11 +36,18 @@ export function parseJunitVerificationReport(xml: string): TestEvidence {
       if (++roots !== 1 || !['testsuites', 'testsuite'].includes(tag)) invalid();
     } else if (tag === 'testsuite' && ['testsuites', 'testsuite'].includes(parent.tag)) {
       // A nested suite is included in its parent's reported count.
-    } else if (tag === 'testcase' && parent.tag === 'testsuite') {
+    } else if (tag === 'testcase' && (parent.tag === 'testsuite' ||
+      parent.tag === 'testsuites' && stack.length === 1)) {
       if (++cases > 5000) invalid();
       const name = attrs.name, className = attrs.classname;
-      const valid = safeName(name) && safeName(className) && !!parent.suiteDigest;
-      let id = valid ? hashContent(JSON.stringify([1, 'junit', parent.suiteDigest, className, name])) : undefined;
+      const file = attrs.file;
+      let suiteDigest = parent.tag === 'testsuites' ?
+        file === undefined ? hashContent(JSON.stringify([1, 'junit-root'])) :
+          safeName(file) ? hashContent(JSON.stringify([1, 'junit-root-file', file])) : undefined : parent.suiteDigest;
+      if (bindFileIdentity) suiteDigest = safeName(file) && suiteDigest ?
+        hashContent(JSON.stringify([1, 'junit-file', file, suiteDigest])) : undefined;
+      const valid = safeName(name) && safeName(className) && !!suiteDigest;
+      let id = valid ? hashContent(JSON.stringify([1, 'junit', suiteDigest, className, name])) : undefined;
       if (!id || seen.has(id)) { result.complete = false; id = undefined; }
       else seen.add(id);
       let declared: TestStatus | undefined;

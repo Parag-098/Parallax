@@ -3,6 +3,23 @@
 - **Status:** Partial.
 - **Related architecture:** [Verification records and Causal Rewind](../../ARCHITECTURE.md#12-verification-records-and-causal-rewind)
 
+## Node JUnit compatibility
+
+The configured JUnit reader also accepts test cases directly inside the root
+`testsuites` element, as emitted by Node's built-in JUnit reporter for top-level
+tests. These cases use a distinct root identity namespace and bind the reported
+file identifier when supplied. A changed file identifier changes the test ID.
+Duplicate identities,
+missing names, malformed XML and oversized reports remain incomplete. Only hashed
+identities and statuses are retained. Existing suite-based identities and stored
+records are unchanged. No reporter is enabled automatically.
+
+For reporters that include a `file` attribute on every case, set
+`junitFileIdentity` alongside `junitReport` to include the bounded, checked file
+identifier in suite-case hashes as well. Missing or unsafe file identifiers make
+the report incomplete. This option changes identities, so comparisons with runs
+made without it may show different cases. File identifiers are never stored raw.
+
 ## Problem
 
 A test result is meaningful only in relation to the code and environment that were tested. A passing test from an earlier workspace state must not be presented as verification of the current state.

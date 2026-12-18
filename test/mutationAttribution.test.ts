@@ -39,6 +39,10 @@ describe('mutation attribution',()=>{
   assert.equal(attributeMutation({...event,kind:'modify'},prepareMutationAttribution(empty))?.status,'unknown');
   const competing=prepareMutationAttribution({...empty,reports:[report('Agent','a'),report('Other','b')]});
   assert.equal(attributeMutation(event,competing)?.status,'ambiguous');
+  const reportedOverlap=prepareMutationAttribution({...empty,reports:[report('Agent','a')],codex:[turn('a',100,200),turn('b',140,180)]});
+  const attribution=attributeMutation(event,reportedOverlap)!;
+  assert.equal(attribution.status,'ambiguous');assert.deepEqual(attribution.reporters,['Agent']);
+  assert.match(describeMutationAttribution(attribution),/Ambiguous attribution.*unverified/);
  });
  it('marks interrupted or missing boundaries and incomplete source coverage conservatively',()=>{
   const open=prepareMutationAttribution({...empty,codex:[turn('a',100)],incomplete:true});
@@ -104,6 +108,20 @@ describe('mutation attribution',()=>{
    assert.equal(paired.removed?.status,'reported');assert.equal(paired.added?.status,'reported');
    renamed.sessionId='foreign';
    assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,[...changes,...added],()=>true),{});
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+ it('does not attribute an older matching hash after a conflicting or hidden operation',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-attribution-conflict-'));
+  try{
+   const workspaceId='a'.repeat(64),earlier:HistoryEvent={...event,workspaceId,sequence:3,kind:'create',contentHash:'old'};
+   const later:HistoryEvent={...event,workspaceId,sequence:4,kind:'modify',contentHash:'different'};
+   const history={workspaceId,storageDirectory:root,eventPage:async()=>[earlier,later]} as unknown as HistoryStore;
+   const changes=[{id:'change',path:'src/file.ts',kind:'modified' as const,afterHash:'old'}];
+   assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,changes,()=>true),{});
+   later.kind='rename';later.oldPath='src/file.ts';later.path='private.ts';
+   assert.deepEqual(await regressionMutationAttribution(history,root,'session',1,4,changes,p=>p!=='private.ts'),{});
+   later.kind='save';later.path='src/file.ts';delete later.oldPath;later.contentHash='old';later.previousHash='old';
+   assert.equal((await regressionMutationAttribution(history,root,'session',1,4,changes,()=>true)).change?.status,'unknown');
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
 });

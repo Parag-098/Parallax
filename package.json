@@ -433,6 +433,11 @@
                     "default": false,
                     "description": "Read a configured JUnit XML report and store hashed test IDs and statuses locally. Select only one report format."
                   },
+                  "junitFileIdentity": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "For JUnit reports, include the reported file in each hashed test identity. Requires a file attribute on every case."
+                  },
                   "mutations": {
                     "type": "boolean",
                     "default": false,

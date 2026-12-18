@@ -1672,7 +1672,7 @@ async function persistDiagnosticObservation(context:vscode.ExtensionContext,targ
  }
  if(!sampledUris)return;const latest=diagnosticCaptureContext();if(!latest||latest.store!==target.store||latest.session.id!==target.session.id||latest.workspaceId!==target.workspaceId)return;
  const observation:DiagnosticObservation={schemaVersion:1,kind:'observation',observationId:randomUUID(),workspaceId:target.workspaceId,sessionId:target.session.id,observedAt,sampledUris,diagnostics:counts,truncated};
- await new DiagnosticActivityStore(path.join(context.globalStorageUri.fsPath,target.workspaceId,'black-box'),target.workspaceId).append(observation);await provider?.refresh().catch(()=>undefined);
+ await DiagnosticActivityStore.forHistory(path.join(context.globalStorageUri.fsPath,target.workspaceId),target.workspaceId).append(observation);await provider?.refresh().catch(()=>undefined);
 }
 async function readDiagnosticActivityTimeline(context:vscode.ExtensionContext,workspaceId:string,sessionId:string):Promise<{observations:ReturnType<typeof diagnosticActivityForSession>['observations'];truncated:boolean;unavailable:boolean}>{
  try{const page=diagnosticActivityForSession(await new DiagnosticActivityStore(path.join(context.globalStorageUri.fsPath,workspaceId,'black-box'),workspaceId).observations(),sessionId);return{...page,unavailable:false};}
@@ -1796,12 +1796,12 @@ async function manageClosedHistoryDeletion(mode:'delete'|'restore'):Promise<void
    });
   await ensurePolicy();
   const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify({
-   operation:mode, ...preview, ...(mode==='delete'?{contentRetained:true,backupContainsSourceText:true,backupMayContainOtherVerificationMetadata:preview.verificationRuns.length>0}:{})
+   operation:mode, ...preview, ...(mode==='delete'?{contentRetained:true,backupContainsSourceText:true,backupMayContainOtherVerificationMetadata:preview.verificationRuns.length>0,backupMayContainOtherDiagnosticMetadata:preview.diagnosticObservations.length>0}:{})
   },null,2)});
   await ensurePolicy();await vscode.window.showTextDocument(document,{preview:true});
   const action=mode==='delete'?'Delete selected sessions':'Restore history';
   const confirmed=await vscode.window.showWarningMessage(mode==='delete'?
-   'Create the private backup and delete the displayed closed sessions? Source blobs remain in storage.'+(preview.verificationRuns.length?' The backup may include other verification metadata.':''):
+   'Create the private backup and delete the displayed closed sessions? Source blobs remain in storage.'+(preview.verificationRuns.length?' The backup may include other verification metadata.':'')+(preview.diagnosticObservations.length?' The backup may include other diagnostic metadata.':''):
    'Restore the displayed missing history from this backup? Existing changed files will be preserved and cause a refusal.',
    {modal:true},action);
   if(confirmed!==action)return;

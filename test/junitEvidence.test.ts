@@ -3,6 +3,7 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
+import { execFileSync } from 'child_process';
 import { hashContent } from '../src/core/content';
 import { parseJunitVerificationReport } from '../src/core/junitEvidence';
 import { runVerificationWithEvidence, validateVerificationEvidence } from '../src/core/verificationEvidence';
@@ -52,12 +53,38 @@ describe('configured JUnit evidence', () => {
     assert.deepEqual(evidence.cases.map(row => row.status), ['passed', 'pending']);
   });
 
+  it('reads root cases and nested suites from the real Node JUnit reporter', () => {
+    const report = execFileSync(process.execPath, ['--test', '--test-reporter=junit',
+      path.resolve('test/fixtures/node-junit.mjs')], { encoding: 'utf8', maxBuffer: 1024 * 1024 });
+    const evidence = parseJunitVerificationReport(report);
+    assert.equal(evidence.complete, true);
+    assert.deepEqual(evidence.cases.map(row => row.status), ['passed', 'pending', 'passed']);
+    assert.equal(new Set(evidence.cases.map(row => row.id)).size, 3);
+    assert.ok(!JSON.stringify(evidence).includes('standalone passes'));
+    assert.equal(parseJunitVerificationReport('<testsuites><testcase classname="C" name="x"/>' +
+      '<testcase classname="C" name="x"/></testsuites>').complete, false);
+    assert.equal(parseJunitVerificationReport('<testsuites><testcase name="x"/></testsuites>').complete, false);
+    assert.equal(parseJunitVerificationReport('<testsuites><testcase classname="C" name="x" file="ghp_' +
+      'F'.repeat(40) + '"/></testsuites>').complete, false);
+    const multiple = execFileSync(process.execPath, ['--test', '--test-reporter=junit',
+      path.resolve('test/fixtures/node-junit.mjs'), path.resolve('test/fixtures/node-junit-other.mjs')],
+    { encoding: 'utf8', maxBuffer: 1024 * 1024 });
+    const combined = parseJunitVerificationReport(multiple, true);
+    assert.equal(combined.complete, true);
+    assert.equal(combined.cases.length, 5);
+    assert.equal(new Set(combined.cases.map(row => row.id)).size, 5);
+    assert.ok(!JSON.stringify(combined).includes('node-junit'));
+    assert.equal(parseJunitVerificationReport(multiple).complete, false);
+    assert.equal(parseJunitVerificationReport('<testsuite name="suite"><testcase classname="C" name="x"/></testsuite>', true).complete, false);
+  });
+
   it('validates report configuration and collects a local report', async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'parallax-junit-test-'));
     try {
       const script = 'require("fs").writeFileSync(process.argv[1], ' + JSON.stringify(xml) + ')';
       const base = { id: 'test', label: 'Test', program: process.execPath, args: ['-e', script, '{parallaxReport}'], cwd: '.', timeoutMs: 5000 };
       assert.throws(() => parseVerificationProfiles([{ ...base, evidence: { jestReport: true, junitReport: true } }]));
+      assert.throws(() => parseVerificationProfiles([{ ...base, evidence: { junitFileIdentity: true } }]));
       assert.throws(() => parseVerificationProfiles([{ ...base, args: [], evidence: { junitReport: true } }]));
       const profile = parseVerificationProfiles([{ ...base, evidence: { junitReport: true } }])[0]!;
       const result = await runVerificationWithEvidence(profile, root, token, randomUUID(), hashContent('workspace'));
@@ -65,6 +92,11 @@ describe('configured JUnit evidence', () => {
       assert.equal(result.evidence?.tests?.basis, 'configured-junit-xml');
       assert.equal(result.evidence?.tests?.complete, true);
       assert.equal(result.evidence?.tests?.cases.length, 3);
+      const withFiles = xml.replace(/<testcase /g, '<testcase file="fixture.ts" ');
+      const fileProfile = parseVerificationProfiles([{ ...base, evidence: { junitReport: true, junitFileIdentity: true },
+        args: ['-e', 'require("fs").writeFileSync(process.argv[1], ' + JSON.stringify(withFiles) + ')', '{parallaxReport}'] }])[0]!;
+      const fileResult = await runVerificationWithEvidence(fileProfile, root, token, randomUUID(), hashContent('workspace'));
+      assert.deepEqual(fileResult.evidence?.tests, parseJunitVerificationReport(withFiles, true));
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
