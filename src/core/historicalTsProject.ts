@@ -1,5 +1,6 @@
 import * as path from 'path';
 import * as ts from 'typescript';
+import { hasParentAfterWildcard, isRelativePathTarget } from './historicalTsResolution';
 
 const ROOT='/parallax-history';
 const SELECTORS=['files','include','exclude'] as const;
@@ -16,6 +17,31 @@ export interface HistoricalTsProject {
  resolutionFiles:Record<string,string>;
 }
 
+/** Resolve only recorded, workspace-relative configuration chains. */
+function historicalConfigChain(files:Record<string,string>,name:string):Record<string,unknown>[]|undefined {
+ const chain:Record<string,unknown>[]=[],seen=new Set<string>();
+ while(true){
+  if(seen.has(name)||seen.size>=8||!Object.hasOwn(files,name))return undefined;
+  seen.add(name);const text=files[name]!;if(Buffer.byteLength(text)>128*1024)return undefined;
+  const parsed=ts.parseConfigFileTextToJson(name,text),raw=parsed.config as Record<string,unknown>|undefined;
+  if(parsed.error||!raw||typeof raw!=='object'||Array.isArray(raw)||
+   Object.keys(raw).some(key=>!['compilerOptions','compileOnSave','extends',...SELECTORS].includes(key)))return undefined;
+  for(const key of SELECTORS){
+   const value=raw[key];if(value===undefined)continue;
+   if(!Array.isArray(value)||value.length>128||value.some(item=>typeof item!=='string'||!item||item.length>512||
+    /[\\:\0]/.test(item)||path.posix.isAbsolute(item)||item.split('/').includes('..')||
+    key==='files'&&/[*?]/.test(item)))return undefined;
+  }
+  chain.unshift(raw);
+  if(raw.extends===undefined)return chain;
+  const parent=raw.extends;
+  if(typeof parent!=='string'||parent.length>512||!/^\.{1,2}\//.test(parent)||/[\\:\0]/.test(parent))return undefined;
+  const resolved=path.posix.normalize(path.posix.join(path.posix.dirname(name),parent));
+  if(resolved.startsWith('../')||resolved==='..'||path.posix.basename(resolved)!=='tsconfig.json')return undefined;
+  name=resolved;
+ }
+}
+
 /** Resolve the target's nearest recorded project. Cross-project imports are withheld. */
 export function historicalTsProject(files:Record<string,string>,target?:string):HistoricalTsProject|undefined {
  const configs=Object.keys(files).filter(name=>/(^|\/)tsconfig\.json$/i.test(name));
@@ -27,29 +53,31 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
  const candidates=configs.filter(name=>target?contains(name,target):name==='tsconfig.json')
   .sort((a,b)=>b.length-a.length);
  const configName=candidates[0];if(!configName)return undefined;
+ const chain=historicalConfigChain(files,configName);if(!chain)return undefined;
  const config=files[configName]!;
- if(Buffer.byteLength(config)>128*1024)return undefined;
  const projectDirectory=path.posix.dirname(ROOT+'/'+configName);
  // A nested configuration owns its subtree. Imports crossing this boundary are
  // deliberately unavailable until project-reference semantics are supported.
  const belongs=(name:string)=>contains(configName,name)&&!configs.some(other=>other!==configName&&
   contains(configName,other)&&contains(other,name));
- const projectFiles=Object.fromEntries(Object.entries(files).filter(([name])=>belongs(name)&&
-  (name===configName||/\.(?:ts|tsx)$/i.test(name))));
+ const projectFiles=Object.fromEntries(Object.entries(files).filter(([name])=>belongs(name)&&/\.(?:ts|tsx)$/i.test(name)));
+ // Triple-slash references can introduce ambient declarations outside the
+ // selected project. Their closure is outside this bounded project model.
+ for(const text of Object.values(projectFiles)){
+  const info=ts.preProcessFile(text,false,false);
+  if(info.referencedFiles.length||info.typeReferenceDirectives.length||info.libReferenceDirectives.length||info.isLibFile)return undefined;
+ }
  try{
   const parsed=ts.parseConfigFileTextToJson(configName,config),raw=parsed.config as Record<string,unknown>|undefined;
-  if(parsed.error||!raw||typeof raw!=='object'||Array.isArray(raw)||
-   Object.keys(raw).some(key=>!['compilerOptions','compileOnSave',...SELECTORS].includes(key)))return undefined;
-  for(const key of SELECTORS){
-   const value=raw[key];if(value===undefined)continue;
-   if(!Array.isArray(value)||value.length>128||value.some(item=>typeof item!=='string'||!item||item.length>512||
-    /[\\:\0]/.test(item)||path.posix.isAbsolute(item)||item.split('/').includes('..')||
-    key==='files'&&/[*?]/.test(item)))return undefined;
-  }
+  if(parsed.error||!raw)return undefined;
   const entries=new Map<string,{files:Set<string>;directories:Set<string>}>();
   const directory=(name:string)=>{let item=entries.get(name);if(!item){item={files:new Set(),directories:new Set()};entries.set(name,item);}return item;};
   const contents=new Map<string,string>();
-  for(const [name,text] of Object.entries(projectFiles)){
+  const configFiles=Object.fromEntries(configs.map(name=>[name,files[name]!]));
+  // Discover roots against the whole recorded filesystem. Filtering first could
+  // hide ambient declarations or other files selected by an inherited glob.
+  const recordedSources=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)));
+  for(const [name,text] of Object.entries({...recordedSources,...configFiles})){
    if(name.includes('\\')||name.includes('\0')||path.posix.isAbsolute(name)||path.posix.normalize(name)!==name||name.startsWith('../'))return undefined;
    const full=ROOT+'/'+name;contents.set(full,text);
    let parent=path.posix.dirname(full);directory(parent).files.add(path.posix.basename(full));
@@ -62,8 +90,26 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
     name=>{const item=entries.get(path.posix.normalize(name));return {files:[...(item?.files??[])].sort(),directories:[...(item?.directories??[])].sort()};},
     name=>path.posix.normalize(name))};
   const result=ts.parseJsonConfigFileContent(raw,host,projectDirectory,undefined,ROOT+'/'+configName);
-  if(result.errors.length||result.fileNames.length>75||result.fileNames.some(name=>!contents.has(path.posix.normalize(name))||!name.startsWith(ROOT+'/')))return undefined;
-  const resolutionConfig={...raw};for(const key of SELECTORS)delete resolutionConfig[key];
+  if(result.errors.length||result.fileNames.length>75||result.fileNames.some(name=>!contents.has(path.posix.normalize(name))||
+   !name.startsWith(ROOT+'/')||!belongs(name.slice(ROOT.length+1))))return undefined;
+  const compilerOptions:Record<string,unknown>=Object.assign({},...chain.map(part=>part.compilerOptions??{}));
+  // TypeScript resolves inherited path options relative to their declaring config.
+  // Rebase them to the selected config before passing the flattened options to the resolver.
+  const options=result.options as ts.CompilerOptions&{pathsBasePath?:string};
+  if(options.paths&&Object.values(options.paths).some(values=>values.some(value=>
+   hasParentAfterWildcard(value)||(!options.baseUrl&&!isRelativePathTarget(value)))))return undefined;
+  if(options.baseUrl){
+   if(options.baseUrl!==ROOT&&!options.baseUrl.startsWith(ROOT+'/'))return undefined;
+   compilerOptions.baseUrl=path.posix.relative(projectDirectory,options.baseUrl)||'.';
+  }
+  if(options.paths&&!options.baseUrl){
+   const base=options.pathsBasePath??projectDirectory;
+   if(base!==ROOT&&!base.startsWith(ROOT+'/'))return undefined;
+   compilerOptions.paths=Object.fromEntries(Object.entries(options.paths).map(([alias,values])=>[alias,
+    values.map(value=>{const relative=path.posix.relative(projectDirectory,path.posix.resolve(base,value));
+     return relative.startsWith('../')?relative:relative==='..'?relative:'./'+relative;})]));
+  }
+  const resolutionConfig={compilerOptions};
   // Keep all recorded source paths visible to module resolution. Removing a
   // competing candidate could incorrectly select a later paths fallback.
   const resolutionFiles=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)));

@@ -14,6 +14,12 @@ const allowedOptions = new Set(['baseUrl','paths','moduleResolution','module','t
 const safeRelative = (value:string):boolean => !!value && !value.includes('\\') && !value.includes('\0') &&
  !path.posix.isAbsolute(value) && !/^[a-z]:/i.test(value);
 const inside = (value:string):boolean => value === ROOT || value.startsWith(ROOT + '/');
+/** A wildcard must be substituted before any following parent traversal. */
+export const hasParentAfterWildcard=(value:string):boolean=>{
+ const parts=value.split('/'),wildcard=parts.findIndex(part=>part.includes('*'));
+ return wildcard>=0&&parts.slice(wildcard+1).includes('..');
+};
+export const isRelativePathTarget=(value:string):boolean=>/^\.{1,2}(?:\/|$)/.test(value);
 interface Config { options:ts.CompilerOptions; aliases:string[]; valid:boolean; }
 
 /** A virtual filesystem containing only verified historical text. Never consults ts.sys. */
@@ -69,7 +75,7 @@ export function historicalTsResolver(files:Record<string,string>):{
         !Array.isArray(targets) || !targets.length || targets.length>16) throw new Error();
     const values:string[]=[];
     for (const value of targets) {
-     if (typeof value!=='string' || value.length>512 || !safeRelative(value) || value.split('*').length>2 ||
+     if (typeof value!=='string' || value.length>512 || !safeRelative(value) || (!opts.baseUrl&&!isRelativePathTarget(value)) || hasParentAfterWildcard(value) || value.split('*').length>2 ||
          value.includes('*')&&!alias.includes('*')) throw new Error();
      const absolute=path.posix.resolve(base,value);
      if (!inside(absolute)) throw new Error();

@@ -65,8 +65,8 @@ describe('structural change impact', () => {
     assert.equal(bounded.semanticBindings?.entries[0]?.consumer,'src/use.ts');
   });
   it('omits import deltas when recorded project configuration changes', async () => {
-    const priorConfig='{"compilerOptions":{"paths":{"@x":["src/old"]}}}';
-    const nextConfig='{"compilerOptions":{"paths":{"@x":["src/new"]}}}';
+    const priorConfig='{"compilerOptions":{"paths":{"@x":["./src/old"]}}}';
+    const nextConfig='{"compilerOptions":{"paths":{"@x":["./src/new"]}}}';
     const before="import '@x'; export const x=1;", after="import '@x'; export const x=2;";
     const f=historyFixture({'tsconfig.json':priorConfig,'src/main.ts':before,'src/old.ts':'export {};','src/new.ts':'export {};'},
       [event(3,'modify',{path:'tsconfig.json',contentHash:hashContent(nextConfig)}),
@@ -77,15 +77,15 @@ describe('structural change impact', () => {
   });
 
   it('does not apply an ancestor config across an excluded nested configuration', async () => {
-    const config='{"compilerOptions":{"paths":{"@x":["src/core"]}}}';
+    const config='{"compilerOptions":{"paths":{"@x":["./src/core"]}}}';
     const f=historyFixture({'tsconfig.json':config,'src/core.ts':'export const run=1;',
-      'nested/tsconfig.json':'{"compilerOptions":{"paths":{"@x":["other"]}}}',
+      'nested/tsconfig.json':'{"compilerOptions":{"paths":{"@x":["./other"]}}}',
       'nested/use.ts':"import {run} from '@x'; run();"},[]);
     const result=await analyzeHistoricalChangeImpact(f.history,sessionId,2,2,'src/core.ts',['nested/tsconfig.json']);
     assert.equal(result.incomplete,true);
     assert.deepEqual(result.dependents,[]);
     assert.equal(result.references?.status,'unavailable');
-    assert.ok(!f.reads.includes(hashContent('{"compilerOptions":{"paths":{"@x":["other"]}}}')));
+    assert.ok(!f.reads.includes(hashContent('{"compilerOptions":{"paths":{"@x":["./other"]}}}')));
   });
 
   it('reads recorded project configuration for impact without consulting the workspace', async () => {

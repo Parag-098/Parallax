@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert';
 import { historicalTsProject } from '../src/core/historicalTsProject';
+import { historicalTsResolver } from '../src/core/historicalTsResolution';
 import { historicalSemanticBindings, historicalSemanticLineages } from '../src/core/semanticBindingHistory';
 
 const files={
@@ -11,7 +12,7 @@ const files={
 
 describe('historical TypeScript project membership',()=>{
  it('selects the nearest configured project and resolves its own aliases',()=>{
-  const state={'tsconfig.json':'{"include":["**/*.ts"]}',
+  const state={'tsconfig.json':'{"include":["root.ts"]}',
    'packages/a/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["src/core"]}},"include":["src/**/*.ts"]}',
    'packages/b/tsconfig.json':'{"include":["src/**/*.ts"]}',
    'packages/a/src/core.ts':'export function value() { return 1; }',
@@ -27,13 +28,79 @@ describe('historical TypeScript project membership',()=>{
   const root=historicalTsProject(state,'root.ts');
   assert.deepEqual(root?.rootFiles,['root.ts']);
  });
- it('withholds cross-project imports and unsupported inherited configurations',()=>{
+ it('withholds cross-project imports and missing inherited configurations',()=>{
   const state={'tsconfig.json':'{}','pkg/tsconfig.json':'{}',
    'pkg/core.ts':'export const value=1;', 'outside.ts':"import { value } from './pkg/core';"};
   const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
    {sequence:2,target:'pkg/core.ts',files:state}]);
   assert.deepEqual(result.lineages,[]);
-  const inherited={...state,'pkg/tsconfig.json':'{"extends":"../tsconfig.json"}'};
+  const inherited={...state,'pkg/tsconfig.json':'{"extends":"../missing/tsconfig.json"}'};
+  assert.equal(historicalTsProject(inherited,'pkg/core.ts'),undefined);
+ });
+ it('uses recorded inherited selectors and rebases inherited path aliases',()=>{
+  const state={'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["pkg/src/core"]}},"include":["src/**/*.ts"]}',
+   'pkg/tsconfig.json':'{"extends":"../tsconfig.json"}',
+   'pkg/src/core.ts':'export const value=1;',
+   'pkg/src/use.ts':"import { value } from '@core'; value();",
+   'pkg/ignored.ts':"import { value } from '@core'; value();"};
+  // An inherited include is relative to the parent configuration.
+  assert.equal(historicalTsProject(state,'pkg/src/core.ts'),undefined);
+  const selected={...state,'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["pkg/src/core"]}},"include":["pkg/src/**/*.ts"]}'};
+  assert.deepEqual(historicalTsProject(selected,'pkg/src/core.ts')?.rootFiles.sort(),['pkg/src/core.ts','pkg/src/use.ts']);
+  const result=historicalSemanticLineages([{sequence:1,target:'pkg/src/core.ts',files:selected},
+   {sequence:2,target:'pkg/src/core.ts',files:selected}]);
+  assert.equal(result.status,'bounded');assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['pkg/src/use.ts']);
+ });
+ it('rebases inherited paths without introducing a baseUrl',()=>{
+  const state={'tsconfig.json':'{"compilerOptions":{"paths":{"@core":["./pkg/core"]}}}',
+   'pkg/tsconfig.json':'{"extends":"../tsconfig.json","include":["*.ts"]}',
+   'pkg/core.ts':'export const value=1;', 'pkg/use.ts':"import { value } from '@core'; value();"};
+  const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
+   {sequence:2,target:'pkg/core.ts',files:state}]);
+  assert.equal(result.status,'bounded');assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['pkg/use.ts']);
+ });
+ it('rejects cyclic, external and unrecorded configuration inheritance',()=>{
+  for(const parent of ['../missing/tsconfig.json','../../tsconfig.json','@company/config','./tsconfig.json']){
+   assert.equal(historicalTsProject({...files,'pkg/tsconfig.json':JSON.stringify({extends:parent}),
+    'pkg/core.ts':'export const value=1;'},'pkg/core.ts'),undefined,parent);
+  }
+  assert.equal(historicalTsProject({'tsconfig.json':'{"extends":"./pkg/tsconfig.json"}',
+   'pkg/tsconfig.json':'{"extends":"../tsconfig.json"}','pkg/core.ts':'export const value=1;'},'pkg/core.ts'),undefined);
+ });
+ it('withholds inherited projects whose selected roots cross the project boundary',()=>{
+  const state={'tsconfig.json':'{"include":["**/*.ts"]}',
+   'pkg/tsconfig.json':'{"extends":"../tsconfig.json","compilerOptions":{"baseUrl":".","paths":{"@core":["core"]}}}',
+   'ambient.d.ts':"declare module '@core' { export const value: number; }",
+   'pkg/core.ts':'export const value=1;', 'pkg/use.ts':"import { value } from '@core'; value();"};
+  assert.equal(historicalTsProject(state,'pkg/core.ts'),undefined);
+  assert.deepEqual(historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
+   {sequence:2,target:'pkg/core.ts',files:state}]).lineages,[]);
+ });
+ it('withholds triple-slash references that can introduce external ambient declarations',()=>{
+  for(const directive of ['/// <reference path="../ambient.d.ts" />','/// <reference types="node" />',
+   '/// <reference lib="es2022" />','/// <reference no-default-lib="true" />']){
+   const state={'pkg/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["core"]}},"include":["*.ts"]}',
+    'ambient.d.ts':"declare module '@core' { export const value: number; }",
+    'pkg/core.ts':'export const value=1;', 'pkg/use.ts':directive+"\nimport { value } from '@core'; value();"};
+   assert.equal(historicalTsProject(state,'pkg/core.ts'),undefined,directive);
+  }
+ });
+ it('rejects non-relative path targets without a baseUrl',()=>{
+  const state={'tsconfig.json':'{"compilerOptions":{"paths":{"@core":["src/core"]}}}',
+   'src/core.ts':'export const value=1;', 'src/use.ts':"import { value } from '@core';"};
+  assert.equal(historicalTsProject(state,'src/core.ts'),undefined);
+  assert.equal(historicalTsResolver(state).incomplete,true);
+ });
+ it('withholds wildcard aliases with a subsequent parent segment before normalization',()=>{
+  const state={'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*/../core"]}},"include":["src/**/*.ts"]}',
+   'src/core.ts':'export const value=1;','src/nested/core.ts':'export const value=2;',
+   'src/use.ts':"import { value } from '@/nested/name'; value();"};
+  assert.equal(historicalTsProject(state,'src/core.ts'),undefined);
+  assert.equal(historicalTsResolver(state).incomplete,true);
+  assert.deepEqual(historicalSemanticLineages([{sequence:1,target:'src/core.ts',files:state},
+   {sequence:2,target:'src/core.ts',files:state}]).lineages,[]);
+  const inherited={...state,'pkg/tsconfig.json':'{"extends":"../tsconfig.json","include":["*.ts"]}',
+   'pkg/core.ts':'export const value=1;'};
   assert.equal(historicalTsProject(inherited,'pkg/core.ts'),undefined);
  });
  it('does not resolve a later alias fallback when an earlier candidate is in another project',()=>{
