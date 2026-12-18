@@ -19,6 +19,7 @@ For reporters that include a `file` attribute on every case, set
 identifier in suite-case hashes as well. Missing or unsafe file identifiers make
 the report incomplete. This option changes identities, so comparisons with runs
 made without it may show different cases. File identifiers are never stored raw.
+Some Node versions omit the file attribute. File identity is unavailable for those reports.
 
 ## Problem
 

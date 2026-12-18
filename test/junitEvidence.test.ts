@@ -70,9 +70,18 @@ describe('configured JUnit evidence', () => {
       path.resolve('test/fixtures/node-junit.mjs'), path.resolve('test/fixtures/node-junit-other.mjs')],
     { encoding: 'utf8', maxBuffer: 1024 * 1024 });
     const combined = parseJunitVerificationReport(multiple, true);
-    assert.equal(combined.complete, true);
-    assert.equal(combined.cases.length, 5);
-    assert.equal(new Set(combined.cases.map(row => row.id)).size, 5);
+    if (/<testcase\b[^>]*\bfile=/.test(multiple)) {
+      assert.equal(combined.complete, true);
+      assert.equal(combined.cases.length, 5);
+      assert.equal(new Set(combined.cases.map(row => row.id)).size, 5);
+    } else {
+      assert.equal(combined.complete, false, 'reporters without file attributes cannot establish file identity');
+    }
+    const distinctFiles = '<testsuites><testsuite name="same"><testcase classname="test" name="case" file="a"/>' +
+      '<testcase classname="test" name="case" file="b"/></testsuite></testsuites>';
+    const distinct = parseJunitVerificationReport(distinctFiles, true);
+    assert.equal(distinct.complete, true);
+    assert.equal(new Set(distinct.cases.map(row => row.id)).size, 2);
     assert.ok(!JSON.stringify(combined).includes('node-junit'));
     assert.equal(parseJunitVerificationReport(multiple).complete, false);
     assert.equal(parseJunitVerificationReport('<testsuite name="suite"><testcase classname="C" name="x"/></testsuite>', true).complete, false);
