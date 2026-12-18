@@ -33,7 +33,8 @@ describe('historical semantic binding evidence',()=>{
   assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/src/use.ts');
   assert.equal(result.entries[0]?.relation,'rename-candidate');
   const excluded={'app/tsconfig.json':'{"files":["src/other.ts"]}','app/src/other.ts':''};
-  assert.deepEqual(historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts').entries,[]);
+  const excludedResult=historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts');
+  assert.equal(excludedResult.status,'bounded');assert.deepEqual(excludedResult.entries,[]);
  });
  it('withholds cross-project evidence for references, indirect targets and path aliases',()=>{
   const files={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
@@ -53,6 +54,15 @@ describe('historical semantic binding evidence',()=>{
    const input={...files,...extra};
    assert.deepEqual(historicalSemanticBindings(input,input,'lib/core.ts').entries,[]);
   }
+ });
+ it('resolves direct cross-project declaration files using the checker',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
+   'lib/core.d.ts':'export interface Old { value: number }',
+   'app/use.ts':"import type { Old as Local } from '../lib/core';"};
+  const after={...before,'lib/core.d.ts':'export interface New { value: number }',
+   'app/use.ts':"import type { New as Local } from '../lib/core';"};
+  const result=historicalSemanticBindings(before,after,'lib/core.d.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.relation,'rename-candidate');
  });
  it('links a rename only through a resolved stable consumer binding and exact declaration text',async()=>{
   const beforeFiles={'src/core.ts':'export function oldName() { return 1; }',

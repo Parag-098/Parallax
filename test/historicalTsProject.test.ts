@@ -24,11 +24,12 @@ describe('historical TypeScript project membership',()=>{
   const result=historicalSemanticLineages([{sequence:1,target:'packages/a/src/core.ts',files:state},
    {sequence:2,target:'packages/a/src/core.ts',files:state}]);
   assert.equal(result.status,'bounded');
-  assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['packages/a/src/use.ts']);
+  assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),
+   ['packages/a/src/use.ts','packages/b/src/use.ts','root.ts']);
   const root=historicalTsProject(state,'root.ts');
   assert.deepEqual(root?.rootFiles,['root.ts']);
  });
- it('withholds cross-project imports and missing inherited configurations',()=>{
+ it('withholds ambiguous cross-project imports and missing inherited configurations',()=>{
   const state={'tsconfig.json':'{}','pkg/tsconfig.json':'{}',
    'pkg/core.ts':'export const value=1;', 'outside.ts':"import { value } from './pkg/core';"};
   const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
@@ -36,6 +37,15 @@ describe('historical TypeScript project membership',()=>{
   assert.deepEqual(result.lineages,[]);
   const inherited={...state,'pkg/tsconfig.json':'{"extends":"../missing/tsconfig.json"}'};
   assert.equal(historicalTsProject(inherited,'pkg/core.ts'),undefined);
+ });
+ it('ignores unrelated and parent configurations with no direct target consumer',()=>{
+  const state={'tsconfig.json':'{}','pkg/tsconfig.json':'{"extends":"../tsconfig.json","include":["*.ts"]}',
+   'bad/tsconfig.json':'{"references":[{"path":"../pkg"}]}',
+   'pkg/core.ts':'export const value=1;','pkg/use.ts':"import { value } from './core';",
+   'root.ts':'export const other=1;','bad/use.ts':"import { other } from '../root';"};
+  const result=historicalSemanticLineages([{sequence:1,target:'pkg/core.ts',files:state},
+   {sequence:2,target:'pkg/core.ts',files:state}]);
+  assert.equal(result.status,'bounded');assert.deepEqual(result.lineages[0]?.witnesses.map(w=>w.consumer),['pkg/use.ts']);
  });
  it('uses recorded inherited selectors and rebases inherited path aliases',()=>{
   const state={'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@core":["pkg/src/core"]}},"include":["src/**/*.ts"]}',

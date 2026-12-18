@@ -81,6 +81,9 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
  try{
   const program=ts.createProgram(project.rootFiles.map(name=>ROOT+'/'+name),options,host),checker=program.getTypeChecker();
   const source=program.getSourceFile(ROOT+'/'+target),module=source&&checker.getSymbolAtLocation(source);
+  // A potential consumer can be excluded by its project selectors and never
+  // enter the program. In that case there is no cross-project witness.
+  if(externalTarget&&!source)return {items:new Map(),incomplete:false,uniqueConsumers};
   if(!source||!module||program.getSyntacticDiagnostics(source).length)return undefined;
   const targetHash=digest(source.text);
   const canonical=(symbol:ts.Symbol)=>checker.getExportSymbolOfSymbol(symbol.flags&ts.SymbolFlags.Alias?checker.getAliasedSymbol(symbol):symbol);
@@ -223,15 +226,32 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
  const primary=projectBindings(files,target);if(!primary)return undefined;
  const configs=Object.keys(files).filter(name=>HISTORICAL_TS_CONFIG.test(name)).sort();
  if(configs.length<2)return primary;
- if(configs.length>4){primary.incomplete=true;return primary;}
- for(const config of configs){
+ const byDepth=[...configs].sort((a,b)=>b.length-a.length);
+ const owner=(name:string)=>byDepth.find(config=>{
+  const directory=path.posix.dirname(config);return directory==='.'||name.startsWith(directory+'/');
+ });
+ const targetOwner=owner(target),candidates=new Map<string,string[]>();
+ const stem=(name:string)=>name.replace(/(?:\.d)?\.(?:tsx?|jsx?)$/i,'');
+ // Inspect only potential direct relative imports before parsing another
+ // project. An ancestor config may include nested roots ambiguously, and an
+ // unrelated invalid project cannot affect this target's evidence.
+ for(const [name,text] of Object.entries(files)){
+  if(!/\.(?:ts|tsx)$/i.test(name))continue;
+  const config=owner(name);if(!config||config===targetOwner)continue;
+  const imports=ts.preProcessFile(text,true,false).importedFiles;
+  if(!imports.some(item=>/^\.{1,2}\//.test(item.fileName)&&
+   stem(path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName)))===stem(target)))continue;
+  const names=candidates.get(config)??[];names.push(name);candidates.set(config,names);
+ }
+ if(candidates.size>3){primary.incomplete=true;return primary;}
+ for(const [config,possibleConsumers] of candidates){
   const directory=path.posix.dirname(config),anchor=path.posix.join(directory,'__parallax_anchor__.ts');
   const project=historicalTsProject(files,anchor);
   if(!project){primary.incomplete=true;continue;}
   if(project.sourceFiles.includes(target))continue;
   const resolver=historicalTsResolver(project.resolutionFiles);
   if(resolver.incomplete){primary.incomplete=true;continue;}
-  const importsTarget=project.sourceFiles.some(name=>{
+  const importsTarget=possibleConsumers.some(name=>{
    const imports=ts.preProcessFile(files[name]!,true,false).importedFiles;
    return imports.some(item=>/^\.{1,2}\//.test(item.fileName)&&resolver.resolve(name,item.fileName).path===target);
   });
