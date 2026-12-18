@@ -2,6 +2,8 @@
 
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
+Commit `1eac3900747383767af0c26a1c3dc65a14bdaff5` carries named TypeScript bases through recovery and hardens Windows cleanup. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50195426472) is in progress. The current follow-up resolves inherited aliases in graph and impact references for a single complete bounded TypeScript project. Independent review found and approved a correction to exact root-set membership. Focused tests, lint and type checking passed. Push and check hosted validation.
+
 Commit `1b0a51b98bdadf8826899ab9189d7338f5cd1df1` added historical TypeScript inheritance. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50192912200) failed both unit suites on an invalid no-base-URL alias fixture. The fixture is corrected. The follow-up adds named base configuration capture and single-project recovery, rejects ambiguous named-only projects, and fixes graph source selection. Independent review approved the changes.
 
 The preceding Windows host run exposed an intermittent restore cleanup failure. Windows now retries deletion of the same pinned backup directory for bounded sharing/nonempty errors and reports bounded recovery diagnostics. The Windows identity-change test seam remains active until explicitly reset. Independent review approved the cleanup changes. Windows full tests passed with 723 passing and 22 pending on the preceding build, followed by 12 focused final tests, build, lint, typecheck and Windows source-host acceptance on the final changes. Push this milestone and verify the hosted jobs, including packaged hosts.

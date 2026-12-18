@@ -1,6 +1,7 @@
 import { strict as assert } from 'assert';
 import { historicalTsResolver } from '../src/core/historicalTsResolution';
 import { analyzeImpactSources } from '../src/core/changeImpact';
+import { historicalProjectTsResolver } from '../src/core/historicalTsProject';
 
 describe('historical TypeScript project aliases', () => {
  it('resolves JSONC paths and baseUrl inside the nearest recorded project', () => {
@@ -54,6 +55,26 @@ describe('historical TypeScript project aliases', () => {
   assert.deepEqual(result.dependents.map(d=>d.path),['src/use.ts','src/other.ts']);
   assert.deepEqual(result.references?.entries,[{symbol:'run',path:'src/use.ts',line:2,column:1}]);
   assert.equal(result.incomplete,false);
+ });
+
+ it('resolves inherited aliases for graph edges and impact references in one complete project',async()=>{
+  const result=await analyzeImpactSources({target:'src/core.ts',before:'export function run(){return 1;}',files:{
+   'tsconfig.json':'{"extends":"./tsconfig.base.json","include":["src/**/*.ts"]}',
+   'tsconfig.base.json':'{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}',
+   'src/core.ts':'export function run(){return 2;}',
+   'src/use.ts':"import {run} from '@app/core';\nrun();",'src/other.ts':"import './use';",
+  }});
+  assert.deepEqual(result.dependents.map(item=>item.path),['src/use.ts','src/other.ts']);
+  assert.deepEqual(result.references?.entries,[{symbol:'run',path:'src/use.ts',line:2,column:1}]);
+  assert.equal(result.incomplete,false);
+ });
+
+ it('does not flatten a project whose explicit roots include JSON instead of a source',()=>{
+  const files={'tsconfig.json':'{"extends":"./tsconfig.base.json","files":["src/core.ts","tsconfig.base.json"]}',
+   'tsconfig.base.json':'{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}',
+   'src/core.ts':'export const run=1;','src/excluded.ts':"import {run} from '@app/core';"};
+  const resolver=historicalProjectTsResolver(files);
+  assert.equal(resolver.incomplete,true);assert.deepEqual(resolver.resolve('src/excluded.ts','@app/core'),{incomplete:true});
  });
 
  it('marks unresolved explicit aliases incomplete', async () => {

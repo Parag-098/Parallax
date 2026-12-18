@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as ts from 'typescript';
-import { hasParentAfterWildcard, HISTORICAL_TS_CONFIG_FILE, isRelativePathTarget } from './historicalTsResolution';
+import { hasParentAfterWildcard, HISTORICAL_TS_CONFIG, HISTORICAL_TS_CONFIG_FILE, historicalTsResolver, isRelativePathTarget } from './historicalTsResolution';
 
 const ROOT='/parallax-history';
 const SELECTORS=['files','include','exclude'] as const;
@@ -15,6 +15,23 @@ export interface HistoricalTsProject {
  rootFiles:string[];
  sourceFiles:string[];
  resolutionFiles:Record<string,string>;
+}
+
+/** Use inherited options only when a single recorded project accounts for every source. */
+export function historicalProjectTsResolver(files:Record<string,string>):ReturnType<typeof historicalTsResolver>{
+ const configs=Object.keys(files).filter(name=>HISTORICAL_TS_CONFIG.test(name));
+ if(configs.length!==1)return historicalTsResolver(files);
+ if(Buffer.byteLength(files[configs[0]!]!)>128*1024)return historicalTsResolver(files);
+ const raw=ts.parseConfigFileTextToJson(configs[0]!,files[configs[0]!]!).config as {extends?:unknown}|undefined;
+ if(raw?.extends===undefined)return historicalTsResolver(files);
+ const sources=Object.keys(files).filter(name=>/\.(?:ts|tsx|js|jsx)$/i.test(name));
+ const target=sources.find(name=>/\.(?:ts|tsx)$/i.test(name));
+ if(!target||sources.length>75||sources.reduce((size,name)=>size+Buffer.byteLength(files[name]!),0)>1024*1024||
+  sources.some(name=>/\.(?:js|jsx)$/i.test(name)))return historicalTsResolver(files);
+ const project=historicalTsProject(files,target);
+ const roots=new Set(project?.rootFiles??[]);
+ return project&&project.sourceFiles.length===sources.length&&roots.size===sources.length&&sources.every(name=>roots.has(name))?
+  historicalTsResolver(project.resolutionFiles):historicalTsResolver(files);
 }
 
 /** Resolve only recorded, workspace-relative configuration chains. */

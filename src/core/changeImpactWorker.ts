@@ -5,7 +5,8 @@ import { createHash } from 'crypto';
 import { ImpactAnalysis, ImpactSymbol, ImpactSymbolChange, ImpactWorkerRequest } from './changeImpactTypes';
 import { inspectPython } from './pythonStructure';
 import { historicalImpactReferences } from './impactReferences';
-import { HISTORICAL_TS_CONFIG_FILE, historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG_FILE } from './historicalTsResolution';
+import { historicalProjectTsResolver } from './historicalTsProject';
 import { historicalSemanticBindings } from './semanticBindingHistory';
 
 const hash=(text:string):string=>createHash('sha256').update(text).digest('hex');
@@ -84,7 +85,7 @@ function inspect(name:string,text:string):{symbols:ImpactSymbol[];imports:string
 
 function analyze(request:ImpactWorkerRequest):ImpactAnalysis{
  const files=new Map(Object.entries(request.files).filter(([name])=>!HISTORICAL_TS_CONFIG_FILE.test(name))),reverse=new Map<string,Set<string>>();
- const tsResolver=historicalTsResolver(request.before!==undefined&&!Object.hasOwn(request.files,request.target)?{...request.files,[request.target]:request.before}:request.files);
+ const tsResolver=historicalProjectTsResolver(request.before!==undefined&&!Object.hasOwn(request.files,request.target)?{...request.files,[request.target]:request.before}:request.files);
  let incomplete=tsResolver.incomplete||!!request.tsConfigUnavailable||!!request.omitImportDelta,unresolvedImports=0;
  const pythonRoots=['.','src'];
  const resolve=(from:string,spec:string):string|undefined=>{

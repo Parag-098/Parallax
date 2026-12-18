@@ -1,7 +1,8 @@
 import * as path from 'path';
 import * as ts from 'typescript';
 import { ImpactReferences, ImpactSymbolChange } from './changeImpactTypes';
-import { HISTORICAL_TS_CONFIG_FILE, historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG_FILE } from './historicalTsResolution';
+import { historicalProjectTsResolver } from './historicalTsProject';
 
 const ROOT = '/parallax-history';
 const SOURCE = /\.(?:ts|tsx|js|jsx)$/i;
@@ -19,7 +20,7 @@ export function historicalImpactReferences(files: Record<string, string>, target
   if (entries.length > MAX_FILES || entries.reduce((n, [, text]) => n + Buffer.byteLength(text), 0) > MAX_BYTES) return unavailable;
   if (entries.some(([name]) => name.includes('\\') || name.includes('\0') || path.posix.isAbsolute(name) ||
     path.posix.normalize(name) !== name || name === '..' || name.startsWith('../'))) return unavailable;
-  const resolver = historicalTsResolver(files);
+  const resolver = historicalProjectTsResolver(files);
   const sources = new Map(entries.filter(([name]) => SOURCE.test(name)).map(([name, text]) => [ROOT + '/' + name, text]));
   const directories = new Set<string>([ROOT, '/']);
   for (const name of sources.keys()) {
