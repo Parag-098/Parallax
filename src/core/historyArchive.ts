@@ -11,7 +11,7 @@ import { containsLikelySecret } from './secretDetection';
 import { HistoryStore, snapshotHash } from './store';
 import { checkpointMatchesEvent } from './checkpointEvidence';
 
-type Policy=Pick<InspectionConfig,'patterns'|'rootPrefixes'>;
+type Policy=Pick<InspectionConfig,'patterns'|'rootPrefixes'|'singleRoot'>;
 interface ArchiveSession {session:Session;baseline:Snapshot;events:HistoryEvent[];checkpoints:Checkpoint[]}
 interface HistoryArchive {schemaVersion:1;kind:'parallax-file-history';workspaceId:string;sessions:ArchiveSession[];contents:Record<string,string>}
 const MAX_BYTES=32*1024*1024,MAX_CONTENT=16*1024*1024,MAX_BLOB=2*1024*1024;
@@ -39,7 +39,7 @@ export function createHistoryArchivePathVisibility(policy:Policy):(name:string)=
  const mac=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes,'darwin');
  return name=>{
   try{assertSafeRestorePath(name,'win32');assertSafeRestorePath(name,'posix');
-   return (policy.rootPrefixes.length>0||!/^@[a-f0-9]{12}\//i.test(name))&&win(name)&&mac(name);
+   return (policy.rootPrefixes.length>0||policy.singleRoot===true||!/^@[a-f0-9]{12}\//i.test(name))&&win(name)&&mac(name);
   }catch{return false;}
  };
 }

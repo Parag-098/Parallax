@@ -1,8 +1,14 @@
 import { strict as assert } from 'assert';
-import { verificationWatchRelativePath } from '../src/core/verificationWatchPath';
+import { isVerificationRootNotification, verificationWatchRelativePath } from '../src/core/verificationWatchPath';
 
 describe('verification watcher paths',()=>{
  const uri=(fsPath:string,path:string,scheme='file',authority='')=>({fsPath,path,scheme,authority});
+ it('distinguishes root directory notifications from file changes',()=>{
+  const root=uri('C:\\Work\\Project','/C:/Work/Project');
+  assert.equal(isVerificationRootNotification(root,uri('c:\\work\\project','/c:/work/project'),'win32'),true);
+  assert.equal(isVerificationRootNotification(root,uri('C:\\Work\\Project\\file.ts','/C:/Work/Project/file.ts'),'win32'),false);
+  assert.equal(isVerificationRootNotification(root,uri('C:\\Work\\Project','/C:/Work/Project','file','other'),'win32'),false);
+ });
  it('accepts Windows workspace paths with different drive and directory casing',()=>{
   const root=uri('C:\\Work\\Project','/C:/Work/Project');
   const file=uri('c:\\work\\project\\src\\file.ts','/c:/work/project/src/file.ts');

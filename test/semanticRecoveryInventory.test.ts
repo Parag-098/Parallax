@@ -33,4 +33,25 @@ describe('semantic recovery source inventory',()=>{
   await fs.writeFile(path.join(root,'consumer.mts'),"import { value } from './core.js';");
   await assert.rejects(verifySemanticRecoveryInventory(root,recorded,[],new Set()));
  });
+ it('rejects newly introduced package metadata even when none was recorded',async()=>{
+  await fs.writeFile(path.join(root,'package.json'),'{"workspaces":["packages/*"]}');
+  await assert.rejects(verifySemanticRecoveryInventory(root,recorded,[],new Set()));
+  await verifySemanticRecoveryInventory(root,recorded,['package.json'],new Set());
+ });
+ it('rechecks recorded package manifests and ignores installed packages',async()=>{
+  const packages={...recorded,'package.json':'{"workspaces":["packages/*"]}',
+   'packages/config/package.json':'{"name":"@example/config"}'};
+  await fs.mkdir(path.join(root,'packages/config'),{recursive:true});
+  await fs.writeFile(path.join(root,'package.json'),packages['package.json']);
+  await fs.writeFile(path.join(root,'packages/config/package.json'),packages['packages/config/package.json']);
+  await fs.mkdir(path.join(root,'node_modules','other'),{recursive:true});
+  await fs.writeFile(path.join(root,'node_modules','other','package.json'),'{"name":"other"}');
+  await verifySemanticRecoveryInventory(root,packages,[],new Set());
+  await fs.writeFile(path.join(root,'packages/config/package.json'),'{"name":"changed"}');
+  await assert.rejects(verifySemanticRecoveryInventory(root,packages,[],new Set()));
+  await fs.writeFile(path.join(root,'packages/config/package.json'),packages['packages/config/package.json']);
+  await fs.mkdir(path.join(root,'packages','duplicate'),{recursive:true});
+  await fs.writeFile(path.join(root,'packages','duplicate','package.json'),'{"name":"@example/config"}');
+  await assert.rejects(verifySemanticRecoveryInventory(root,packages,[],new Set()));
+ });
 });

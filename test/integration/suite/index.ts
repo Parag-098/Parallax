@@ -567,8 +567,8 @@ async function exerciseVerificationCommand(root:vscode.Uri,storage:string):Promi
   await fs.writeFile(mutationFile,'before\n',{flag:'wx'});
   try{
    const document=await vscode.workspace.openTextDocument(vscode.Uri.file(mutationFile));
-   let deliveredChanges=0;
-   const changes=vscode.workspace.onDidChangeTextDocument(event=>{if(event.document.uri.toString()===document.uri.toString()&&event.contentChanges.length)deliveredChanges++;});
+   const deliveredTexts=new Set<string>();
+   const changes=vscode.workspace.onDidChangeTextDocument(event=>{if(event.document.uri.toString()===document.uri.toString()&&event.contentChanges.length)deliveredTexts.add(event.document.getText());});
    const mutationProfile={id:'integration-mutation-probe',label:'Mutation evidence probe',program:program!,
     args:['-e',`const fs=require('fs'),[started,release]=process.argv.slice(1);fs.writeFileSync(started,'ready');const timer=setInterval(()=>{if(fs.existsSync(release))clearInterval(timer);},25);`,startedMarker,releaseMarker],
     cwd:'.',timeoutMs:20000,evidence:{mutations:true,mutationPaths:true}};
@@ -582,9 +582,10 @@ async function exerciseVerificationCommand(root:vscode.Uri,storage:string):Promi
      const edit=new vscode.WorkspaceEdit();
      edit.replace(document.uri,new vscode.Range(document.positionAt(0),document.positionAt(document.getText().length)),text);
      assert.strictEqual(await vscode.workspace.applyEdit(edit),true);
+     await waitFor(async()=>deliveredTexts.has(text),'the specific document transition is delivered before releasing verification');
      assert.strictEqual(await document.save(),true);
     }
-    await waitFor(async()=>deliveredChanges>=2,'document change notifications are delivered');
+    assert.ok(deliveredTexts.has('during\n')&&deliveredTexts.has('before\n'),'both document transitions were delivered');
    }finally{await fs.writeFile(releaseMarker,'release');await running;}
    changes.dispose();
    assert.deepStrictEqual(mutationErrors,[]);
@@ -597,7 +598,7 @@ async function exerciseVerificationCommand(root:vscode.Uri,storage:string):Promi
    assert.ok(evidence?.mutations&&evidence.mutations.documentChanges>=2,`delivered document changes are recorded without raw paths: ${JSON.stringify(evidence?.mutations)}`);
    const manifestPath=verificationMutationManifestPath(path.relative(root.fsPath,mutationFile).replace(/\\/g,'/'),root.toString(),vscode.workspace.workspaceFolders?.length??0);
    const id=verificationMutationPathId(manifestPath,process.platform==='win32'?'win32':'posix');
-   assert.ok(evidence?.mutations?.paths?.entries.some(row=>row.id===id&&row.documentChanges>=2),'the observed document matches its hashed manifest path ID');
+   assert.ok(evidence?.mutations?.paths?.entries.some(row=>row.id===id&&row.documentChanges>=2),`the observed document matches its hashed manifest path ID: ${JSON.stringify(evidence?.mutations?.paths)}`);
    assert.ok(!JSON.stringify(evidence.mutations).includes(path.basename(mutationFile)),'mutation evidence omits the raw path');
   }finally{await Promise.all([mutationFile,startedMarker,releaseMarker].map(file=>fs.unlink(file).catch(()=>undefined)));}
   const rootFolder=vscode.workspace.getWorkspaceFolder(root);assert.ok(rootFolder);

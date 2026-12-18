@@ -181,6 +181,30 @@ describe('historical semantic binding evidence',()=>{
   assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/use.ts');
   assert.equal(result.entries[0]?.relation,'rename-candidate');
  });
+ it('withholds cross-project evidence for inherited output layouts on either project',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'lib/core.ts':'export function oldName() { return 1; }','app/use.ts':"import { oldName as run } from '@lib'; run();"};
+  const after={...before,'lib/core.ts':'export function newName() { return 1; }',
+   'app/use.ts':"import { newName as run } from '@lib'; run();"};
+  for(const owner of ['lib','app'])for(const option of ['rootDir','outDir']){
+   const config={ 'tsconfig.base.json':JSON.stringify({compilerOptions:{[option]:'.'}}),
+    [`${owner}/tsconfig.json`]:JSON.stringify({extends:'../tsconfig.base.json',
+     ...(owner==='app'?{compilerOptions:{baseUrl:'.',paths:{'@lib':['../lib/core']}}}:{})})};
+   const result=historicalSemanticBindings({...before,...config},{...after,...config},'lib/core.ts');
+   assert.deepStrictEqual(result.entries,[],`${owner} inherited ${option}`);
+   assert.notEqual(result.status,'bounded',`${owner} inherited ${option}`);
+  }
+ });
+ it('treats an unknown inherited config as relevant even when it declares local aliases',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'lib/core.ts':'export function oldName() { return 1; }','app/use.ts':"import { oldName as run } from '@lib'; run();",
+   'bad/tsconfig.json':'{"extends":"../tsconfig.missing.json","compilerOptions":{"paths":{"@other":["./other"]}}}',
+   'bad/use.ts':"import { oldName } from '@unknown';"};
+  const after={...before,'lib/core.ts':'export function newName() { return 1; }',
+   'app/use.ts':"import { newName as run } from '@lib'; run();"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'incomplete');assert.equal(result.entries[0]?.consumer,'app/use.ts');
+ });
  it('honors alias fallback order and ignores invalid unrelated projects',()=>{
   const files={'lib/tsconfig.json':'{}','app/tsconfig.json':
    '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../other/core","../lib/core"]}}}',

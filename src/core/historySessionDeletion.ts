@@ -22,6 +22,8 @@ import { activityMemoryKey, isDeletionActivityFile, planDeletionActivity } from 
 import { validateNote } from './developmentMemory';
 import { deletionCausalReport, isDeletionCausalFile, validateDeletionCausal } from './historyDeletionCausal';
 import type { StoredCausalResult } from './causalResults';
+import { deletionGenericReport, isDeletionGenericFile, validateDeletionGeneric } from './historyDeletionGeneric';
+import type { GenericAgentReport } from './genericAgentReports';
 
 const PENDING='.parallax-history-deletion-pending';
 const HASH=/^[a-f0-9]{64}$/, ID=/^[\w-]{1,128}$/;
@@ -33,7 +35,8 @@ type Journal={version:1;workspaceId:string;root:string;rootIdentity:Identity;bac
 const hash=(value:Buffer|string)=>createHash('sha256').update(value).digest('hex');
 const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 const sameId=(a:Identity,b:Identity)=>a.dev===b.dev&&a.ino===b.ino;
-const policyHash=(config:InspectionConfig)=>hash(JSON.stringify([config.patterns,config.rootPrefixes]));
+const policyHash=(config:InspectionConfig)=>hash(JSON.stringify([config.patterns,config.rootPrefixes,...(config.singleRoot===true?['single-root']:[])]));
+const legacyPolicyHash=(config:InspectionConfig)=>hash(JSON.stringify([config.patterns,config.rootPrefixes]));
 const obj=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const missing=(error:unknown)=>(error as NodeJS.ErrnoException).code==='ENOENT';
 function sessionsChecked(ids:readonly string[]):string[]{
@@ -100,7 +103,7 @@ async function clearPublication(directory:string,identity:Identity,name:string,e
 /** Never reopen a store while a prior guarded unlink may have retained evidence. */
 async function assertNoRemovalStages(root:string):Promise<void>{
  const directories=[root,path.join(root,'content'),path.join(root,'catalog-v1')];
- for(const name of ['memory-v1','verification','black-box','causal-results-v1']){
+ for(const name of ['memory-v1','verification','black-box','causal-results-v1','generic-agent-reports-v1']){
   const directory=path.join(root,name);
   try{await directoryIdentity(directory);directories.push(directory);}catch(error){if(!missing(error))throw error;}
  }
@@ -309,11 +312,19 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  await assertNoRemovalStages(config.directory);
  const inventory=await inspectClosedStorage(config,backup,false,check,cancelled,store,true,true);
  if(inventory.entries.some(entry=>!coreEntry(entry.name)&&!MEMORY_FILE.test(entry.name)&&
-  !isDeletionVerificationFile(entry.name)&&entry.name!==DELETION_DIAGNOSTIC_FILE&&!isDeletionActivityFile(entry.name)&&!isDeletionCausalFile(entry.name)))
+  !isDeletionVerificationFile(entry.name)&&entry.name!==DELETION_DIAGNOSTIC_FILE&&!isDeletionActivityFile(entry.name)&&!isDeletionCausalFile(entry.name)&&!isDeletionGenericFile(entry.name)))
   throw new Error('History deletion cannot safely associate these sidecar records');
  const prepared=await prepareHistoryArchive(config,cancelled,store,false,ids);
  const archive=inspectHistoryArchive(prepared.bytes,config,config.workspaceId).archive;
  const selected=idsFromArchive(archive),files:FileEntry[]=[],notes:unknown[]=[];
+ const genericReports:GenericAgentReport[]=[];
+ for(const entry of inventory.entries.filter(entry=>isDeletionGenericFile(entry.name))){
+  const bytes=await readCompactionFile(config.directory,entry.name,1024);
+  if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Generic report changed');
+  const report=deletionGenericReport(entry.name,bytes,config.workspaceId);
+  if(report.evidence&&selected.ids.has(report.evidence.sessionId)){genericReports.push(report);files.push(entry);}
+ }
+ validateDeletionGeneric(genericReports,prepared.bytes,config);
  const verificationEntries=inventory.entries.filter(entry=>isDeletionVerificationFile(entry.name));
  const verificationBytes=new Map<string,Buffer>();
  for(const entry of verificationEntries){
@@ -384,7 +395,8 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  files.sort((a,b)=>a.name.localeCompare(b.name));requiredFiles(archive,files);
  if(files.reduce((sum,file)=>sum+file.size,0)>64*1024*1024)throw new Error('Deletion metadata exceeds its size limit');
  const token=hash(JSON.stringify(['history-session-delete-v1',inventory.confirmation,ids,files,catalog,hash(prepared.bytes),policyHash(config)]));
- return {files,catalog,archiveBytes:prepared.bytes,token,verification,diagnostics,activity,replacements,causalIds};
+ return {files,catalog,archiveBytes:prepared.bytes,token,verification,diagnostics,activity,replacements,causalIds,
+  genericObservationIds:genericReports.map(report=>report.observationId).sort()};
 }
 
 /** Preview or delete complete closed sessions. Content remains until separately collected. */
@@ -400,6 +412,7 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   }),verificationRuns:plan.verification.runIds,causalReports:[...plan.causalIds].sort(),backupMayContainOtherVerificationMetadata:plan.verification.runIds.length>0,
    diagnosticObservations:plan.diagnostics.observationIds,backupMayContainOtherDiagnosticMetadata:plan.diagnostics.observationIds.length>0,
    taskRuns:plan.activity.taskRunIds,terminalRuns:plan.activity.terminalRunIds,debugObservations:plan.activity.debugObservationIds,
+   genericObservations:plan.genericObservationIds,
    backupMayContainOtherActivityMetadata:plan.activity.after.size>0,
    bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
    backup,confirmation:plan.token,contentRetained:true};
@@ -415,7 +428,7 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   for(const file of plan.files){
    await check();
    const bytes=await readCompactionFile(config.directory,file.name);
-   if(isDeletionVerificationFile(file.name)||file.name===DELETION_DIAGNOSTIC_FILE||isDeletionActivityFile(file.name)||isDeletionCausalFile(file.name)){
+   if(isDeletionVerificationFile(file.name)||file.name===DELETION_DIAGNOSTIC_FILE||isDeletionActivityFile(file.name)||isDeletionCausalFile(file.name)||isDeletionGenericFile(file.name)){
     if(bytes.length!==file.size||hash(bytes)!==file.hash)throw new Error('History sidecar changed');
    }else if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids,config.workspaceId,plan.activity.memoryLinks,plan.causalIds);
    else validateFile(file,bytes,archive,selected.ids,selected.checkpoints,validation);
@@ -468,12 +481,15 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  if(!obj(wrapper)||Object.keys(wrapper).sort().join(',')!=='data,sha256'||!obj(wrapper.data)||typeof wrapper.sha256!=='string'||
   !HASH.test(wrapper.sha256)||hash(JSON.stringify(wrapper.data))!==wrapper.sha256)throw new Error('Invalid deletion journal');
  const data=wrapper.data;
+ // Older single-root hosts did not include the trusted single-root marker.
+ // Accept their digest only when the current host independently establishes that context.
+ const legacySingleRoot=config.singleRoot===true&&config.rootPrefixes.length===0&&data.policyHash===legacyPolicyHash(config);
  if(Object.keys(data).sort().join(',')!=='archiveHash,backup,backupIdentity,catalog,files,policyHash,root,rootIdentity,sessions,version,workspaceId'&&
   Object.keys(data).sort().join(',')!=='archiveHash,backup,backupIdentity,files,policyHash,root,rootIdentity,sessions,version,workspaceId')
   throw new Error('Invalid deletion journal fields');
  if(data.version!==1||data.workspaceId!==config.workspaceId||data.root!==config.directory||data.backup!==backup||
   !identityValid(data.rootIdentity)||!sameId(data.rootIdentity,rootIdentity)||!identityValid(data.backupIdentity)||
-  !sameId(data.backupIdentity,backupIdentity)||data.policyHash!==policyHash(config)||
+  !sameId(data.backupIdentity,backupIdentity)||data.policyHash!==policyHash(config)&&!legacySingleRoot||
   typeof data.archiveHash!=='string'||!HASH.test(data.archiveHash)||!Array.isArray(data.sessions)||
   !Array.isArray(data.files)||data.files.length>100000||data.files.some(file=>!entryValid(file))||
   data.catalog!==undefined&&(!entryValid(data.catalog)||data.catalog.name!=='catalog-v1/state.json'))
@@ -484,6 +500,9 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
   throw new Error('Invalid deletion journal selection');
  const archiveBytes=await readCompactionFile(backup,'archive.json');
  if(hash(archiveBytes)!==journal.archiveHash)throw new Error('Deletion archive integrity failed');
+ // The old policy rejected ambiguous root-shaped names. Reapply it before
+ // accepting a legacy digest, then validate against the current policy below.
+ if(legacySingleRoot)inspectHistoryArchive(archiveBytes,{...config,singleRoot:false},config.workspaceId);
  const archive=inspectHistoryArchive(archiveBytes,config,config.workspaceId).archive,selected=idsFromArchive(archive);
  if([...selected.ids].sort().join(',')!==ids.join(','))throw new Error('Deletion archive selection changed');
  requiredFiles(archive,journal.files);
@@ -492,6 +511,7 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  const verificationBytes=new Map<string,Buffer>();
  const activityBytes=new Map<string,Buffer>();
  const causalReports:StoredCausalResult[]=[];
+ const genericReports:GenericAgentReport[]=[];
  let diagnosticBytes:Buffer|undefined;
  const validation=validationFor(config);
  for(const file of journal.files){
@@ -506,6 +526,11 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
   }else if(isDeletionVerificationFile(file.name)){
    if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up verification sidecar');
    verificationBytes.set(file.name,content);
+  }else if(isDeletionGenericFile(file.name)){
+   if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up generic report');
+   const report=deletionGenericReport(file.name,content,config.workspaceId);
+   if(!report.evidence||!selected.ids.has(report.evidence.sessionId))throw new Error('Unrelated backed-up generic report');
+   genericReports.push(report);
   }else if(isDeletionCausalFile(file.name)){
    if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up causal report');
    const report=deletionCausalReport(file.name,content,config.workspaceId);
@@ -516,6 +541,7 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
   contents.set(file.name,content);
  }
  const verification=planDeletionVerification(verificationBytes,archiveBytes,config);
+ validateDeletionGeneric(genericReports,archiveBytes,config);
  if(verificationBytes.size&&!verification.runIds.length)throw new Error('Unrelated backed-up verification sidecar');
  const diagnostics=await planDeletionDiagnostics(diagnosticBytes,archiveBytes,config);
  if(diagnosticBytes&&!diagnostics.observationIds.length)throw new Error('Unrelated backed-up diagnostic sidecar');
@@ -529,7 +555,8 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  const replacements=new Map(verification.after);
  if(diagnostics.after)replacements.set(DELETION_DIAGNOSTIC_FILE,diagnostics.after);
  for(const [name,bytes] of activity.after)replacements.set(name,bytes);
- return {journal,checksum:wrapper.sha256,archive,contents,verification,diagnostics,activity,replacements,causalIds};
+ return {journal,checksum:wrapper.sha256,archive,contents,verification,diagnostics,activity,replacements,causalIds,
+  genericObservationIds:genericReports.map(report=>report.observationId).sort()};
 }
 
 /** Restore a retained backup or roll back an interrupted deletion, without overwriting changed files. */
@@ -540,7 +567,7 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
  return locked(config,true,async(check,_store,native,rootIdentity)=>{
   await ensurePolicy();
   await assertNoRemovalStages(config.directory);
-  const {journal,checksum,archive,contents,verification,diagnostics,activity,replacements,causalIds}=await loadBackup(config,backup,rootIdentity);
+  const {journal,checksum,archive,contents,verification,diagnostics,activity,replacements,causalIds,genericObservationIds}=await loadBackup(config,backup,rootIdentity);
   const markerBytes=Buffer.from(JSON.stringify({version:1,backup,checksum}));
   const markerState=await inspectPublication(config.directory,rootIdentity,PENDING,hash(markerBytes),markerBytes.length);
   const states=new Map<string,Publication>(),versions=new Map<string,'before'|'after'>();
@@ -570,7 +597,7 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
   const result={sessions:journal.sessions,files:[...states].filter(([name,state])=>!state.present||versions.get(name)==='after').length,
    memoryNotes:journal.files.flatMap(file=>{const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];}),
    verificationRuns:verification.runIds,causalReports:[...causalIds].sort(),diagnosticObservations:diagnostics.observationIds,
-   taskRuns:activity.taskRunIds,terminalRuns:activity.terminalRunIds,debugObservations:activity.debugObservationIds,
+   taskRuns:activity.taskRunIds,terminalRuns:activity.terminalRunIds,debugObservations:activity.debugObservationIds,genericObservations:genericObservationIds,
    contentFiles:[...blobs.values()].filter(({state})=>!state.present).length,backup,confirmation:token};
   if(confirmation===undefined)return result;
   if(token!==confirmation)throw new Error('History recovery preview changed');

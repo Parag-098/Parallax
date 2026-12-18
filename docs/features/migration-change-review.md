@@ -21,3 +21,21 @@ queries may be treated as a single batch, so an unrelated edit within that
 batch can produce a warning. Dialect-specific or generated SQL may be missed.
 Nontrivial SQL Server `GO` repetition counts leave coverage incomplete.
 The signal cannot establish deployment impact or reversibility.
+
+## Alembic revisions
+
+The same explicit review also recognizes conventional
+`alembic/versions/*.py` files with a direct `from alembic import op` import
+and an undecorated, parameterless `upgrade()` function. It compares direct,
+unconditional `op.drop_table`, `op.drop_column`, `op.drop_constraint` and
+`op.drop_index` calls with positional, unescaped string literals. Calls in
+`downgrade()` are excluded. Quoting style and whitespace do not affect the
+comparison.
+
+Python is parsed locally and never executed. Dynamic arguments, aliases,
+shadowed imports, conditional operations, `op.execute`, batch operations and
+other unsupported syntax leave coverage incomplete. An incomplete predecessor
+prevents a claim that a drop is new. Supported direct drops in a partially
+understood current revision can still be reported. SQL and Alembic share the
+same verified lineage, read limits and severity setting. Results retain event
+references only, without source text, names or fingerprints.

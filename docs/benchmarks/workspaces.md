@@ -1,5 +1,19 @@
 # Workspace benchmark
 
+## Closure checkpoint, 2026-12-19
+
+[Raw Windows measurements](closure-windows-2026-12-19.json) use Node 24.16.0
+on Windows x64. Values are medians of three warm runs after one warmup.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 86.41 ms | 90.19 ms | 33.41 ms | 254.95 ms |
+| 1,000 | 836.27 ms | 870.60 ms | 326.65 ms | 251.09 ms |
+| 5,000 | 4,731.39 ms | 4,833.21 ms | 1,677.47 ms | 268.86 ms |
+
+The benchmark uses synthetic content and warm filesystem caches. It does not
+establish cold-storage or extension-exclusive memory performance.
+
 ## Final candidate c54ad4c, 2026-12-18
 
 [Raw measurements](final-windows-c54ad4c.json) use Windows x64, Node 24.16.0, an Intel Core i7-13620H and approximately 16 GiB RAM. Workspace medians use three runs after one warmup.

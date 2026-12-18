@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as ts from 'typescript';
 import { hasParentAfterWildcard, HISTORICAL_TS_CONFIG, HISTORICAL_TS_CONFIG_FILE, historicalTsResolver, isRelativePathTarget } from './historicalTsResolution';
+import { HISTORICAL_PACKAGE_JSON, resolveHistoricalTsExtends } from './historicalTsInheritance';
 
 const ROOT='/parallax-history';
 const SELECTORS=['files','include','exclude'] as const;
@@ -84,11 +85,8 @@ function historicalConfigChain(files:Record<string,string>,name:string):Record<s
   }
   chain.unshift(raw);
   if(raw.extends===undefined)return chain;
-  const parent=raw.extends;
-  if(typeof parent!=='string'||parent.length>512||!/^\.{1,2}\//.test(parent)||/[\\:\0]/.test(parent))return undefined;
-  const resolved=path.posix.normalize(path.posix.join(path.posix.dirname(name),parent));
-  if(resolved.startsWith('../')||resolved==='..'||!HISTORICAL_TS_CONFIG_FILE.test(path.posix.basename(resolved))||
-   path.posix.basename(resolved)!==path.posix.basename(resolved).toLowerCase())return undefined;
+  const resolved=resolveHistoricalTsExtends(files,name,raw.extends);
+  if(!resolved)return undefined;
   name=resolved;
  }
 }
@@ -106,6 +104,12 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
   .sort((a,b)=>b.length-a.length);
  const configName=candidates[0];if(!configName)return undefined;
  const chain=historicalConfigChain(files,configName);if(!chain)return undefined;
+ // Inherited output layouts can redirect source imports to generated files.
+ // The historical model has no build outputs with which to verify that redirect.
+ if(chain.length>1&&chain.some(part=>{
+  const options=part.compilerOptions as Record<string,unknown>|undefined;
+  return options?.rootDir!==undefined||options?.outDir!==undefined;
+ }))return undefined;
  const references=historicalReferences(files,configName);if(!references)return undefined;
  const config=files[configName]!;
  const projectDirectory=path.posix.dirname(ROOT+'/'+configName);
@@ -127,6 +131,20 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
   const directory=(name:string)=>{let item=entries.get(name);if(!item){item={files:new Set(),directories:new Set()};entries.set(name,item);}return item;};
   const contents=new Map<string,string>();
   const recordedConfigs=Object.fromEntries(configFiles.map(name=>[name,files[name]!]));
+  // Rewrite only the validated chain to recorded relative paths. TypeScript's
+  // parser can then apply its normal selector/path inheritance semantics without
+  // performing package resolution or probing node_modules.
+  let chainName=configName;
+  for(let depth=0;depth<8;depth++){
+   const part=ts.parseConfigFileTextToJson(chainName,files[chainName]!).config as Record<string,unknown>;
+   if(part.extends===undefined)break;
+   const target=resolveHistoricalTsExtends(files,chainName,part.extends);if(!target)return undefined;
+   const relative=path.posix.relative(path.posix.dirname(chainName),target);
+   part.extends=relative.startsWith('.')?relative:'./'+relative;
+   recordedConfigs[chainName]=JSON.stringify(part);
+   if(chainName===configName)raw.extends=part.extends;
+   chainName=target;
+  }
   // Discover roots against the whole recorded filesystem. Filtering first could
   // hide ambient declarations or other files selected by an inherited glob.
   const recordedSources=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)));
@@ -165,7 +183,7 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
   const resolutionConfig={compilerOptions};
   // Keep all recorded source paths visible to module resolution. Removing a
   // competing candidate could incorrectly select a later paths fallback.
-  const resolutionFiles=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)));
+  const resolutionFiles=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)||HISTORICAL_PACKAGE_JSON.test(name)));
   resolutionFiles[configName]=JSON.stringify(resolutionConfig);
   return {rootFiles:result.fileNames.map(name=>name.slice(ROOT.length+1)),
    sourceFiles:Object.keys(projectFiles).filter(name=>/\.(?:ts|tsx)$/i.test(name)),resolutionFiles,references};

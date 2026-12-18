@@ -12,11 +12,12 @@ const { VerificationStore, createVerificationState } = require('../out/src/core/
 const { DevelopmentMemoryStore } = require('../out/src/core/developmentMemory.js');
 const { TerminalActivityStore } = require('../out/src/core/terminalActivity.js');
 const { DebugActivityStore } = require('../out/src/core/debugActivity.js');
+const { GenericAgentReportStore } = require('../out/src/core/genericAgentReports.js');
 
 const workspace = createHash('sha256').update('isolated cross-platform sidecars').digest('hex');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const cli = path.resolve(__dirname, '../out/src/historyArchive.js');
-const include = 'verification,verification-evidence,memory,activity-evidence';
+const include = 'verification,verification-evidence,memory,activity-evidence,generic-agent-reports';
 const run = (command, args) => execFileSync(command, args, {
   encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024, windowsHide: true,
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -41,11 +42,12 @@ async function inventory(directory) {
   const notes = await new DevelopmentMemoryStore(directory, workspace).list();
   const terminals = await new TerminalActivityStore(path.join(directory, 'black-box'), workspace).entries();
   const debug = await new DebugActivityStore(path.join(directory, 'black-box'), workspace).observations();
+  const genericReports = await new GenericAgentReportStore(directory, workspace).entries();
   assert.equal(notes.unavailable, 0);
   const result = {
     session, events, baseline: baseline.snapshot, contents,
     verification: await verification.entries(), links: await verification.historyLinks(),
-    evidence: await verification.evidenceRecords(), terminals, debug,
+    evidence: await verification.evidenceRecords(), terminals, debug, genericReports,
     notes: notes.notes.sort((a, b) => a.id.localeCompare(b.id)),
   };
   assert.equal(result.verification.length, 2);
@@ -54,6 +56,7 @@ async function inventory(directory) {
   assert.equal(result.notes.length, 4);
   assert.equal(terminals.length, 2);
   assert.equal(debug.length, 2);
+  assert.equal(genericReports.length, 1);
   assert.ok(Object.values(contents).includes('export const café = "初";\r\n'));
   assert.ok(Object.values(contents).includes('export const café = "次";\n'));
   return hash(JSON.stringify(result));
@@ -119,17 +122,22 @@ async function seed(root) {
   await memory.add('Reviewed terminal', { kind: 'terminal', runId: terminalId, sessionId: session.id }, async () => true);
   await memory.add('Reviewed debug', { kind: 'debug', runId: debugId, sessionId: session.id,
     observationId: debugEnd }, async () => true);
+  await new GenericAgentReportStore(store, workspace).append({
+    agent: 'Fixture Agent', taskKey: hash('fixture task'), kind: 'change-reported',
+    evidence: { path: 'src/naïve.ts', sessionId: session.id, eventId, sequence: 3 },
+  }, async () => true);
   return inventory(store);
 }
 
 function exportArchive(store, policy, archive) {
   const preview = invoke('sidecar-export-preview', store, policy, ['--include', include]);
-  assert.equal(preview.schemaVersion, 6);
+  assert.equal(preview.schemaVersion, 7);
   assert.equal(preview.memory.length, 4);
   assert.equal(preview.terminals.length, 2);
   assert.equal(preview.debug.length, 2);
   assert.equal(preview.verification.links.length, 2);
   assert.equal(preview.verification.evidence.length, 1);
+  assert.equal(preview.genericAgentReports.length, 1);
   invoke('sidecar-export', store, policy, ['--include', include, '--output', archive, '--confirm', preview.digest]);
 }
 function importArchive(anchor, policy, archive, output) {

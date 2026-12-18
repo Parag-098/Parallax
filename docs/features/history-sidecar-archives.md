@@ -1,6 +1,6 @@
 # Optional history sidecar archives
 
-The file-history archive remains version 1. The optional version 2 envelope contains that unchanged archive and explicitly selected verification and development-memory sidecars. Version 3 adds separately selected verification evidence. Version 4 adds [portable causal reports](causal-report-archives.md). Version 5 adds [opt-in task evidence for linked notes](task-note-archives.md). Version 6 adds opt-in terminal and debug evidence for linked notes. Earlier versions remain readable. The file-only commands and readers continue to use version 1.
+The file-history archive remains version 1. The optional version 2 envelope contains that unchanged archive and explicitly selected verification and development-memory sidecars. Version 3 adds separately selected verification evidence. Version 4 adds [portable causal reports](causal-report-archives.md). Version 5 adds [opt-in task evidence for linked notes](task-note-archives.md). Version 6 adds opt-in terminal and debug evidence for linked notes. Version 7 adds opt-in, explicitly event-linked generic agent reports. Earlier versions remain readable. The file-only commands and readers continue to use version 1.
 
 ## Scope and privacy
 
@@ -11,6 +11,8 @@ Select verification evidence separately alongside verification to include option
 Task-linked development notes are omitted and counted as omitted memory unless task evidence is selected. Only completed tasks referenced by included notes are exported.
 
 Terminal and debug notes require the separate activity-evidence selection alongside memory. Only completed terminal runs and referenced debug boundaries with their matching starts are included. The records contain identifiers, timestamps, phases and optional terminal exit codes. Commands, output and debugger configuration are excluded. Each activity sidecar is limited to 1,000 records and 4 MiB. Invalid, missing or out-of-session evidence causes the linked notes to be omitted. Import rejects unlinked, duplicate, foreign and malformed records. No recorded activity is executed.
+
+Generic agent reports require a separate opt-in. Only change reports whose session, sequence, event ID and path match the visible archived file event are included. Status-only reports and reports outside the exported history are omitted and counted. Each record is limited to 1 KiB, with at most 2,000 records. Agent labels and relative paths are included, so review them before sharing. A report is an agent statement and does not establish authorship or causation. Import rejects duplicate, unlinked and malformed reports.
 
 The envelope is limited to 32 MiB, 5,000 verification entries, 10,000 endpoint links, 8 MiB of verification data and 500 notes. Invalid references, mismatched workspaces, unsupported fields or exceeded limits fail validation. Historical verification observations do not establish the current state or prove that a file change caused a failure.
 
@@ -24,13 +26,16 @@ sidecar-export-preview --store STORE --workspace ID --policy POLICY --include ve
 sidecar-export-preview --store STORE --workspace ID --policy POLICY --include verification,causal
 sidecar-export-preview --store STORE --workspace ID --policy POLICY --include memory,task-evidence
 sidecar-export-preview --store STORE --workspace ID --policy POLICY --include memory,activity-evidence
+sidecar-export-preview --store STORE --workspace ID --policy POLICY --include generic-agent-reports
 sidecar-export --store STORE --workspace ID --policy POLICY --include verification,memory --output NEW_FILE --confirm PREVIEW_DIGEST
 sidecar-inspect --store STORE --workspace ID --policy POLICY --archive FILE
 sidecar-import-preview --store STORE --workspace ID --policy POLICY --archive FILE --output NEW_DIRECTORY
 sidecar-import --store STORE --workspace ID --policy POLICY --archive FILE --output NEW_DIRECTORY --confirm PREVIEW_CONFIRMATION
 ~~~
 
-The include list may contain verification or memory alone. Verification evidence and causal reports require verification. Task and activity evidence require memory. The preview lists the selected verification records, links, optional evidence and memory text. Export recomputes the archive and requires the matching digest. A changed source can require a new preview. Import writes only to a new isolated directory. The existing incomplete-import marker remains until the history and sidecars pass validation. Cancellation or failure can leave a marked directory for inspection. Use a private parent directory because pathname operations can race with other local processes.
+The include list may contain verification, memory or generic-agent-reports alone. Verification evidence and causal reports require verification. Task and activity evidence require memory. The preview lists selected sidecars and omission counts. Export recomputes the archive and requires the matching digest. A changed source can require a new preview. Import writes only to a new isolated directory. The existing incomplete-import marker remains until the history and sidecars pass validation. Cancellation or failure can leave a marked directory for inspection. Use a private parent directory because pathname operations can race with other local processes.
+
+Closed-session deletion removes only generic reports explicitly linked to the selected sessions. It preserves other reports and retains the selected original slots in the private recovery backup. Restore validates the links again and refuses to overwrite changed slots. The generic report writer lock participates in the maintenance fence. Stop writers and inspect an abandoned lock before manual recovery.
 
 ## Windows and WSL round-trip check
 

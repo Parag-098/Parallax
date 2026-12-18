@@ -22,6 +22,7 @@ import { buildRegressionInvestigation } from '../src/core/regressionInvestigatio
 import { importHistorySidecarArchive, inspectHistorySidecarArchive, prepareHistorySidecarArchive,
  previewHistorySidecarImport } from '../src/core/historySidecarArchive';
 import { inspectHistoryArchive } from '../src/core/historyArchive';
+import { GenericAgentReportStore, manageGenericAgentReport } from '../src/core/genericAgentReports';
 const exec=promisify(execFile);
 
 describe('opt-in history sidecar archives',()=>{
@@ -57,6 +58,29 @@ describe('opt-in history sidecar archives',()=>{
   await memory.add('Unavailable evidence',{kind:'verification',runId:randomUUID()},async()=>true);
  });
  afterEach(async()=>{await fs.rm(root,{recursive:true,force:true});});
+ it('exports only explicitly linked generic reports on opt-in and validates exact event references',async()=>{
+  const input={agent:'Local agent',taskId:'task-1',kind:'change-reported',
+   evidence:{path:'src/b.ts',sessionId,eventId,sequence:3}};
+  const preview=await manageGenericAgentReport(config,input);
+  const linked=await manageGenericAgentReport(config,input,preview.confirmation);
+  const other={agent:'Local agent',taskId:'task-1',kind:'started'};
+  const unlinked=await manageGenericAgentReport(config,other);
+  await manageGenericAgentReport(config,other,unlinked.confirmation);
+  const legacy=await prepareHistorySidecarArchive(config,{verification:false,memory:true});
+  assert.equal(legacy.summary.schemaVersion,2);
+  assert.equal(legacy.summary.genericAgentReports,undefined);
+  const archive=await prepareHistorySidecarArchive(config,{verification:false,memory:false,genericAgentReports:true});
+  assert.equal(archive.summary.schemaVersion,7);
+  assert.deepEqual(archive.summary.genericAgentReports?.map(report=>report.observationId),[linked.report!.observationId]);
+  assert.equal(archive.summary.omitted.genericAgentReports,1);
+  const value=JSON.parse(archive.bytes.toString()) as {genericAgentReports:Array<{evidence:{path:string;eventId:string}} >};
+  value.genericAgentReports[0]!.evidence.path='src/a.ts';
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(value)),config,workspaceId),/unlinked/);
+  const output=path.join(root,'imported');
+  const importPreview=await previewHistorySidecarImport(archive.bytes,config,workspaceId,output,source);
+  await importHistorySidecarArchive(archive.bytes,config,workspaceId,output,source,importPreview.confirmation);
+  assert.deepEqual((await new GenericAgentReportStore(output,workspaceId).entries()).map(r=>r.observationId),[linked.report!.observationId]);
+ });
  it('round trips exact file evidence and rejects altered content references',async()=>{
   const memory=new DevelopmentMemoryStore(source,workspaceId);
   await memory.add('File evidence',{kind:'event',sessionId,sequence:3,eventId,file:{path:'src/b.ts',contentHash:hashContent('changed\n')}},async()=>true);

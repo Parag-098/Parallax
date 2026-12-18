@@ -6,6 +6,8 @@ import { canonicalManifestFingerprint, VerificationState } from './verification'
 /**
  * Prove the lineage of every endpoint file before reading any content.
  * Later snapshots cannot establish whether a rename crossed an exclusion.
+ * Callers must first verify single-root endpoint links. A literal @hex
+ * directory is a valid path in a single-root workspace.
  */
 export async function assertCausalEndpointProvenance(history:HistoryStore,sessionId:string,sequence:number,
   expected:VerificationState,patterns:string[],isCancelled:()=>boolean=()=>false):Promise<void>{
@@ -33,7 +35,6 @@ export async function assertCausalEndpointProvenance(history:HistoryStore,sessio
   const state=new Map<string,{hash:string;visible:boolean}>();
   const visible=(name:string):boolean=>{
     assertSafeRestorePath(name);
-    if(/^@[a-f0-9]{12}\//i.test(name))throw new Error('Causal endpoint requires one workspace root');
     return !isRestorePathExcluded(name,patterns);
   };
   const validHash=(hash:string):void=>{if(!/^[a-f0-9]{64}$/.test(hash))throw new Error('Invalid causal content reference');};

@@ -5,7 +5,7 @@ import * as path from 'path';
 import { hashContent } from '../src/core/content';
 import { HistoryStore } from '../src/core/store';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
-import { assertVerifiedWorkspaceLineage, locateVerifiedWorkspacePaths, verificationRootPrefixes, verifiedRecoveryPaths } from '../src/core/verifiedWorkspaceLocator';
+import { assertVerifiedWorkspaceLineage, displayVerifiedWorkspaceOmissions, isVerifiedWorkspacePath, locateVerifiedWorkspacePaths, verificationRootPrefixes, verifiedRecoveryPaths } from '../src/core/verifiedWorkspaceLocator';
 import type { HistoryEvent } from '../src/core/model';
 import { WorkspaceReferenceReader } from '../src/core/workspaceReferenceReader';
 import { LastKnownWorkingState } from '../src/core/lastKnownWorkingState';
@@ -14,6 +14,23 @@ describe('verified multi-root working states',()=>{
  const uris=['file:///workspace/one','file:///workspace/two'];
  const key=(i:number,name:string)=>'@'+hashContent(uris[i]!).slice(0,12)+'/'+name;
  const a=hashContent('a'),b=hashContent('b');
+ it('accepts literal prefix-shaped directories in a validated single root',()=>{
+  const name='@012345abcdef/nested/file.py';
+  assert.equal(isVerifiedWorkspacePath(name,verificationRootPrefixes([uris[0]!])),true);
+  assert.equal(isVerifiedWorkspacePath(name,verificationRootPrefixes(uris)),false);
+  assert.equal(isVerifiedWorkspacePath('../outside',[]),false);
+ });
+ it('withholds unsafe and excessive excluded names from previews',()=>{
+  const unsafe=['bad\nname','bad\u0085name','bad\u2028name','bad\u2029name','bad\u202ename','bad\u0000name',
+   'bad\ud800name','sk-'+('a'.repeat(24)),'x'.repeat(241),'Authorization: Bearer example'];
+  const result=displayVerifiedWorkspaceOmissions(['safe.py',...unsafe]);
+  assert.deepEqual(result,{paths:['safe.py'],suppressed:unsafe.length});
+  const count=displayVerifiedWorkspaceOmissions(Array.from({length:501},(_,i)=>`a${i}`));
+  assert.equal(count.paths.length,500);assert.equal(count.suppressed,1);
+  const bytes=displayVerifiedWorkspaceOmissions(Array.from({length:100},(_,i)=>`${i}-${'é'.repeat(100)}`));
+  assert.ok(bytes.paths.reduce((sum,name)=>sum+Buffer.byteLength(name),0)<=8192);
+  assert.equal(bytes.paths.length+bytes.suppressed,100);assert.ok(bytes.suppressed>0);
+ });
  it('rejects contradictory lineage even when the final fingerprint could match',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-verified-contradiction-'));
   try{
@@ -70,6 +87,22 @@ describe('verified multi-root working states',()=>{
    const current={[key(0,'src/a.py')]:b,[key(1,'src/a.py')]:b,[key(1,'new.py')]:a};
    const result=await locateVerifiedWorkspacePaths(history,verification,selected,current,[],uris,reader);
    assert.deepEqual(result?.diff.counts,{added:1,removed:0,modified:1});
+   const excluded=key(0,'src/a.py'),visibleCurrent={[key(1,'src/a.py')]:b,[key(1,'new.py')]:a};
+   const newlyExcluded=await locateVerifiedWorkspacePaths(history,verification,selected,visibleCurrent,[excluded],uris,reader);
+   assert.equal(newlyExcluded?.excludedPaths,1,'a path excluded after verification remains part of the original fingerprint');
+   assert.deepEqual(newlyExcluded?.diff.counts,{added:1,removed:0,modified:0});
+   assert.ok(!newlyExcluded?.diff.changes.some(change=>change.path===excluded),'excluded names never appear in the result');
+   const visibleState=createVerificationState({[key(1,'src/a.py')]:b},true,0);
+   const alreadyExcluded={...selected,fingerprint:visibleState.fingerprint,run:{...selected.run,after:visibleState}};
+   link.fingerprint=visibleState.fingerprint;
+   assert.equal((await locateVerifiedWorkspacePaths(history,verification,alreadyExcluded,visibleCurrent,[excluded],uris,reader))?.excludedPaths,1,
+    'an originally excluded path may remain in the historical inventory');
+   const unknownState=createVerificationState({[key(1,'other.py')]:a},true,0);
+   const unknownPolicy={...selected,fingerprint:unknownState.fingerprint,run:{...selected.run,after:unknownState}};
+   link.fingerprint=unknownState.fingerprint;
+   assert.equal(await locateVerifiedWorkspacePaths(history,verification,unknownPolicy,visibleCurrent,[excluded],uris,reader),undefined,
+    'an unknown original policy cannot authorize a partial path comparison');
+   link.fingerprint=state.fingerprint;
    assert.equal(await locateVerifiedWorkspacePaths(history,verification,selected,current,[],[uris[0]!],reader),undefined);
    assert.equal(await locateVerifiedWorkspacePaths(history,verification,selected,{'unknown.py':a},[],uris,reader),undefined);
    link.fingerprint='0'.repeat(64);
@@ -90,6 +123,30 @@ describe('verified multi-root working states',()=>{
    await assertVerifiedWorkspaceLineage(history,session.id,3,expected,[],uris);
    await assert.rejects(assertVerifiedWorkspaceLineage(history,session.id,3,expected,['private/**'],uris),/excluded origin/);
    await assert.rejects(assertVerifiedWorkspaceLineage(history,session.id,3,expected,[],uris,()=>true),/cancelled/);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
+ it('validates the original fingerprint before omitting newly excluded recovery paths',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-verified-policy-'));
+  try{
+   const workspaceId=hashContent('workspace'),history=new HistoryStore(root,workspaceId),session=await history.startSession();
+   await history.storeContent('a');await history.storeContent('b');
+   const common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:1};
+   await history.append({...common,id:'start',sequence:1,kind:'session-start'},1000);
+   await history.append({...common,id:'base',sequence:2,kind:'workspace-baseline'},1000);
+   const visible=key(0,'safe.py'),excluded=key(1,'private/secret.py'),files={[visible]:a,[excluded]:b};
+   await history.snapshot(session.id,2,files,true);
+   const expected=createVerificationState(files,true,0);
+   let omissions:{paths:string[];suppressed:number}|undefined;
+   const result=await assertVerifiedWorkspaceLineage(history,session.id,2,expected,['private/**'],uris,()=>false,value=>{omissions=value;});
+   assert.deepEqual([...result],[[visible,a]]);assert.equal(result.has(excluded),false);
+   assert.deepEqual(omissions,{paths:[excluded],suppressed:0});
+   const previouslyExcluded=createVerificationState({[visible]:a},true,0);
+   assert.deepEqual([...await assertVerifiedWorkspaceLineage(history,session.id,2,previouslyExcluded,['private/**'],uris,()=>false,value=>{omissions=value;})],[[visible,a]]);
+   assert.deepEqual(omissions,{paths:[],suppressed:0});
+   const unknown=createVerificationState({[key(0,'unknown.py')]:a},true,0);
+   let disclosed=false;
+   await assert.rejects(assertVerifiedWorkspaceLineage(history,session.id,2,unknown,['private/**'],uris,()=>false,()=>{disclosed=true;}),/does not match/);
+   assert.equal(disclosed,false);
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
  it('returns only fingerprint-verified replay references when a later snapshot diverges',async()=>{

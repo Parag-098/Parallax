@@ -10,7 +10,7 @@ export interface CheckpointFilePage {
 }
 
 export type HistoricalReadOperation =
-  | { kind: 'file'; sequence: number; filePath: string; maxContentBytes?: number; inspectionPolicy?: { patterns:string[]; rootPrefixes:string[] } }
+  | { kind: 'file'; sequence: number; filePath: string; maxContentBytes?: number; inspectionPolicy?: { patterns:string[]; rootPrefixes:string[]; singleRoot?:boolean } }
   | { kind: 'checkpoint'; sequence: number; offset: number; snapshotKey?: string; excludePatterns: string[]; rootPrefixes: string[] };
 
 export type HistoricalReadValue = string | undefined | CheckpointFilePage;

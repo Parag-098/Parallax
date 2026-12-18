@@ -208,11 +208,11 @@ export function analyzeSessionRiskSignals(
   }
 
   const destructiveMigrationEvents=fileEvents.filter(event=>event.contentHash&&event.path&&
-    isMigrationLikePath(event.path)&&event.path.toLowerCase().endsWith('.sql')&&destructiveMigrationEventIds.has(event.id));
+    isMigrationLikePath(event.path)&&/\.(?:sql|py)$/i.test(event.path)&&destructiveMigrationEventIds.has(event.id));
   if(policy.severities['migration-destructive-sql']!=='off'&&destructiveMigrationEvents.length){
     signals.push(makeSignal('migration-destructive-sql',policy.severities['migration-destructive-sql'],
-      'Potentially destructive migration SQL',
-      `${destructiveMigrationEvents.length} recorded SQL version(s) contain a potentially destructive batch newly observed or changed relative to available prior versions. The heuristic cannot determine deployment impact.`,
+      'Potentially destructive migration',
+      `${destructiveMigrationEvents.length} recorded migration version(s) contain a potentially destructive operation newly observed or changed relative to available prior versions. The heuristic cannot determine deployment impact.`,
       'Review the migration and its rollback plan against the target database before deployment.',destructiveMigrationEvents));
   }
 

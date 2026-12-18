@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import type { HistoryEvent } from './model';
 import { containsDestructiveMigrationSql, isMigrationSqlCandidate } from './migrationRisk';
+import { alembicDestructiveCalls, isAlembicMigrationCandidate } from './alembicMigrationRisk';
 
 /** Compare bounded SQL batches. Fingerprints stay in memory and are never reported. */
 export function destructiveBatchFingerprints(text: string): Map<string, number> | undefined {
@@ -97,47 +98,60 @@ export function destructiveBatchFingerprints(text: string): Map<string, number> 
   return result;
 }
 
-export async function reviewIntroducedMigrationSql(events: readonly HistoryEvent[], options: {
+interface MigrationReviewOptions {
   visible: (path: string) => boolean;
   verifiedPrevious: ReadonlyMap<string, string>;
   verifiedCreates?: ReadonlySet<string>;
   observedCreates?: ReadonlySet<string>;
   read: (hash: string, maxBytes: number) => Promise<{ text: string; byteLength: number } | { tooLarge: true; byteLength: number }>;
   cancelled?: () => boolean;
-}): Promise<{ eventIds: Set<string>; incomplete: boolean }> {
+}
+
+/** Compatibility entry point for callers reviewing SQL only. */
+export function reviewIntroducedMigrationSql(events:readonly HistoryEvent[],options:MigrationReviewOptions){
+  return reviewIntroducedMigrations(events,options,true);
+}
+
+/** Review SQL and conventional Alembic revisions under one shared read budget. */
+export async function reviewIntroducedMigrations(events: readonly HistoryEvent[], options:MigrationReviewOptions,
+ sqlOnly=false): Promise<{ eventIds: Set<string>; incomplete: boolean }> {
   const eventIds = new Set<string>();
-  const cache = new Map<string, Map<string, number> | undefined>();
+  type Result={calls:Map<string,number>;complete:boolean};
+  const cache = new Map<string, Result | undefined>();
   let incomplete = false, bytes = 0;
   const check = () => { if (options.cancelled?.()) throw new Error('Migration review cancelled'); };
-  async function read(hash: string): Promise<Map<string, number> | undefined> {
+  async function read(hash: string,python:boolean): Promise<Result | undefined> {
     check();
-    if (cache.has(hash)) return cache.get(hash);
+    const key=(python?'alembic:':'sql:')+hash;
+    if (cache.has(key)) return cache.get(key);
     if (!/^[a-f0-9]{64}$/.test(hash) || cache.size >= 128 || bytes >= 8 * 1024 * 1024) { incomplete = true; return undefined; }
     const maximum = Math.min(2 * 1024 * 1024, 8 * 1024 * 1024 - bytes);
-    cache.set(hash, undefined);
+    cache.set(key, undefined);
     try {
       const blob = await options.read(hash, maximum); check();
       if ('tooLarge' in blob) { incomplete = true; return undefined; }
       const encoded = Buffer.from(blob.text, 'utf8');
       if (encoded.length !== blob.byteLength || encoded.length > maximum || createHash('sha256').update(encoded).digest('hex') !== hash) throw new Error('Invalid SQL content');
       bytes += encoded.length;
-      const batches = destructiveBatchFingerprints(blob.text);
-      if (!batches) incomplete = true;
-      cache.set(hash, batches); return batches;
+      const batches = python?alembicDestructiveCalls(blob.text):
+        (()=>{const calls=destructiveBatchFingerprints(blob.text);return calls?{calls,complete:true}:undefined;})();
+      if (!batches||!batches.complete) incomplete = true;
+      cache.set(key, batches); return batches;
     } catch { check(); bytes += maximum; incomplete = true; return undefined; }
   }
   for (const event of events) {
     check();
-    if (!isMigrationSqlCandidate(event) || !event.path || !options.visible(event.path) || event.oldPath && !options.visible(event.oldPath)) continue;
+    const python=!sqlOnly&&isAlembicMigrationCandidate(event);
+    if ((!python&&!isMigrationSqlCandidate(event)) || !event.path || !options.visible(event.path) || event.oldPath && !options.visible(event.oldPath)) continue;
     if (!event.contentHash || !event.previousHash && (event.kind !== 'create' ||
         !options.verifiedCreates?.has(event.id) && !options.observedCreates?.has(event.id)) ||
       event.previousHash && options.verifiedPrevious.get(event.id) !== event.previousHash) { incomplete = true; continue; }
     if (!event.previousHash && !options.verifiedCreates?.has(event.id)) incomplete = true;
     if (event.contentHash === event.previousHash) continue;
-    const after = await read(event.contentHash);
-    const before = event.previousHash ? await read(event.previousHash) : new Map<string, number>();
-    if (!after || !before) continue;
-    if ([...after].some(([fingerprint, count]) => count > (before.get(fingerprint) ?? 0))) eventIds.add(event.id);
+    const after = await read(event.contentHash,python);
+    const before = event.previousHash ? await read(event.previousHash,python) : {calls:new Map<string, number>(),complete:true};
+    if (!after || !before||!before.complete) continue;
+    if ([...after.calls].some(([fingerprint, count]) => count > (before.calls.get(fingerprint) ?? 0))) eventIds.add(event.id);
   }
   return { eventIds, incomplete };
 }

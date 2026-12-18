@@ -137,6 +137,7 @@ describe('mutation attribution',()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-rename-attribution-'));
   try{
    const workspaceId='a'.repeat(64);
+   await fs.writeFile(path.join(root,'session-session.json'),JSON.stringify({id:'session',workspaceId}));
    const renamed:HistoryEvent={...event,workspaceId,kind:'rename',oldPath:'src/old.ts',path:'src/new.ts'};
    const history={workspaceId,storageDirectory:root,eventPage:async()=>[renamed]} as unknown as HistoryStore;
    await new GenericAgentReportStore(root,workspaceId).append({agent:'Agent',taskKey:'b'.repeat(64),kind:'change-reported',

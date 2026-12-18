@@ -41,7 +41,7 @@ export class HistoricalFileReader {
   private disposed = false;
 
   read(store: HistoryStore, sessionId: string, sequence: number, filePath: string,
-    maxContentBytes?: number, isCancelled: () => boolean = () => false, inspectionPolicy?:{patterns:string[];rootPrefixes:string[]}): Promise<string | undefined> {
+    maxContentBytes?: number, isCancelled: () => boolean = () => false, inspectionPolicy?:{patterns:string[];rootPrefixes:string[];singleRoot?:boolean}): Promise<string | undefined> {
     return this.enqueue(store, sessionId, { kind: 'file', sequence, filePath, maxContentBytes, inspectionPolicy }, isCancelled)
       .then(value => {
         if (typeof value === 'object') throw new Error('Invalid historical file response');

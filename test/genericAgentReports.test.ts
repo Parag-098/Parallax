@@ -5,7 +5,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
-import { genericAgentDraft, GenericAgentReportStore, manageGenericAgentReport, verifyGenericAgentEvidence } from '../src/core/genericAgentReports';
+import { genericAgentDraft, GenericAgentReportStore, manageGenericAgentReport, verifyGenericAgentEvidence, verifyGenericAgentEvidenceBatch } from '../src/core/genericAgentReports';
 
 describe('generic agent reports',function(){
  this.timeout(30000);
@@ -45,13 +45,17 @@ describe('generic agent reports',function(){
  it('verifies explicit change reports against the exact visible recorded event',async()=>{
   const history=new HistoryStore(root,workspace),session=await history.startSession();
   const common={schemaVersion:1 as const,workspaceId:workspace,sessionId:session.id,timestamp:1};
+  const hash=await history.storeContent('recorded');
   await history.append({...common,id:'start',sequence:1,kind:'session-start'},1000);
   await history.append({...common,id:'baseline',sequence:2,kind:'workspace-baseline'},1000);
-  await history.append({...common,id:'edit',sequence:3,kind:'modify',path:'src/example.ts'},1000);
+  await history.snapshot(session.id,2,{'src/example.ts':hash},true);
+  await history.append({...common,id:'edit',sequence:3,kind:'modify',path:'src/example.ts',contentHash:hash},1000);
   const config={directory:root,workspaceId:workspace,patterns:[],rootPrefixes:[]};
   const evidence={path:'src/example.ts',sessionId:session.id,eventId:'edit',sequence:3};
   const report={...input,kind:'change-reported',evidence};
   assert.equal(await verifyGenericAgentEvidence(config,evidence),true);
+  assert.deepEqual(await verifyGenericAgentEvidenceBatch(config,[evidence,evidence,{...evidence,eventId:'other'}]),[true,true,false]);
+  await assert.rejects(verifyGenericAgentEvidenceBatch(config,[evidence],()=>true),/cancelled/);
   assert.equal(await verifyGenericAgentEvidence({...config,patterns:['src/**']},evidence),false);
   assert.equal(await verifyGenericAgentEvidence(config,{...evidence,eventId:'other'}),false);
   assert.equal(await verifyGenericAgentEvidence(config,{...evidence,path:'../escape'}),false);
@@ -60,6 +64,20 @@ describe('generic agent reports',function(){
   await manageGenericAgentReport(config,report,preview.confirmation);
   const entries=await new GenericAgentReportStore(root,workspace).entries();
   assert.deepEqual(entries[0]?.evidence,evidence);
+ });
+ it('requires trusted single-root context for evidence from literal root-shaped directories',async()=>{
+  const history=new HistoryStore(root,workspace),session=await history.startSession(),hash=await history.storeContent('recorded');
+  const common={schemaVersion:1 as const,workspaceId:workspace,sessionId:session.id,timestamp:1};
+  const origin='@012345abcdef/file.ts';
+  await history.append({...common,id:'start',sequence:1,kind:'session-start'},1000);
+  await history.append({...common,id:'baseline',sequence:2,kind:'workspace-baseline'},1000);
+  await history.snapshot(session.id,2,{[origin]:hash},true);
+  await history.append({...common,id:'rename',sequence:3,kind:'rename',oldPath:origin,path:'src/file.ts'},1000);
+  const config={directory:root,workspaceId:workspace,patterns:[],rootPrefixes:[]};
+  const evidence={path:'src/file.ts',sessionId:session.id,eventId:'rename',sequence:3};
+  assert.equal(await verifyGenericAgentEvidence(config,evidence),false);
+  assert.equal(await verifyGenericAgentEvidence({...config,singleRoot:true},evidence),true);
+  assert.equal(await verifyGenericAgentEvidence({...config,singleRoot:true,patterns:['**/file.ts']},evidence),false);
  });
  it('runs the management CLI with an explicit preview and confirmation',async()=>{
   const request=path.join(root,'request.json'),policy=path.join(root,'policy.json');

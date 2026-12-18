@@ -7,7 +7,7 @@ import { snapshotHash } from './store';
 import { createHistoricalPathVisibility } from './historicalPathAccess';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 import { prepareHistorySidecarArchive, inspectHistorySidecarArchive } from './historySidecarArchive';
-import { validateGenericAgentReport, verifyGenericAgentEvidence } from './genericAgentReports';
+import { GenericAgentEvidence, validateGenericAgentReport, verifyGenericAgentEvidenceBatch } from './genericAgentReports';
 import { AgentActivityStore } from './agentActivity';
 import { TaskActivityStore } from './taskActivity';
 import { TerminalActivityStore } from './terminalActivity';
@@ -161,7 +161,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
  const visible = createHistoricalPathVisibility(config.patterns, config.rootPrefixes);
  const checkPath = (value: unknown) => {
   if (value !== undefined && (typeof value !== 'string' || !visible(value) ||
-      (!config.rootPrefixes.length && /^@[a-f0-9]{12}\//i.test(value))))
+      (!config.rootPrefixes.length && config.singleRoot!==true && /^@[a-f0-9]{12}\//i.test(value))))
    throw new Error('History contains excluded or invalid paths');
  };
  let total = 0;
@@ -271,7 +271,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   const dir=path.join(root,'generic-agent-reports-v1'),info=await fs.lstat(dir,{bigint:true});
   assertStableStorageIdentity(info);
   if(!info.isDirectory()||info.isSymbolicLink()||!same(await fs.realpath(dir),dir))throw new Error('Unsafe generic report directory');
-  const children=await boundedNames(dir,2001),ids=new Set<string>();
+  const children=await boundedNames(dir,2001),ids=new Set<string>(),evidence:GenericAgentEvidence[]=[];
   for(const child of children.sort()){
    if(child==='.write-lock'&&sidecarWriter){await maintenanceCheck?.();continue;}
    if(!/^(?:0|[1-9][0-9]{0,3})\.json$/.test(child)||Number(child.slice(0,-5))>=2000)
@@ -281,9 +281,11 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    validateGenericAgentReport(row,config.workspaceId);
    if(JSON.stringify(row)!==text||ids.has(row.observationId))throw new Error('Invalid or duplicate generic report');
    ids.add(row.observationId);
-   if(row.evidence&&!await verifyGenericAgentEvidence(config,row.evidence))throw new Error('Generic report evidence is unavailable or excluded');
+   if(row.evidence)evidence.push(row.evidence);
    inspect(row);
   }
+  if((await verifyGenericAgentEvidenceBatch(config,evidence,cancelled)).some(valid=>!valid))
+   throw new Error('Generic report evidence is unavailable or excluded');
   const after=await fs.lstat(dir,{bigint:true});
   if(!after.isDirectory()||after.isSymbolicLink()||!sameStableStorageIdentity(after,info))
    throw new Error('Generic report directory changed');

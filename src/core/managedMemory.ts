@@ -16,9 +16,9 @@ export async function manageMemory(config: InspectionConfig, action: 'add'|'remo
   const resolveEvidence = async (evidence: MemoryEvidence): Promise<boolean> => {
     if (evidence.kind === 'task') return createMemoryTaskResolver(history)(evidence);
     if (evidence.kind === 'terminal' || evidence.kind === 'debug') return createMemoryActivityResolver(history)(evidence);
-    if (evidence.kind === 'causal') return createMemoryCausalResolver(history,config.patterns,config.rootPrefixes)(evidence);
+    if (evidence.kind === 'causal') return createMemoryCausalResolver(history,config.patterns,config.rootPrefixes,false,config.singleRoot===true)(evidence);
     if (evidence.kind === 'event') {
-      const keys = await visibleMemoryEventKeys(history, [evidence], config.patterns, config.rootPrefixes);
+      const keys = await visibleMemoryEventKeys(history, [evidence], config.patterns, config.rootPrefixes,undefined,config.singleRoot===true);
       return keys.has(memoryEventKey(evidence));
     }
     const directory = path.join(config.directory, 'verification');
@@ -40,6 +40,7 @@ export async function manageMemory(config: InspectionConfig, action: 'add'|'remo
   };
   const digest = (value: unknown) => hashContent(JSON.stringify([
     'managed-memory-v1', config.directory, config.workspaceId, config.patterns, config.rootPrefixes, action, value,
+    ...(config.singleRoot===true?['single-root']:[]),
   ]));
   if (action === 'add') {
     const draft = validateMemoryDraft(config.workspaceId, input);

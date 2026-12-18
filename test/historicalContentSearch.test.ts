@@ -3,12 +3,21 @@ import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { HistorySearchCancelledError } from '../src/core/historySearch';
-import { searchHistoricalContent } from '../src/core/historicalContentSearch';
+import { searchHistoricalContent, searchHistoricalContentPage } from '../src/core/historicalContentSearch';
 import { reconstructAt } from '../src/core/reconstruct';
 import { reconstructInspectionFile } from '../src/core/inspectionReconstruction';
+import { visibleHistoricalEventIds } from '../src/core/historicalVisibility';
 import { HistoryStore } from '../src/core/store';
 
 describe('event-linked historical content search',()=>{
+ it('rejects malformed or duplicate root prefixes instead of treating them as single-root',async()=>{
+  const f=await fixture('invalid-roots');
+  try{
+   for(const search of [searchHistoricalContent,searchHistoricalContentPage])
+    for(const roots of [['invalid'],['abcdef123456','invalid'],['ABCDEF123456','abcdef123456']])
+     await assert.rejects(()=>search(f.store,'needle',{multiRootPrefixes:roots}),/root prefixes/);
+  }finally{await f.close();}
+ });
  async function fixture(name:string):Promise<{root:string;store:HistoryStore;close:()=>Promise<void>}>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),`parallax-content-search-${name}-`));
   return{root,store:new HistoryStore(root,'workspace'),close:()=>fs.rm(root,{recursive:true,force:true})};
@@ -18,6 +27,36 @@ describe('event-linked historical content search',()=>{
   await store.append({schemaVersion:1,id:`event-${sessionId}-${sequence}`,workspaceId:store.workspaceId,sessionId,sequence,timestamp,kind:sequence===1?'create':'modify',path:pathValue,contentHash:hash},1000);
   return hash;
  }
+
+ it('opens literal single-root @hex directories while rejecting unknown multi-root namespaces',async()=>{
+  const f=await fixture('literal-namespace');
+  try{
+   const session=await f.store.startSession(),before=await f.store.storeContent('before'),after=await f.store.storeContent('visible needle');
+   const literal='@abcdef123456/src/a.ts',known='@111111111111/src/b.ts';
+   const base={schemaVersion:1 as const,workspaceId:'workspace',sessionId:session.id,timestamp:1};
+   const events=[
+    {...base,id:'start',sequence:1,kind:'session-start' as const},
+    {...base,id:'baseline',sequence:2,kind:'workspace-baseline' as const},
+    {...base,id:'literal',sequence:3,kind:'modify' as const,path:literal,contentHash:after,previousHash:before},
+    {...base,id:'known',sequence:4,kind:'modify' as const,path:known,contentHash:after,previousHash:before}];
+   for(const event of events)await f.store.append(event,1000);
+   await f.store.snapshot(session.id,2,{[literal]:before,[known]:before},true);
+   const unknown=await searchHistoricalContent(f.store,'needle kind:modify');
+   assert.deepStrictEqual(unknown.results,[]);
+   const page=await searchHistoricalContent(f.store,'needle kind:modify',{singleRoot:true});
+   const selected=page.results.find(result=>result.path===literal)!;
+   assert.ok(selected);
+   await assert.rejects(reconstructInspectionFile(f.store,session.id,selected.sequence,selected.path,{patterns:[],rootPrefixes:[]}),/excluded/);
+   assert.equal(await reconstructInspectionFile(f.store,session.id,selected.sequence,selected.path,{patterns:[],rootPrefixes:[],singleRoot:true}),'visible needle');
+   assert.deepStrictEqual([...await visibleHistoricalEventIds(f.store,session.id,events.slice(2),[],[])].sort(),[]);
+   assert.deepStrictEqual([...await visibleHistoricalEventIds(f.store,session.id,events.slice(2),[],[],
+    ()=>false,undefined,undefined,undefined,undefined,()=>true)].sort(),['known','literal']);
+   const prefixes=['111111111111'];
+   assert.deepStrictEqual([...await visibleHistoricalEventIds(f.store,session.id,events.slice(2),[],prefixes)],['known']);
+   await assert.rejects(reconstructInspectionFile(f.store,session.id,3,literal,{patterns:[],rootPrefixes:prefixes}),/excluded/);
+   assert.equal(await reconstructInspectionFile(f.store,session.id,4,known,{patterns:[],rootPrefixes:prefixes}),'visible needle');
+  }finally{await f.close();}
+ });
 
  it('searches baseline-only files at their original inspectable sequence and filters exclusions before reads',async()=>{
   const f=await fixture('baseline');
@@ -160,13 +199,18 @@ describe('event-linked historical content search',()=>{
   }finally{await f.close();}
  });
 
- it('does not treat a prefix-shaped single-root path as a multi-root root key',async()=>{
+ it('treats prefix-shaped single-root paths literally in both searches and applies exclusions',async()=>{
   const f=await fixture('exclude-prefix-collision');
   try{
    const session=await f.store.startSession(),hash=await f.store.storeContent('private customer password phrase'),storedPath='@abcd1234efab/secrets/token.txt';
    await f.store.append({schemaVersion:1,id:'single-root-prefixed-path',workspaceId:'workspace',sessionId:session.id,sequence:1,timestamp:10,kind:'create',path:storedPath,contentHash:hash},1000);
    let reads=0;const original=f.store.getContentBounded.bind(f.store);f.store.getContentBounded=async(...args)=>{reads++;return original(...args);};
-   const page=await searchHistoricalContent(f.store,'customer password',{excludePatterns:['@abcd1234efab/secrets/**']});
+   for(const search of [searchHistoricalContent,searchHistoricalContentPage]){
+    const visible=await search(f.store,'customer password',{excludePatterns:['unrelated/**'],singleRoot:true});
+    assert.deepStrictEqual(visible.results.map(result=>result.path),[storedPath]);
+   }
+   reads=0;
+   const page=await searchHistoricalContent(f.store,'customer password',{excludePatterns:['@abcd1234efab/secrets/**'],singleRoot:true});
    assert.strictEqual(reads,0);assert.deepStrictEqual(page.results,[]);assert.strictEqual(page.truncated,false);
   }finally{await f.close();}
  });

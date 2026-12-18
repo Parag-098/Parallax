@@ -40,6 +40,14 @@ async function fixture(files:Record<string,string>,options:{rootCount?:number;co
 const materialize=(history:CausalFixture,phase:'before'|'after'='before',overrides:Partial<Parameters<typeof materializeVerificationEndpoint>[4]>={})=>materializeVerificationEndpoint(history.store,history.verificationStore,history.runId,phase,{excludePatterns:[],...overrides});
 
 describe('Causal Rewind bounded workspace materialization',()=>{
+ it('materializes a literal @hex directory in a verified single-root workspace',async()=>{
+  const relative='@012345abcdef/nested/file.py',history=await fixture({[relative]:'print("ok")\n'});
+  try{
+   const result=await materialize(history);
+   try{assert.strictEqual(await fs.readFile(path.join(result.root,...relative.split('/')),'utf8'),'print("ok")\n');}
+   finally{await result.dispose();}
+  }finally{await fs.rm(history.root,{recursive:true,force:true});}
+ });
  it('materializes only a persisted endpoint and preserves exact bytes in independent directories',async()=>{
   const bom='\uFEFFexport const value = "λ";\r\n',history=await fixture({'src/a.ts':'alpha','README.md':'notes','bom.ts':bom}),active=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-active-'));
   try{

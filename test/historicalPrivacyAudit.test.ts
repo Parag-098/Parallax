@@ -19,6 +19,20 @@ describe('historical privacy audit', () => {
  }
  const credential = 'ghp_' + 'A'.repeat(36);
 
+ it('accepts literal root-shaped paths only with trusted single-root context',async()=>{
+  const f=await fixture();
+  try{
+   const hash=await f.store.storeContent(credential),origin='@012345abcdef/file.ts';
+   await f.store.snapshot(f.session.id,2,{[origin]:hash},true);
+   await f.store.append({...f.base,id:'rename',sequence:3,timestamp:3,kind:'rename',oldPath:origin,path:'src/file.ts'},10000);
+   await f.store.append({...f.base,id:'save',sequence:4,timestamp:4,kind:'save',path:'src/file.ts',contentHash:hash},10000);
+   const unknown=await auditHistoricalPrivacy(f.store,options);
+   assert.equal(unknown.blobs,0);assert.equal(unknown.incomplete,true);
+   const trusted=await auditHistoricalPrivacy(f.store,{...options,singleRoot:true});
+   assert.equal(trusted.blobs,1);assert.equal(trusted.matchingEvents,1);assert.equal(trusted.incomplete,false);
+  }finally{await f.close();}
+ });
+
  it('reports malformed file paths as incomplete without reading content',async()=>{
   const f=await fixture();
   try{

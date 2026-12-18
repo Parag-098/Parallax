@@ -17,6 +17,7 @@ import { CausalResultStore } from '../src/core/causalResults';
 import { buildRegressionInvestigation } from '../src/core/regressionInvestigation';
 import { createFileCausalChangePlan } from '../src/core/causalChangePlan';
 import { hashContent } from '../src/core/content';
+import { GenericAgentReportStore, manageGenericAgentReport } from '../src/core/genericAgentReports';
 
 describe('closed session deletion',function(){
  this.timeout(120000);
@@ -44,19 +45,85 @@ describe('closed session deletion',function(){
   }finally{await store.releaseWriterLease();}
  });
  afterEach(async()=>{await fs.rm(temp,{recursive:true,force:true});});
- async function linkedMemorySession(text:string){
+ async function linkedMemorySession(text:string,kind:'save'|'modify'='save',filePath='src/a.ts'){
   const store=new HistoryStore(root,workspaceId);await store.acquireWriterLease();
   try{
    const session=await store.startSession(),contentHash=await store.storeContent(text),eventId=randomUUID();
    const common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:Date.now()};
    await store.append({...common,id:randomUUID(),sequence:1,kind:'session-start'},100);
    await store.append({...common,id:randomUUID(),sequence:2,kind:'workspace-baseline',metadata:{files:'1',complete:'true'}},100);
-   await store.snapshot(session.id,2,{'src/a.ts':contentHash},true);
-   await store.append({...common,id:eventId,sequence:3,kind:'save',path:'src/a.ts',contentHash},100);
+   await store.snapshot(session.id,2,{[filePath]:contentHash},true);
+   await store.append({...common,id:eventId,sequence:3,kind,path:filePath,contentHash},100);
    await store.append({...common,id:randomUUID(),sequence:4,kind:'session-end'},100);await store.endSession(session);
    return {sessionId:session.id,eventId,contentHash};
   }finally{await store.releaseWriterLease();}
  }
+ test('accepts a literal root-shaped directory only with trusted single-root context',async()=>{
+  const a=await linkedMemorySession('literal','modify','@abcdef123456/a.ts');
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/excluded|invalid paths/);
+  const preview=await deleteHistorySessions({...config,singleRoot:true},backup,[a.sessionId]);
+  assert.deepEqual(preview.sessions,[a.sessionId]);
+ });
+ test('restores legacy single-root backups only when their archive passes the legacy policy',async()=>{
+  const normal=await linkedMemorySession('normal','modify');
+  const literal=await linkedMemorySession('literal','modify','@abcdef123456/a.ts');
+  const trusted={...config,singleRoot:true};
+  const digest=(value:string)=>createHash('sha256').update(value).digest('hex');
+  const makeLegacy=async(directory:string)=>{
+   const file=path.join(directory,'journal.json');
+   const journal=JSON.parse(await fs.readFile(file,'utf8')) as {data:{policyHash:string};sha256:string};
+   journal.data.policyHash=digest(JSON.stringify([trusted.patterns,trusted.rootPrefixes]));
+   journal.sha256=digest(JSON.stringify(journal.data));
+   await fs.writeFile(file,JSON.stringify(journal));
+  };
+  const preview=await deleteHistorySessions(trusted,backup,[normal.sessionId]);
+  await deleteHistorySessions(trusted,backup,[normal.sessionId],preview.confirmation);
+  await makeLegacy(backup);
+  const restore=await restoreDeletedHistory(trusted,backup);
+  await restoreDeletedHistory(trusted,backup,restore.confirmation);
+  const other=backup+'-literal',secondPreview=await deleteHistorySessions(trusted,other,[literal.sessionId]);
+  await deleteHistorySessions(trusted,other,[literal.sessionId],secondPreview.confirmation);
+  await makeLegacy(other);
+  await assert.rejects(restoreDeletedHistory(trusted,other),/private|Excluded|Invalid/i);
+ });
+ test('deletes and restores only exactly linked generic reports and respects the writer fence',async()=>{
+  const a=await linkedMemorySession('generic a','modify'),b=await linkedMemorySession('generic b','modify');
+  const reports=new GenericAgentReportStore(root,workspaceId);
+  const add=async(session:typeof a)=>{
+   const input={agent:'Agent',taskId:'task',kind:'change-reported',
+    evidence:{path:'src/a.ts',sessionId:session.sessionId,eventId:session.eventId,sequence:3}};
+   const preview=await manageGenericAgentReport(config,input);
+   return (await manageGenericAgentReport(config,input,preview.confirmation)).report!;
+  };
+  const first=await add(a),second=await add(b);
+  const unlinked=await reports.append({agent:'Agent',taskKey:'b'.repeat(64),kind:'started'},async()=>true);
+  const lock=path.join(root,'generic-agent-reports-v1','.write-lock');
+  await fs.mkdir(lock);
+  try{await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/Generic report writer/);}
+  finally{await fs.rmdir(lock);}
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(preview.genericObservations,[first.observationId]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual(new Set((await reports.entries()).map(r=>r.observationId)),new Set([second.observationId,unlinked.observationId]));
+  const journal=JSON.parse(await fs.readFile(path.join(backup,'journal.json'),'utf8')) as {data:{files:{name:string}[]}};
+  const slot=journal.data.files.find(file=>file.name.startsWith('generic-agent-reports-v1/'))!.name;
+  const occupied=path.join(root,...slot.split('/'));
+  await fs.writeFile(occupied,JSON.stringify(unlinked),{flag:'wx'});
+  try{await assert.rejects(restoreDeletedHistory(config,backup),/conflicts|changed/);}
+  finally{await fs.unlink(occupied);}
+  const pending=path.join(root,'.parallax-history-deletion-pending');
+  await fs.mkdir(lock);
+  const queued=reports.append({agent:'Agent',taskKey:'b'.repeat(64),kind:'started'},async()=>true);
+  try{
+   await fs.writeFile(pending,'fixture');await fs.rmdir(lock);
+   await assert.rejects(queued,/deletion is pending/);
+  }finally{await fs.rm(pending,{force:true});await fs.rmdir(lock).catch(()=>undefined);}
+  const restore=await restoreDeletedHistory(config,backup);
+  assert.deepEqual(restore.genericObservations,[first.observationId]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await reports.entries()).map(r=>r.observationId)),
+   new Set([first.observationId,second.observationId,unlinked.observationId]));
+ });
  async function linkedVerification(session:{sessionId:string;contentHash:string}){
   const store=VerificationStore.forHistory(root,workspaceId),runId=randomUUID();
   const state=createVerificationState({'src/a.ts':session.contentHash},true,0),now=Date.now();

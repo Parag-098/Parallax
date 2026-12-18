@@ -10,16 +10,16 @@ import { buildRegressionInvestigation } from '../src/core/regressionInvestigatio
 import { verificationProfileFingerprint } from '../src/core/verificationExecution';
 
 describe('regression investigation',()=>{
-  async function fixture(){
+  async function fixture(relative='src/a.ts'){
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-investigation-')),workspaceId=hashContent('investigation');
     const history=new HistoryStore(root,workspaceId),session=await history.startSession();
     const old=await history.storeContent('old'),next=await history.storeContent('new');
     await history.append({schemaVersion:1,id:'baseline',workspaceId,sessionId:session.id,sequence:1,timestamp:1,kind:'workspace-baseline'},100);
-    await history.snapshot(session.id,1,{'src/a.ts':old},true);
-    await history.append({schemaVersion:1,id:'change',workspaceId,sessionId:session.id,sequence:2,timestamp:2,kind:'modify',path:'src/a.ts',contentHash:next},100);
+    await history.snapshot(session.id,1,{[relative]:old},true);
+    await history.append({schemaVersion:1,id:'change',workspaceId,sessionId:session.id,sequence:2,timestamp:2,kind:'modify',path:relative,contentHash:next},100);
     const verification=new VerificationStore(path.join(root,'verification'),workspaceId);
     const add=async(sequence:number,hash:string,result:'passed'|'failed',time:number,profileId='tests')=>{
-      const runId=randomUUID(),state=createVerificationState({'src/a.ts':hash},true,0);
+      const runId=randomUUID(),state=createVerificationState({[relative]:hash},true,0);
       const profileFingerprint=verificationProfileFingerprint({id:profileId,label:'Tests',program:'/usr/bin/python3',args:['-m','unittest','test_example.Case.test_one'],cwd:'.',timeoutMs:1000});
       await verification.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId:session.id,profileId,...(profileFingerprint?{profileFingerprint}:{}),startedAt:time,before:state});
       await verification.append({schemaVersion:1,kind:'completed',runId,workspaceId,profileId,endedAt:time+1,durationMs:1,result,
@@ -31,6 +31,13 @@ describe('regression investigation',()=>{
     await add(1,old,'passed',10);const failed=await add(2,next,'failed',20);
     return{root,history,verification,failed,old,next};
   }
+  it('investigates a literal @hex directory in a verified single-root workspace',async()=>{
+    const relative='@012345abcdef/nested/file.py',f=await fixture(relative);
+    try{
+      const result=await buildRegressionInvestigation(f.history,f.verification,f.failed,[]);
+      assert.deepEqual(result.changes.map(c=>[c.path,c.kind,c.beforeHash,c.afterHash]),[[relative,'modified',f.old,f.next]]);
+    }finally{await fs.rm(f.root,{recursive:true,force:true});}
+  });
   it('links matching verified states and reports observed changes with stable identities',async()=>{
     const f=await fixture();
     try{

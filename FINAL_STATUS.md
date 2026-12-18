@@ -1,5 +1,48 @@
 # Parallax final status
 
+## Integrated local checkpoint - 2026-12-19
+
+The implemented scope passed the local checks below. Full master-specification
+acceptance remains partial. The [closure queue](docs/REQUIREMENT_CLOSURE.md)
+records the remaining technical and owner gates. macOS is excluded.
+
+- Windows build, lint, type checking and full suite passed with 956 passing and
+  24 pending. WSL Node 22 passed build, lint, type checking and 958 tests with
+  24 pending. Platform-specific skips remain in the suites.
+- Windows VS Code 1.150 passed source and installed-VSIX hosts. Six opt-in
+  Windows-to-WSL isolation checks passed. Remote WSL passed the isolated
+  investigation, minimization, cancelled and confirmed recovery, and verification
+  workflow.
+- NTFS/ext4 sidecar round trips passed in both directions with four exact
+  record checks and six policy rejections, including linked generic reports.
+- Installed-sidebar keyboard and theme checks and six simulated layouts had
+  zero axe violations. Some automated checks were marked incomplete. Human
+  screen-reader review remains open.
+- Fixture demonstrations, regression workflow, workspace and temporal parser
+  benchmarks passed. [Workspace measurements](docs/benchmarks/closure-windows-2026-12-19.json)
+  cover warm synthetic workloads.
+- Dependency audit found zero vulnerabilities. The production inventory check
+  passed and a CycloneDX SBOM was generated. The package scan found no matches.
+  Three synthetic private-key markers were found in tests.
+- The unpublished local VSIX contains 249 entries and 240 matching runtime
+  files, with no forbidden entries. SHA-256
+  `7eab564178034d272116675021388b06e19ae2f85ffbd55380e4509320a60a1c`.
+- Independent scoped reviews identified and corrected stale history, workspace
+  package and legacy restore issues. No high-severity findings remain in the
+  reviewed scope.
+
+Hosted Windows, Linux and dependency-audit checks run on the pushed revision.
+See [CI](https://github.com/Parag-098/Parallax/actions/workflows/ci.yml).
+
+Native Windows isolation, unlinked sidecars, unsupported semantic cases,
+additional provider delivery, human accessibility, controlled cold-storage
+measurement and owner legal approval remain open. No public release or
+Marketplace publication was performed.
+
+## Earlier local checkpoint
+
+Earlier assessments below are historical.
+
 ## Release assessment
 
 The Windows, Linux and WSL2 candidate has passed the scoped automated checks below. Full acceptance of the original master specification remains partial. The candidate is unpublished and is not cleared for public release.

@@ -63,7 +63,6 @@ export async function buildRegressionInvestigation(history:HistoryStore,verifica
     const aliases=new Set<string>();
     for(const name of refs.keys()){
       assertSafeRestorePath(name);
-      if(/^@[a-f0-9]{12}\//i.test(name))throw new Error('Regression investigation requires a single workspace root');
       const key=restorePathKey(name);if(aliases.has(key))throw new Error('Historical paths alias on this filesystem');aliases.add(key);
     }
     return refs;

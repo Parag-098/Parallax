@@ -25,15 +25,17 @@ describe('generic reports in storage maintenance',function(){
    hash=await history.storeContent('recorded');
    const common={schemaVersion:1 as const,workspaceId,sessionId,timestamp:1};
    await history.append({...common,id:randomUUID(),sequence:1,kind:'session-start'},1000);
-   await history.append({...common,id:'edit',sequence:2,kind:'create',path:'src/a.ts',contentHash:hash},1000);
-   await history.append({...common,id:randomUUID(),sequence:3,kind:'session-end'},1000);
+   await history.append({...common,id:randomUUID(),sequence:2,kind:'workspace-baseline'},1000);
+   await history.snapshot(sessionId,2,{},true);
+   await history.append({...common,id:'edit',sequence:3,kind:'create',path:'src/a.ts',contentHash:hash},1000);
+   await history.append({...common,id:randomUUID(),sequence:4,kind:'session-end'},1000);
    await history.endSession(session);
    await history.storeContent('orphan');
   }finally{await history.releaseWriterLease();}
   const config={directory:root,workspaceId,patterns:[],rootPrefixes:[]};
   const reports=new GenericAgentReportStore(root,workspaceId);
   const draft=genericAgentDraft(workspaceId,{agent:'Test',taskId:'one',kind:'change-reported',
-   evidence:{path:'src/a.ts',sessionId,eventId:'edit',sequence:2}});
+   evidence:{path:'src/a.ts',sessionId,eventId:'edit',sequence:3}});
   await reports.append(draft,async()=>true);
   const dir=path.join(root,'generic-agent-reports-v1'),name=(await fs.readdir(dir))[0]!;
   const bytes=await fs.readFile(path.join(dir,name));

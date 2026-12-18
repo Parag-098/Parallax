@@ -62,7 +62,8 @@ import { RiskContentScanCancelledError } from './core/riskContent';
 import { reviewIntroducedCredentials } from './core/credentialChangeReview';
 import { auditHistoricalPrivacy } from './core/historicalPrivacyAudit';
 import { isMigrationSqlCandidate } from './core/migrationRisk';
-import { reviewIntroducedMigrationSql } from './core/migrationChangeReview';
+import { isAlembicMigrationCandidate } from './core/alembicMigrationRisk';
+import { reviewIntroducedMigrations } from './core/migrationChangeReview';
 import { DependencyReviewCancelledError, isPythonRequirementsPath, reviewProhibitedDependencies, validateProhibitedDependencies, validateProhibitedPythonDependencies } from './core/dependencyRisk';
 import { TemporalSymbolSearchCancelledError } from './core/temporalSymbolParser';
 import { TemporalSymbolLimit, TemporalSymbolSearchPage, TemporalSymbolSearchResult, searchHistoricalSymbol } from './core/temporalSymbolSearch';
@@ -726,7 +727,7 @@ async function showHistoricalChangeImpact(history:HistoryStore,sessionId:string,
  try{
   if(!current())return;
   const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Analyzing historical change impact',cancellable:true},
-   async(_progress,token)=>analyzeHistoricalChangeImpact(history,sessionId,before,after,file,policy.patterns,()=>token.isCancellationRequested||!current()));
+   async(_progress,token)=>analyzeHistoricalChangeImpact(history,sessionId,before,after,file,policy.patterns,()=>token.isCancellationRequested||!current(),roots.length===1));
   if(!current())return;
   const items:(vscode.QuickPickItem&{action?:string;file?:string;sequence?:number;line?:number})[]=[
    ...(result.semanticBindings?.entries.some(binding=>binding.relation==='rename-candidate')&&recording
@@ -773,7 +774,7 @@ async function reviewSemanticRenameRecovery(history:HistoryStore,sessionId:strin
  const sources=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Preparing semantic recovery',cancellable:true},
   async(_progress,token)=>{
    const cancelled=()=>token.isCancellationRequested||!current();
-   const data=await semanticRecoverySources(history,sessionId,before,after,file,policy.patterns,cancelled);
+   const data=await semanticRecoverySources(history,sessionId,before,after,file,policy.patterns,cancelled,roots.length===1);
    const choices=await runSemanticRecoveryWorker({...data,target:file},cancelled);return {data,choices};
   });
  if(!current())return;
@@ -822,7 +823,7 @@ async function showHistoricalDependencyGraph():Promise<void>{
   if(input===undefined||!current())return;
   const sequence=Number(input);
   const graph=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Loading historical dependency graph',cancellable:true},
-   async(_progress,token)=>historicalDependencyGraph(history,sessionId,sequence,access.patterns,()=>token.isCancellationRequested||!current()));
+   async(_progress,token)=>historicalDependencyGraph(history,sessionId,sequence,access.patterns,()=>token.isCancellationRequested||!current(),roots.length===1));
   if(!current())return;
   const content=['Parallax historical dependency graph',`Session: ${sessionId} · sequence: ${sequence}`,
    `Coverage: ${graph.incomplete?'incomplete':'bounded syntax analysis'} · unresolved local imports: ${graph.unresolvedImports}`,
@@ -844,7 +845,7 @@ async function selectHistoricalChangeImpact():Promise<void>{
   const events=await history.eventPage(sessionId,Number.MAX_SAFE_INTEGER,500);
   if(!current())return;
   const choices=events.filter(event=>event.sequence>2&&event.path&&/\.(ts|tsx|js|jsx|py)$/i.test(event.path)&&
-   visible(event.path)&&!/^@[a-f0-9]{12}\//i.test(event.path)&&['create','modify','delete'].includes(event.kind))
+   visible(event.path)&&['create','modify','delete'].includes(event.kind))
    .map(event=>({label:event.path!,description:`#${event.sequence} · ${event.kind}`,event}));
   const selected=await vscode.window.showQuickPick(choices,{title:'Analyze historical change impact',placeHolder:'Choose a recent recorded TypeScript, JavaScript or Python change'});
   if(selected&&current())await showHistoricalChangeImpact(history,sessionId,selected.event.sequence-1,selected.event.sequence,selected.event.path!);
@@ -864,7 +865,7 @@ async function showSemanticSymbolHistory():Promise<void>{
   const latest=Math.min(5000,events.at(-1)?.sequence??0);
   if(latest<3){void vscode.window.showInformationMessage('At least two recorded endpoints are required.');return;}
   const paths=[...new Set(events.flatMap(event=>[event.path,event.oldPath]).filter((name):name is string=>
-   !!name&&/\.(?:ts|tsx)$/i.test(name)&&visible(name)&&!/^@[a-f0-9]{12}\//i.test(name)))];
+   !!name&&/\.(?:ts|tsx)$/i.test(name)&&visible(name)))];
   const points:{sequence:number;target:string}[]=[];
   while(points.length<6){
    const previous=points.at(-1),minimum=previous?previous.sequence+1:2;
@@ -880,7 +881,7 @@ async function showSemanticSymbolHistory():Promise<void>{
    if(!target){
     const typed=await vscode.window.showInputBox({title:'Historical declaration path',value:previous?.target,
      prompt:'Enter the workspace-relative TypeScript path at this endpoint.',validateInput:value=>{
-      try{assertSafeRestorePath(value);return /\.(?:ts|tsx)$/i.test(value)&&visible(value)&&!/^@[a-f0-9]{12}\//i.test(value)?undefined:'Enter a visible TypeScript path.';}catch{return 'Enter a safe workspace-relative path.';}
+      try{assertSafeRestorePath(value);return /\.(?:ts|tsx)$/i.test(value)&&visible(value)?undefined:'Enter a visible TypeScript path.';}catch{return 'Enter a safe workspace-relative path.';}
      }});
     if(typed===undefined||!current())return;target=typed;
    }
@@ -894,7 +895,7 @@ async function showSemanticSymbolHistory():Promise<void>{
   }
   if(points.length<2||!current())return;
   const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Tracing recorded semantic symbol history',cancellable:true},
-   async(_progress,token)=>analyzeHistoricalSemanticLineages(history,sessionId,points,policy.patterns,()=>token.isCancellationRequested||!current()));
+   async(_progress,token)=>analyzeHistoricalSemanticLineages(history,sessionId,points,policy.patterns,()=>token.isCancellationRequested||!current(),roots.length===1));
   if(!current())return;
   if(!result.lineages.length){void vscode.window.showInformationMessage(`No supported semantic continuity found. Analysis is ${result.status}.`);return;}
   const lineage=await pickCurrentHistoryItems(result.lineages.map(item=>({
@@ -1207,7 +1208,7 @@ async function searchHistoryWithLocalAi():Promise<void>{
   if(edited===undefined||!current())return;
   const selected=parseLocalSearchTerms({terms:edited.trim().split(/\s+/)}),query=selected.map(term=>'"'+term+'"').join(' ');
   const page=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Searching recorded content',cancellable:true},
-   async(_progress,token)=>searchHistoricalContent(history,query,{excludePatterns:policy.patterns,multiRootPrefixes:policy.rootPrefixes,
+   async(_progress,token)=>searchHistoricalContent(history,query,{excludePatterns:policy.patterns,multiRootPrefixes:policy.rootPrefixes,singleRoot:policy.singleRoot,
     isCancelled:()=>token.isCancellationRequested||!current()}));
   if(!current())return;
   if(!page.results.length){void vscode.window.showInformationMessage(page.truncated?'No matches in the bounded search. Coverage was incomplete.':'No recorded content matched the reviewed terms.');return;}
@@ -1264,12 +1265,12 @@ async function explainProjectKnowledge(kind:'memory'|'architecture'):Promise<voi
    const sequence=(await history.eventPage(sessionId,Number.MAX_SAFE_INTEGER,1))[0]?.sequence;
    if(!sequence||sequence<2||!current())return;
    const graph=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing historical architecture',cancellable:true},
-    async(_progress,token)=>historicalDependencyGraph(history,sessionId,sequence,access.patterns,()=>token.isCancellationRequested||!current()));
+    async(_progress,token)=>historicalDependencyGraph(history,sessionId,sequence,access.patterns,()=>token.isCancellationRequested||!current(),true));
    const importers=new Set(graph.edges.map(edge=>edge.importer)),dependencies=new Set(graph.edges.map(edge=>edge.dependency));
    observation=`Historical syntax graph: ${graph.edges.length} resolved import edges, ${importers.size} importing files, ${dependencies.size} dependency files, ${graph.unresolvedImports} unresolved imports. Coverage ${graph.incomplete?'incomplete':'bounded'}.`;
   }else{
    const listed=await new DevelopmentMemoryStore(history.storageDirectory,history.workspaceId).list();
-   const permitted=await visibleMemoryEventKeys(history,listed.notes.map(note=>note.evidence),access.patterns,access.rootPrefixes,()=>!current());
+   const permitted=await visibleMemoryEventKeys(history,listed.notes.map(note=>note.evidence),access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
    const resolve=memoryEvidenceResolver(history,access,true,permitted),counts:Record<string,number>={};
    for(const note of listed.notes){if(!current())return;if(await resolve(note.evidence)){const category=note.category??'note';counts[category]=(counts[category]??0)+1;}}
    observation='Available evidence-linked memory counts by category: '+(Object.entries(counts).map(([name,count])=>`${name} ${count}`).join(', ')||'none')+'.';
@@ -1774,7 +1775,7 @@ function memoryEvidenceResolver(currentStore:HistoryStore,access:ReturnType<type
  let runs:Promise<Awaited<ReturnType<VerificationStore['runs']>>>|undefined;
  const resolveTask=createMemoryTaskResolver(currentStore,cacheVerification);
  const resolveActivity=createMemoryActivityResolver(currentStore,cacheVerification);
- const resolveCausal=createMemoryCausalResolver(currentStore,access.patterns,access.rootPrefixes,cacheVerification);
+ const resolveCausal=createMemoryCausalResolver(currentStore,access.patterns,access.rootPrefixes,cacheVerification,access.singleRoot);
  return async(evidence:MemoryEvidence):Promise<boolean>=>{
   if(store!==currentStore||!historicalAccessMatches(access))return false;
   try{
@@ -1786,7 +1787,7 @@ function memoryEvidenceResolver(currentStore:HistoryStore,access:ReturnType<type
     const found=(await (cacheVerification?(runs??=read()):read())).some(run=>run.runId===evidence.runId);
     return found&&store===currentStore&&historicalAccessMatches(access);
    }
-   const keys=prepared??await visibleMemoryEventKeys(currentStore,[evidence],access.patterns,access.rootPrefixes);
+   const keys=prepared??await visibleMemoryEventKeys(currentStore,[evidence],access.patterns,access.rootPrefixes,undefined,access.singleRoot);
    return store===currentStore&&historicalAccessMatches(access)&&keys.has(memoryEventKey(evidence));
   }catch{return false;}
  };
@@ -1816,7 +1817,7 @@ async function manageClosedHistoryDeletion(mode:'delete'|'restore'):Promise<void
   await verifyHistoryDeletionLocations(rootPaths,protectedRoots,selectedBackup,mode==='restore');
   if(!ready())throw new Error('History maintenance context changed; operation stopped');
  };
- const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes};
+ const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes,singleRoot:access.singleRoot};
  historyDeletionBusy=true;
  try{
   await sessionReady;if(!contextCurrent())return;
@@ -1913,7 +1914,7 @@ async function manageFileHistoryArchive(mode:'export'|'export-selected'|'import'
  const access=historicalAccessPolicy(),current=()=>store===history&&historicalAccessMatches(access)&&
   vscode.workspace.isTrusted&&!vscode.env.remoteName&&!!vscode.workspace.workspaceFolders?.length&&
   vscode.workspace.workspaceFolders.every(root=>root.uri.scheme==='file')&&!workspaceTransitioning&&!shuttingDown&&!deactivated;
- const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes};
+ const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes,singleRoot:access.singleRoot};
  historyArchiveBusy=true;
  try{
   if(mode!=='import'){
@@ -1987,7 +1988,7 @@ async function manageBugBundle(mode:'export'|'import'):Promise<void>{
   !shuttingDown&&!deactivated&&(mode==='import'||viewedSessionId===sessionId);
  try{
   if(mode==='export'){
-   const events=await bundleCandidates(history,sessionId!,access.patterns,access.rootPrefixes,()=>!current());
+   const events=await bundleCandidates(history,sessionId!,access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
    if(!current())return;
    if(!events.length){void vscode.window.showInformationMessage('No eligible recorded files are available for export. Provenance requires the original history within the first 5,000 events.');return;}
    const picked=await vscode.window.showQuickPick(events.map(event=>({label:event.path!,description:`#${event.sequence} · ${event.kind}`,event})),
@@ -2021,7 +2022,7 @@ async function manageBugBundle(mode:'export'|'import'):Promise<void>{
    }
    const output=await vscode.window.showSaveDialog({title:'Choose a new reproduction bundle file',filters:{'JSON bundle':['json']},saveLabel:'Choose bundle destination'});
    if(!output||output.scheme!=='file'||!current())return;
-   const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes};
+   const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes,singleRoot:access.singleRoot};
    const reader=new LocalInspection(config);
    try{
     const bundle=await prepareBundle(reader,config,picked.map(({event})=>({sessionId:sessionId!,sequence:event.sequence,path:event.path!})),evidence);
@@ -2155,8 +2156,8 @@ async function showDevelopmentKnowledge(project=false):Promise<void>{
  try{
   const verification=new VerificationStore(path.join(history.storageDirectory,'verification'),history.workspaceId);
   const knowledge=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing recorded development knowledge',cancellable:true},
-   async(_progress,token)=>project?deriveProjectKnowledge(history,verification,access.patterns,access.rootPrefixes,()=>token.isCancellationRequested||!current()):
-    deriveDevelopmentKnowledge(history,verification,sessionId!,access.patterns,access.rootPrefixes,()=>token.isCancellationRequested||!current()));
+   async(_progress,token)=>project?deriveProjectKnowledge(history,verification,access.patterns,access.rootPrefixes,()=>token.isCancellationRequested||!current(),access.singleRoot):
+    deriveDevelopmentKnowledge(history,verification,sessionId!,access.patterns,access.rootPrefixes,()=>token.isCancellationRequested||!current(),undefined,access.singleRoot));
   if(!current())return;
   if(!knowledge.observations.length){void vscode.window.showInformationMessage('No available evidence-backed observations for this session.');return;}
   const picks=await pickCurrentHistoryItems(knowledge.observations.map(item=>({label:item.text,
@@ -2196,7 +2197,7 @@ async function addDevelopmentNote():Promise<void>{
      ['create','modify','delete','rename','save'].includes(event.kind)));
    if(!current())return;
    const permitted=await visibleMemoryEventKeys(currentStore,events.map(event=>({kind:'event',sessionId,sequence:event.sequence,eventId:event.id})),
-    access.patterns,access.rootPrefixes,()=>!current());
+    access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
    if(!current())return;
    const choices=events.filter(event=>permitted.has(memoryEventKey({kind:'event',sessionId,sequence:event.sequence,eventId:event.id})))
     .flatMap(event=>{
@@ -2235,7 +2236,7 @@ async function addDevelopmentNote():Promise<void>{
    }
   }else if(mode==='Causal experiment report'){
    const reports=(await new CausalResultStore(currentStore.storageDirectory,currentStore.workspaceId).list()).reports
-    .filter(report=>(!selectedSessionId||report.sessionId===selectedSessionId)&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes));
+    .filter(report=>(!selectedSessionId||report.sessionId===selectedSessionId)&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes,access.singleRoot));
    if(!current())return;
    const picked=await vscode.window.showQuickPick(reports.map(report=>({label:report.result.status,
     description:new Date(report.createdAt).toLocaleString(),reportId:report.id})),{title:'Select a saved causal experiment report'});
@@ -2278,7 +2279,7 @@ async function showDevelopmentNotes():Promise<void>{
   const memory=new DevelopmentMemoryStore(currentStore.storageDirectory,currentStore.workspaceId),page=await memory.list();
   const query=await vscode.window.showInputBox({title:'Search Development Memory',prompt:'Enter text to filter notes, or leave blank to browse all notes.',value:'',validateInput:value=>value.length>256?'Use at most 256 characters':undefined});
   if(query===undefined||!current())return;
-  const permitted=await visibleMemoryEventKeys(currentStore,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current());
+  const permitted=await visibleMemoryEventKeys(currentStore,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
   const resolve=memoryEvidenceResolver(currentStore,access,true,permitted);
   if(query.trim()){
    const visibleNotes=[];
@@ -2329,7 +2330,7 @@ async function showDevelopmentNotes():Promise<void>{
     await provider?.focusSearchResult(picked.note.evidence.sessionId,picked.note.evidence.sequence,true);
    }else if(picked.note.evidence.kind==='causal'){
     const report=await new CausalResultStore(currentStore.storageDirectory,currentStore.workspaceId).get(picked.note.evidence.reportId);
-    if(report&&current()&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes))await showCausalReportDocument(report,current);
+    if(report&&current()&&visibleMemoryCausalReport(report,access.patterns,access.rootPrefixes,access.singleRoot))await showCausalReportDocument(report,current);
    }else if(picked.note.evidence.kind==='task'){
     const evidence=picked.note.evidence,run=(await workspaceMemoryTaskRuns(currentStore)).find(item=>item.runId===evidence.runId&&item.sessionId===evidence.sessionId);
     if(run&&current())await vscode.window.showInformationMessage(`Observed task: ${run.taskCategory} · ${run.outcome}`,{modal:true,
@@ -2359,7 +2360,7 @@ async function exportOrPruneDevelopmentMemory(action:'export'|'prune'):Promise<v
    const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Preparing development memory export',cancellable:true},
     async(_progress,token)=>{
      const cancelled=()=>token.isCancellationRequested||!current();
-     const permitted=await visibleMemoryEventKeys(history,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,cancelled);
+     const permitted=await visibleMemoryEventKeys(history,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,cancelled,access.singleRoot);
      return exportMemoryNotes(page.notes,memoryEvidenceResolver(history,access,true,permitted),cancelled);
     });
    if(!current())return;
@@ -2368,7 +2369,7 @@ async function exportOrPruneDevelopmentMemory(action:'export'|'prune'):Promise<v
    return;
   }
   if(!page.notes.length){void vscode.window.showInformationMessage('No local notes are available to prune.');return;}
-  const permitted=await visibleMemoryEventKeys(history,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current());
+  const permitted=await visibleMemoryEventKeys(history,page.notes.map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
   const resolve=memoryEvidenceResolver(history,access,true,permitted),choices=[];
   for(const note of page.notes){
    if(!current())return;
@@ -2394,11 +2395,11 @@ function activeRiskExclusionPatterns():string[]{
  const configured=vscode.workspace.getConfiguration('parallax').get<unknown>('excludePatterns',[]);
  return Array.isArray(configured)?configured.filter((item):item is string=>typeof item==='string'):[];
 }
-function historicalAccessPolicy():{patterns:string[];rootPrefixes:string[];signature:string}{
+function historicalAccessPolicy():{patterns:string[];rootPrefixes:string[];singleRoot:boolean;signature:string}{
  const roots=vscode.workspace.workspaceFolders??[],patterns=activeRiskExclusionPatterns();
  if(!roots.length||workspaceTransitioning)throw new Error('Historical content is unavailable for this workspace');
  const rootPrefixes=roots.length>1?roots.map(root=>hashContent(root.uri.toString()).slice(0,12)).sort():[];
- return{patterns,rootPrefixes,signature:JSON.stringify([workspaceRootSignature(roots),patterns])};
+ return{patterns,rootPrefixes,singleRoot:roots.length===1,signature:JSON.stringify([workspaceRootSignature(roots),patterns])};
 }
 function historicalAccessMatches(policy:ReturnType<typeof historicalAccessPolicy>):boolean{
  try{return historicalAccessPolicy().signature===policy.signature;}catch{return false;}
@@ -2418,7 +2419,7 @@ async function auditHistoricalPrivacyCommand():Promise<void>{
    {modal:true,detail:'This local read-only scan uses current exclusions and is limited to 100 sessions, 2,000 events, 500 blobs and 32 MiB. Baseline-only content is excluded. Detection is heuristic. Only counts are shown.'},'Audit history');
   if(choice!=='Audit history'||!current())return;
   const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Auditing historical privacy',cancellable:true},
-   async(progress,token)=>auditHistoricalPrivacy(currentStore,{patterns:access.patterns,rootPrefixes:access.rootPrefixes,
+   async(progress,token)=>auditHistoricalPrivacy(currentStore,{patterns:access.patterns,rootPrefixes:access.rootPrefixes,singleRoot:access.singleRoot,
     isCancelled:()=>token.isCancellationRequested||!current(),
     onProgress:counts=>progress.report({message:`${counts.sessions} sessions · ${counts.events} events · ${counts.blobs} blobs`})}));
   if(!current())return;
@@ -2508,15 +2509,15 @@ async function reviewSessionRiskSignals():Promise<void>{
   }
   let migrationIds:ReadonlySet<string>=new Set<string>(),migrationScanIncomplete=false;
   if(policy.severities['migration-destructive-sql']!=='off'){
-   const candidates=window.events.filter(event=>isMigrationSqlCandidate(event)&&!!event.path&&isVisible(event.path)&&
+   const candidates=window.events.filter(event=>(isMigrationSqlCandidate(event)||isAlembicMigrationCandidate(event))&&!!event.path&&isVisible(event.path)&&
     (!event.oldPath||isVisible(event.oldPath)));
    if(candidates.length){
-    const scan=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing bounded migration SQL history',cancellable:true},async(_progress,token)=>{
+    const scan=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing bounded migration history',cancellable:true},async(_progress,token)=>{
      const cancelled=()=>token.isCancellationRequested||!reviewCurrent();
      let permitted:Set<string>;const verifiedPrevious=new Map<string,string>(),verifiedCreates=new Set<string>(),observedCreates=new Set<string>();
      try{permitted=await visibleHistoricalEventIds(currentStore,selectedSessionId,candidates,access.patterns,access.rootPrefixes,cancelled,undefined,verifiedPrevious,verifiedCreates,observedCreates);}
      catch{return undefined;}
-     const result=await reviewIntroducedMigrationSql(candidates.filter(event=>permitted.has(event.id)),{
+     const result=await reviewIntroducedMigrations(candidates.filter(event=>permitted.has(event.id)),{
       visible:isVisible,verifiedPrevious,verifiedCreates,observedCreates,read:(hash,maxBytes)=>currentStore.getContentBounded(hash,maxBytes),cancelled
      });
      return {...result,incomplete:result.incomplete||permitted.size!==candidates.length};
@@ -2721,7 +2722,7 @@ async function searchHistoricalContentCommand(scope?:{sessionId:string;path:stri
   let cursor:ContentSearchCursor|undefined,selected:HistoricalContentSearchResult|undefined;
   while(!selected){
    const page=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Searching Historical Content',cancellable:true},
-    async(progress,token)=>searchHistoricalContentPage(currentStore,input,{excludePatterns:access.patterns,multiRootPrefixes:access.rootPrefixes,scope,
+    async(progress,token)=>searchHistoricalContentPage(currentStore,input,{excludePatterns:access.patterns,multiRootPrefixes:access.rootPrefixes,singleRoot:access.singleRoot,scope,
      isCancelled:()=>token.isCancellationRequested||!searchCurrent(),onProgress:state=>progress.report({message:`${state.scannedSequenceSlots.toLocaleString()} positions scanned · ${state.blobsRead.toLocaleString()} blobs verified`})},cursor));
    if(!searchCurrent())return;
    const status=historicalContentStatus(page),items:HistoricalContentQuickPickItem[]=page.results.map(result=>({label:result.path,description:`${new Date(result.timestamp).toLocaleString()} · ${result.sessionId.slice(0,8)} · #${result.sequence}`,detail:result.snippet,result}));
@@ -3141,7 +3142,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
      ...(latest?{verification:{profileId:latest.profileId,status:latest.status,durationMs:latest.durationMs}}:{})};
    }));
    const page=await new DevelopmentMemoryStore(history.storageDirectory,history.workspaceId).list();
-   const permitted=await visibleMemoryEventKeys(history,page.notes.slice(0,30).map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current());
+   const permitted=await visibleMemoryEventKeys(history,page.notes.slice(0,30).map(n=>n.evidence),access.patterns,access.rootPrefixes,()=>!current(),access.singleRoot);
    const resolve=memoryEvidenceResolver(history,access,true,permitted);
    const notes=[];let unavailable=page.unavailable;
    for(const note of page.notes.slice(0,30)){
@@ -3695,14 +3696,15 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   const current=()=>shuttingDown||deactivated||store!==activeStore||session!==activeSession||!recording||
    workspaceIdentity(vscode.workspace.workspaceFolders??[])!==workspaceId||!verificationExclusionsMatch(patterns);
   const uris=roots.map(root=>root.uri.toString());
-  const references=await assertVerifiedWorkspaceLineage(activeStore,targetSessionId,sequence,expected,patterns,uris,current);
+  const omissions={paths:[] as string[],suppressed:0};
+  const references=await assertVerifiedWorkspaceLineage(activeStore,targetSessionId,sequence,expected,patterns,uris,current,value=>{omissions.paths=value.paths;omissions.suppressed=value.suppressed;});
   if(current())throw new Error('Workspace context changed before recovery.');
   const target=await activeStore.getSession(targetSessionId),latest=await activeStore.eventPage(targetSessionId,Number.MAX_SAFE_INTEGER,1);if(!target||!latest.length||sequence>latest[0]!.sequence)throw new Error('The linked verification endpoint is no longer available.');
   const events=await activeStore.eventsBetween(targetSessionId,sequence,latest[0]!.sequence,5000);if(current())throw new Error('Workspace context changed before the recovery preview.');
-  await this.restoreWorkspaceAt(events,sequence,targetSessionId,{references,prefixes:verificationRootPrefixes(uris)});
+  await this.restoreWorkspaceAt(events,sequence,targetSessionId,{references,prefixes:verificationRootPrefixes(uris),omissions});
  }
  private async restoreWorkspaceAt(events:HistoryEvent[],sequence:number,targetSessionOverride?:string,
-  verified?:{references:ReadonlyMap<string,string>;prefixes:readonly string[]}):Promise<void>{
+  verified?:{references:ReadonlyMap<string,string>;prefixes:readonly string[];omissions?:{paths:string[];suppressed:number}}):Promise<void>{
   const activeStore=store,activeSession=session,journalStore=restoreJournalStore,restoreContext:RestoreExecutionContext={historyStore:activeStore,session:activeSession,journalStore,generation:workspaceGeneration,rootSignature:workspaceRootSignature(vscode.workspace.workspaceFolders??[])},isContextCurrent=():boolean=>!deactivated&&!shuttingDown&&recording&&restoreExecutionContextMatches(restoreContext,{historyStore:store,session,journalStore:restoreJournalStore,generation:workspaceGeneration,rootSignature:workspaceRootSignature(vscode.workspace.workspaceFolders??[])});
   if(!activeStore||!activeSession||!journalStore||!isContextCurrent())throw new Error('Start recording before restoring so current files can be preserved.');
   for(const event of events){if(event.path)assertSafeRestorePath(event.path);if(event.oldPath)assertSafeRestorePath(event.oldPath);}
@@ -3710,7 +3712,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
   // Verified recovery must use the exact replayed references bound to the
   // verification fingerprint. A newer snapshot is only an accelerator and may
   // disagree with that replay even when its own checksum is valid.
-  const baseline=verified?{entries:[...verified.references],omittedPaths:[] as string[],omissionsTruncated:false}:
+  const baseline=verified?{entries:[...verified.references],omittedPaths:[...(verified.omissions?.paths.map(name=>`${name} (excluded)`)??[]),...(verified.omissions?.suppressed?[`${verified.omissions.suppressed} excluded path name(s) withheld from this preview.`]:[])],omissionsTruncated:false}:
    await workspaceReferenceReader.read(activeStore,targetSession,sequence,()=>!isContextCurrent()||!verificationExclusionsMatch(patterns));
   const refs=new Map(baseline.entries);
   if(!isContextCurrent())throw new Error('Workspace roots changed while preparing the restore preview.');if(!verificationExclusionsMatch(patterns))throw new Error('Exclusion settings changed while preparing the restore preview. No preview was opened.');

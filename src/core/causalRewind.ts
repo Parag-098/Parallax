@@ -77,7 +77,6 @@ async function materializeHistoricalPoint(store:HistoryStore,sessionId:string,se
  const aliases=new Map<string,string>(),fileKeys=new Set<string>(),paths=[...references.keys()].sort((a,b)=>a<b?-1:a>b?1:0);
  for(const relative of paths){
   checkCancellation(options);
-  if(/^@[a-f0-9]{12}\//i.test(relative))throw new Error('Multi-root verification materialization is not supported');
   const segments=relative.split('/');let parent='';
   for(let index=0;index<segments.length;index++){
    parent=parent?`${parent}/${segments[index]}`:segments[index]!;

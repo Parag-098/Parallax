@@ -22,7 +22,7 @@ export interface DevelopmentKnowledge {
 /** Derive bounded, factual observations. No source text or inferred decisions are stored. */
 export async function deriveDevelopmentKnowledge(history:HistoryStore,verification:VerificationStore,
  sessionId:string,patterns:string[],rootPrefixes:string[],isCancelled:()=>boolean=()=>false,
- preparedRuns?:readonly VerificationRunSummary[]):Promise<DevelopmentKnowledge>{
+ preparedRuns?:readonly VerificationRunSummary[],singleRoot=false):Promise<DevelopmentKnowledge>{
  if(history.workspaceId!==verification.workspaceId)throw new Error('Knowledge sources belong to different workspaces');
  const session=await history.getSession(sessionId);
  if(!session||session.workspaceId!==history.workspaceId)throw new Error('History session is unavailable');
@@ -41,13 +41,14 @@ export async function deriveDevelopmentKnowledge(history:HistoryStore,verificati
  const fileCandidates=events.filter(event=>['create','modify','save','delete','rename'].includes(event.kind)).slice(0,100);
  let visible=new Set<string>();
  if(fileCandidates.length){
-  try{visible=await visibleHistoricalEventIds(history,sessionId,fileCandidates,patterns,rootPrefixes,isCancelled);}
+  try{visible=await visibleHistoricalEventIds(history,sessionId,fileCandidates,patterns,rootPrefixes,isCancelled,
+   undefined,undefined,undefined,undefined,singleRoot?()=>true:undefined);}
   catch{check();result.incomplete=true;}
  }
  const fileEvidence:Extract<MemoryEvidence,{kind:'event'}>[]=[];
  for(const event of fileCandidates)if(visible.has(event.id)&&event.path&&event.contentHash&&['create','modify','save'].includes(event.kind))
   fileEvidence.push({kind:'event',sessionId,sequence:event.sequence,eventId:event.id,file:{path:event.path,contentHash:event.contentHash}});
- const verifiedFiles=await visibleMemoryEventKeys(history,fileEvidence,patterns,rootPrefixes,isCancelled);
+ const verifiedFiles=await visibleMemoryEventKeys(history,fileEvidence,patterns,rootPrefixes,isCancelled,singleRoot);
  const fileById=new Map(fileEvidence.filter(e=>verifiedFiles.has(memoryEventKey(e))).map(e=>[e.eventId,e]));
  for(const event of fileCandidates){
   check();
@@ -84,14 +85,14 @@ export async function deriveDevelopmentKnowledge(history:HistoryStore,verificati
 
 /** Review the ten newest sessions with a shared verification read and bounded output. */
 export async function deriveProjectKnowledge(history:HistoryStore,verification:VerificationStore,patterns:string[],
- rootPrefixes:string[],isCancelled:()=>boolean=()=>false){
+ rootPrefixes:string[],isCancelled:()=>boolean=()=>false,singleRoot=false){
  if(history.workspaceId!==verification.workspaceId)throw new Error('Knowledge sources belong to different workspaces');
  const check=()=>{if(isCancelled())throw new Error('Knowledge summary cancelled');};
  check();const page=await history.sessionsPage(10,undefined,isCancelled),runs=await verification.runs();
  const observations:KnowledgeObservation[]=[];let incomplete=page.hasMore||!page.complete,sessionsReviewed=0;
  for(const session of page.items){
   check();try{
-   const knowledge=await deriveDevelopmentKnowledge(history,verification,session.id,patterns,rootPrefixes,isCancelled,runs);
+   const knowledge=await deriveDevelopmentKnowledge(history,verification,session.id,patterns,rootPrefixes,isCancelled,runs,singleRoot);
    sessionsReviewed++;incomplete||=knowledge.incomplete;observations.push(...knowledge.observations);
   }catch{check();incomplete=true;}
  }

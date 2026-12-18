@@ -24,6 +24,8 @@ export interface HistoricalPrivacyCounts {
 export interface HistoricalPrivacyOptions {
  patterns: string[];
  rootPrefixes: string[];
+ /** Set only by a caller that has verified exactly one workspace root. */
+ singleRoot?: boolean;
  isCancelled?: () => boolean;
  onProgress?: (counts: HistoricalPrivacyCounts) => void;
 }
@@ -160,7 +162,7 @@ export async function auditHistoricalPrivacy(store: HistoryStore, options: Histo
  const windows = createHistoricalPathVisibility(options.patterns, options.rootPrefixes, 'win32');
  const mac = createHistoricalPathVisibility(options.patterns, options.rootPrefixes, 'darwin');
  const visible = (name: string): boolean => windows(name) && mac(name) &&
-  (options.rootPrefixes.length > 0 || !/^@[a-f0-9]{12}\//i.test(name));
+  (options.rootPrefixes.length > 0 || options.singleRoot === true || !/^@[a-f0-9]{12}\//i.test(name));
  const candidates: HistoryEvent[] = [];
  const ids = new Set<string>();
  let entries = 0;
@@ -196,7 +198,7 @@ export async function auditHistoricalPrivacy(store: HistoryStore, options: Histo
     if (!eligible.length) continue;
     const verifiedPrevious = new Map<string,string>();
     const verified = await visibleHistoricalEventIds(provenanceReader, match[1]!, eligible,
-     options.patterns, options.rootPrefixes, () => !!options.isCancelled?.(), prefix.events, verifiedPrevious);
+     options.patterns, options.rootPrefixes, () => !!options.isCancelled?.(), prefix.events, verifiedPrevious, undefined, undefined, visible);
     for (const event of eligible) {
      if (!verified.has(event.id) || ids.has(event.id)) { counts.incomplete = true; continue; }
      ids.add(event.id);

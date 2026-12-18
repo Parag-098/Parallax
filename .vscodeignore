@@ -18,6 +18,14 @@ node_modules/**
 !node_modules/typescript/ThirdPartyNoticeText.txt
 out/test/**
 out/src/**
+out/*.log
+out/*.txt
+out/*.sh
+out/*.tsbuildinfo
+out/*.vsix
+out/acceptance-*
+out/accessibility-report/**
+out/native-probe/**
 .agents/**
 docs/**
 AGENTS.md

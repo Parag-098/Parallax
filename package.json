@@ -674,7 +674,7 @@
             "high"
           ],
           "default": "warning",
-          "description": "Severity for potentially destructive SQL in recorded migration versions. The lexical heuristic does not establish deployment impact."
+          "description": "Severity for potentially destructive SQL and supported Alembic operations in recorded migration versions. The heuristic does not establish deployment impact."
         },
         "parallax.riskSignals.migrationPathSeverity": {
           "type": "string",

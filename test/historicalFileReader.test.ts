@@ -58,6 +58,18 @@ describe('Historical file worker', () => {
     assert.strictEqual(await reader.read(store,sessionId,3,'b.ts',undefined,()=>false,{patterns:['a.ts'],rootPrefixes:[]}),undefined);
   });
 
+  it('passes trusted single-root context to the inspection worker without trusting unknown roots',async()=>{
+    const another=await store.startSession(),hash=await store.storeContent('literal content');
+    const base={schemaVersion:1 as const,workspaceId:'workspace',sessionId:another.id,timestamp:1};
+    const literal='@012345abcdef/file.ts';
+    await store.append({...base,id:'start',sequence:1,kind:'session-start'},100);
+    await store.append({...base,id:'baseline',sequence:2,kind:'workspace-baseline'},100);
+    await store.snapshot(another.id,2,{[literal]:hash},true);
+    await assert.rejects(reader.read(store,another.id,2,literal,undefined,()=>false,{patterns:[],rootPrefixes:[]}),/excluded/);
+    assert.strictEqual(await reader.read(store,another.id,2,literal,undefined,()=>false,{patterns:[],rootPrefixes:[],singleRoot:true}),'literal content');
+    await assert.rejects(reader.read(store,another.id,2,literal,undefined,()=>false,{patterns:[],rootPrefixes:['abcdef123456'],singleRoot:true}),/excluded/);
+  });
+
   it('does not migrate or repair storage during a read', async () => {
     const schema = path.join(root, 'schema.json');
     const index = path.join(root, `events-${sessionId}.idx`);

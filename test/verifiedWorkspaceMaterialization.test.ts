@@ -52,14 +52,18 @@ describe('verified multi-root preview materialization',()=>{
   }finally{await preview?.dispose();await fs.rm(f.root,{recursive:true,force:true});}
  });
 
- it('rejects changed roots, excluded origins, cancellation and corrupt blobs before opening a copy',async()=>{
+ it('rejects changed roots, cancellation and corrupt blobs while omitting currently excluded files',async()=>{
   const f=await fixture();
   try{
    const materialize=(uris=f.uris,patterns:string[]=[],isCancelled?:()=>boolean)=>
     materializeVerifiedMultiRootPreview(f.history,f.verification,f.runId,uris,{excludePatterns:patterns,isCancelled});
    await assert.rejects(()=>materialize([f.uris[0]!,f.uris[0]!]),/collision|Invalid/);
    await assert.rejects(()=>materialize([f.uris[0]!,f.uris[1]!+'-other']),/roots/);
-   await assert.rejects(()=>materialize(f.uris,['**/file.txt']),/fingerprint|match/);
+   let excludedReads=0;const readExcluded=f.history.getContentBounded.bind(f.history);
+   f.history.getContentBounded=async(...args)=>{excludedReads++;return readExcluded(...args);};
+   const omitted=await materialize(f.uris,['**/file.txt']);
+   try{assert.equal(omitted.files,0);assert.equal(excludedReads,0);}
+   finally{await omitted.dispose();f.history.getContentBounded=readExcluded;}
    await assert.rejects(()=>materialize(f.uris,[],()=>true),/cancelled/);
    let cancelled=false;const read=f.history.getContentBounded.bind(f.history);
    f.history.getContentBounded=async(...args)=>{const result=await read(...args);cancelled=true;return result;};

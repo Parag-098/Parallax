@@ -29,3 +29,9 @@ No event or content schema changes. The rebuildable catalog remains unchanged. E
 ## Limits
 
 Search covers the recent bounded event window and the original baseline. It does not search removed events, arbitrary snapshot versions, terminal output, agent prompts or external providers. Directory order can prevent discovering older sessions when the walk limit is reached. No semantic or symbol analysis is performed.
+## Path interpretation
+
+Single-root paths are literal, including names beginning with an `@` and
+twelve hexadecimal characters. Multi-root namespaces are interpreted only
+when the workspace has multiple roots. Current exclusions apply to the full
+single-root path before any content is read.

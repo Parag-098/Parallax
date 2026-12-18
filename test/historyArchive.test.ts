@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
-import { importHistoryArchive, inspectHistoryArchive, prepareHistoryArchive, previewHistoryArchiveImport } from '../src/core/historyArchive';
+import { createHistoryArchivePathVisibility, importHistoryArchive, inspectHistoryArchive, prepareHistoryArchive, previewHistoryArchiveImport } from '../src/core/historyArchive';
 
 describe('offline file history archive',()=>{
  const workspaceId='a'.repeat(64);
@@ -28,6 +28,14 @@ describe('offline file history archive',()=>{
   }finally{await store.releaseWriterLease();}
  });
  afterEach(async()=>{await fs.rm(root,{recursive:true,force:true});});
+ it('distinguishes trusted single-root literal directories from multi-root prefixes',()=>{
+  const literal='@012345abcdef/file.ts',policy={patterns:[],rootPrefixes:[]};
+  assert.equal(createHistoryArchivePathVisibility(policy)(literal),false);
+  assert.equal(createHistoryArchivePathVisibility({...policy,singleRoot:true})(literal),true);
+  const multi=createHistoryArchivePathVisibility({...policy,rootPrefixes:['abcdef123456'],singleRoot:true});
+  assert.equal(multi(literal),false);assert.equal(multi('@abcdef123456/file.ts'),true);
+  assert.equal(createHistoryArchivePathVisibility({...policy,singleRoot:true,patterns:['**/file.ts']})(literal),false);
+ });
  it('round trips complete file history, checkpoints, content and stable identities into a new store',async()=>{
   const prepared=await prepareHistoryArchive(config);
   assert.equal(prepared.summary.sessions,1);assert.equal(prepared.summary.events,4);

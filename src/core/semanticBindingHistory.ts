@@ -2,7 +2,8 @@ import * as path from 'path';
 import * as ts from 'typescript';
 import { createHash } from 'crypto';
 import { SemanticBindingAnalysis, SemanticBindingEvidence } from './changeImpactTypes';
-import { HISTORICAL_TS_CONFIG, HISTORICAL_TS_CONFIG_FILE, historicalTsResolver } from './historicalTsResolution';
+import { HISTORICAL_TS_CONFIG, HISTORICAL_TS_CONFIG_FILE, HISTORICAL_PACKAGE_JSON, historicalTsResolver } from './historicalTsResolution';
+import { historicalWorkspaceImportClassifier, resolveHistoricalTsExtends } from './historicalTsInheritance';
 import { historicalTsProject } from './historicalTsProject';
 
 const ROOT='/parallax-history';
@@ -24,7 +25,7 @@ const matchesAlias=(alias:string,name:string)=>{
 /** Read alias names for discovery only. The project resolver validates every
  * actual resolution, including inherited options and competing file paths. */
 function configuredAliasNames(files:Record<string,string>,config:string):string[]|undefined{
- const seen=new Set<string>();
+ const seen=new Set<string>();let selected:string[]|undefined;
  while(!seen.has(config)&&seen.size<8&&Object.hasOwn(files,config)){
   seen.add(config);const text=files[config]!;if(Buffer.byteLength(text)>128*1024)return undefined;
   const parsed=ts.parseConfigFileTextToJson(config,text);
@@ -36,15 +37,24 @@ function configuredAliasNames(files:Record<string,string>,config:string):string[
    if(!paths||typeof paths!=='object'||Array.isArray(paths))return undefined;
    const names=Object.keys(paths);
    if(names.length>128||names.some(name=>!name||name.length>256||name.startsWith('.')||name.startsWith('/')||name.split('*').length>2))return undefined;
-   return names;
+   if(selected===undefined)selected=names;
   }
   const parent=raw.extends;
-  if(parent===undefined)return [];
-  if(typeof parent!=='string'||!relativeImport(parent)||parent.length>512||/[\\:\0]/.test(parent))return undefined;
-  config=path.posix.normalize(path.posix.join(path.posix.dirname(config),parent));
-  if(config.startsWith('../')||!HISTORICAL_TS_CONFIG_FILE.test(path.posix.basename(config)))return undefined;
+  if(parent===undefined)return selected??[];
+  const resolved=resolveHistoricalTsExtends(files,config,parent);if(!resolved)return undefined;
+  config=resolved;
  }
  return undefined;
+}
+
+/** Project resolution files contain flattened inherited compiler options. */
+function hasOutputLayout(project:NonNullable<ReturnType<typeof historicalTsProject>>):boolean{
+ for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
+  const parsed=ts.parseConfigFileTextToJson(name,text);
+  const options=parsed.config?.compilerOptions as {rootDir?:unknown;outDir?:unknown}|undefined;
+  if(parsed.error||options?.rootDir!==undefined||options?.outDir!==undefined)return true;
+ }
+ return false;
 }
 
 /** An invalid project cannot supply evidence. Determine whether its recorded
@@ -72,9 +82,8 @@ function couldAliasTarget(files:Record<string,string>,config:string,spec:string,
   }
   if(raw.extends===undefined)break;
   const parent=raw.extends;
-  if(typeof parent!=='string'||!relativeImport(parent)||parent.length>512||/[\\:\0]/.test(parent))return true;
-  config=path.posix.normalize(path.posix.join(path.posix.dirname(config),parent));
-  if(config.startsWith('../')||!HISTORICAL_TS_CONFIG_FILE.test(path.posix.basename(config)))return true;
+  const resolved=resolveHistoricalTsExtends(files,config,parent);if(!resolved)return true;
+  config=resolved;
  }
  if(!paths||!pathsDirectory)return true;
  const stem=(name:string)=>name.replace(/(?:\.d)?\.(?:tsx?|jsx?)$/i,'');
@@ -101,7 +110,7 @@ function couldAliasTarget(files:Record<string,string>,config:string,spec:string,
 
 function projectBindings(files:Record<string,string>,target:string,anchor=target):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>;exportedNames:Set<string>}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
- const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name));
+ const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name)||HISTORICAL_PACKAGE_JSON.test(name));
  // JavaScript inclusion and output-directory rules remain outside the bounded model.
  if(entries.some(([name])=>/\.(?:js|jsx)$/i.test(name)||name.split('/').some(part=>part.startsWith('.')||/^(?:node_modules|bower_components|jspm_packages)$/i.test(part))))return undefined;
  if(!SOURCE.test(target)||!Object.hasOwn(files,target)||entries.length>MAX_FILES||
@@ -110,6 +119,10 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
  const project=historicalTsProject(files,anchor);if(!project)return undefined;
  const externalTarget=!project.sourceFiles.includes(target);
  if(externalTarget){
+  // A direct source bridge must be valid in both projects. An inherited
+  // output layout on the target can redirect imports to generated files too.
+  const targetProject=historicalTsProject(files,target);
+  if(!targetProject||!targetProject.sourceFiles.includes(target)||hasOutputLayout(targetProject)||hasOutputLayout(project))return undefined;
   // Reference-bearing projects may use this source-only bridge only for a
   // directly referenced composite project and an explicitly selected root.
   // We never synthesize declaration outputs or follow transitive references.
@@ -127,10 +140,6 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
   }
   // An explicit rootDir may make an out-of-project source illegal to
   // compile. Its emit boundaries are outside this source-only bridge.
-  for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
-   const config=ts.parseConfigFileTextToJson(name,text).config as {compilerOptions?:{rootDir?:unknown}}|undefined;
-   if(config?.compilerOptions?.rootDir!==undefined)return undefined;
-  }
   // A consumer project can import a recorded source directly. Restrict this
   // bridge to standalone declarations whose exports do not depend on another
   // project's module or ambient declaration resolution.
@@ -395,6 +404,7 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
   const directory=path.posix.dirname(config);return directory==='.'||name.startsWith(directory+'/');
  });
  const targetOwner=owner(target),candidates=new Map<string,string[]>(),relativeCandidates=new Set<string>();
+ const classifyWorkspaceImport=historicalWorkspaceImportClassifier(files);
  const aliasNames=new Map<string,string[]|undefined>(),unknownAliasCandidates=new Set<string>();
  const aliasesFor=(config:string)=>{
   if(!aliasNames.has(config))aliasNames.set(config,configuredAliasNames(files,config));
@@ -420,6 +430,13 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
     // import cannot safely be classified as unrelated in this project.
     if(!aliases){if(bareImport(item.fileName)){unknownAliasCandidates.add(config);possible=true;}}
     else if(aliases.some(alias=>matchesAlias(alias,item.fileName)))possible=true;
+    else{
+     const workspace=classifyWorkspaceImport(item.fileName);
+     // Package entry points are not modeled. A workspace package import that
+     // could reach the target prevents a complete rename claim.
+     if(workspace.kind==='unknown'||workspace.kind==='workspace'&&
+      (!workspace.directory||target.startsWith(workspace.directory+'/')))primary.incomplete=true;
+    }
    }
   }
   if(!possible)continue;

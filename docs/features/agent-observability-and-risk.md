@@ -160,7 +160,12 @@ Set the machine-scoped `parallax.riskSignals.repairProfileIds` to explicitly sel
 
 The explicit session review can inspect recorded SQL versions under recognized migration paths. It flags statement forms including DROP TABLE, DROP COLUMN, DROP SCHEMA, DROP DATABASE, TRUNCATE and DELETE FROM. It also flags UPDATE statements with SET and no top-level WHERE. A nested WHERE does not limit the outer update. This is a conservative lexical signal, and joins or dialect-specific syntax can affect its precision. Comments, quoted strings and quoted identifiers are skipped. MySQL line comments and SQL Server GO batch separators are recognized. Common WITH-prefixed statements and transaction lines are also inspected. This lexical advisory can miss dialect-specific or dynamically generated SQL. The review compares batches with the verified predecessor to identify newly introduced destructive forms. See [Migration change review](migration-change-review.md) for limits. The rule does not establish deployment impact or reversibility.
 
-The machine-scoped `parallax.riskSignals.migrationSqlSeverity` setting controls the rule. Reads require current visible original lineage, verify content hashes and use the existing 500-blob, 2 MiB per blob and 32 MiB aggregate limits. Incomplete syntax, missing provenance or exhausted bounds are reported as incomplete coverage. Results contain event references and paths only.
+The machine-scoped `parallax.riskSignals.migrationSqlSeverity` setting controls the rule. Reads require current visible original lineage, verify content hashes and use limits of 128 blobs, 2 MiB per blob and 8 MiB in total. Incomplete syntax, missing provenance or exhausted bounds are reported as incomplete coverage. Results contain event references and paths only.
+
+The same setting and bounded predecessor review also cover direct static
+Alembic drops in conventional `alembic/versions/*.py` revisions. Python is
+never executed. See [Migration change review](migration-change-review.md) for
+supported calls and incomplete-coverage conditions.
 
 ## Credential change review
 

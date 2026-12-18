@@ -13,18 +13,19 @@ import { TerminalActivityStore, TerminalActivitySummary } from './terminalActivi
 import { DebugActivityStore, DebugObservation } from './debugActivity';
 
 /** A report needs a visible path plan before it can be linked to a note. */
-export function visibleMemoryCausalReport(report:StoredCausalResult,patterns:string[],prefixes:readonly string[]):boolean{
+export function visibleMemoryCausalReport(report:StoredCausalResult,patterns:string[],prefixes:readonly string[],singleRoot=false):boolean{
  const visible=createHistoricalPathVisibility(patterns,prefixes);
  return !!report.unitPlan&&report.unitPlan.units.every(unit=>visible(unit.path)&&
+  (prefixes.length>0||singleRoot||!/^@[a-f0-9]{12}\//i.test(unit.path))&&
   !containsLikelySecret(unit.path)&&!containsLikelySecret(unit.label));
 }
 
 /** Resolve causal references against validated reports in the current workspace. */
-export function createMemoryCausalResolver(store:HistoryStore,patterns:string[],prefixes:readonly string[],cache=false){
+export function createMemoryCausalResolver(store:HistoryStore,patterns:string[],prefixes:readonly string[],cache=false,singleRoot=false){
  const reports=new CausalResultStore(store.storageDirectory,store.workspaceId);
  const pending=new Map<string,Promise<boolean>>();
  return async(e:Extract<MemoryEvidence,{kind:'causal'}>):Promise<boolean>=>{
-  const read=()=>reports.get(e.reportId).then(report=>!!report&&visibleMemoryCausalReport(report,patterns,prefixes)).catch(()=>false);
+  const read=()=>reports.get(e.reportId).then(report=>!!report&&visibleMemoryCausalReport(report,patterns,prefixes,singleRoot)).catch(()=>false);
   if(!cache||!pending.has(e.reportId)&&pending.size>=32)return read();
   let result=pending.get(e.reportId);
   if(!result){result=read();pending.set(e.reportId,result);}
@@ -129,7 +130,7 @@ export function memoryEventKey(e:Extract<MemoryEvidence,{kind:'event'}>):string{
 
 /** Establish original visible lineage once per session before exposing event-linked notes. */
 export async function visibleMemoryEventKeys(store:HistoryStore,evidence:readonly MemoryEvidence[],patterns:string[],
- prefixes:string[],cancelled:()=>boolean=()=>false):Promise<Set<string>>{
+ prefixes:string[],cancelled:()=>boolean=()=>false,singleRoot=false):Promise<Set<string>>{
  if(evidence.length>500)throw new Error('Memory evidence exceeds its limit');
  const requests=new Map<string,Map<number,Set<string>>>(),result=new Set<string>();
  for(const e of evidence){
@@ -155,7 +156,8 @@ export async function visibleMemoryEventKeys(store:HistoryStore,evidence:readonl
    const events=prefix.filter(event=>
     event.workspaceId===store.workspaceId&&event.sessionId===sessionId&&!!event.path&&
     memoryEventKindEligible(event)&&event.kind!=='checkpoint'&&requested.get(event.sequence)?.has(event.id));
-   const visible=await visibleHistoricalEventIds(store,sessionId,events,patterns,prefixes,cancelled,prefix);
+   const visible=await visibleHistoricalEventIds(store,sessionId,events,patterns,prefixes,cancelled,prefix,
+    undefined,undefined,undefined,singleRoot?()=>true:undefined);
    for(const id of visible)permitted.add(id);
    const byId=new Map(prefix.map(event=>[event.id,event]));
    const checkpoints=new Map<string,Awaited<ReturnType<HistoryStore['getCheckpoint']>>>();

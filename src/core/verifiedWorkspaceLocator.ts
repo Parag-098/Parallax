@@ -3,6 +3,7 @@ import type { HistoryEvent } from './model';
 import { createHistoricalPathVisibility } from './historicalPathAccess';
 import { compareVerificationManifestPaths, LastKnownWorkingState } from './lastKnownWorkingState';
 import { assertSafeRestorePath, restorePathKey } from './pathSafety';
+import { containsLikelySecret } from './secretDetection';
 import { HistoryStore } from './store';
 import { canonicalManifestFingerprint, VerificationStore, VerificationState } from './verification';
 import { WorkspaceReferenceReader } from './workspaceReferenceReader';
@@ -18,7 +19,9 @@ export function verificationRootPrefixes(uris:readonly string[]):string[]{
 
 export function isVerifiedWorkspacePath(name:string,prefixes:readonly string[]):boolean{
  try{assertSafeRestorePath(name);}catch{return false;}
- if(!prefixes.length)return !/^@[a-f0-9]{12}\//i.test(name);
+ // An empty namespace list is produced by verificationRootPrefixes only for
+ // a validated single-root workspace. A literal @hex directory is legal.
+ if(!prefixes.length)return true;
  const match=/^@([a-f0-9]{12})\/(.+)$/.exec(name);
  return !!match&&prefixes.includes(match[1]!);
 }
@@ -72,21 +75,46 @@ export async function locateVerifiedWorkspacePaths(history:HistoryStore,verifica
  if(!link||link.rootCount!==uris.length||link.sessionId!==state.run.sessionId||link.fingerprint!==state.fingerprint)return;
  const references=await reader.read(history,link.sessionId,link.sequence,cancelled,{maxFiles:5000,maxSnapshotBytes:8*1024*1024});
  if(cancelled())throw new Error('Verification comparison cancelled');
+ const original:Record<string,string>=Object.create(null) as Record<string,string>;
  const eligible:Record<string,string>=Object.create(null) as Record<string,string>;
  let excludedPaths=0;
  for(const [name,hash] of references.entries){
-  if(!isVerifiedWorkspacePath(name,prefixes))return;
+  if(!isVerifiedWorkspacePath(name,prefixes)||Object.hasOwn(original,name))return;
+  original[name]=hash;
   if(!visible(name)){excludedPaths++;continue;}
   eligible[name]=hash;
  }
- if(Object.keys(eligible).length!==state.run.after.files||canonicalManifestFingerprint(eligible)!==state.fingerprint)return;
+ // A path excluded since verification still contributes to the recorded
+ // fingerprint. Validate the complete historical manifest before filtering
+ // it for display. Also accept a match of the currently visible manifest for
+ // histories that already excluded the hidden paths at verification time.
+ const matches=(manifest:Record<string,string>)=>Object.keys(manifest).length===state.run.after!.files&&
+  canonicalManifestFingerprint(manifest)===state.fingerprint;
+ if(!matches(original)&&!matches(eligible))return;
  for(const name of Object.keys(current))if(!isVerifiedWorkspacePath(name,prefixes)||!visible(name))return;
  return {diff:compareVerificationManifestPaths(eligible,current),excludedPaths,sessionId:link.sessionId,sequence:link.sequence};
 }
 
-/** Verify original lineage before a multi-root recovery may read any historical content. */
+export interface VerifiedWorkspaceOmissions {paths:string[];suppressed:number;}
+
+/** Prepare authenticated names for display without exposing unsafe metadata. */
+export function displayVerifiedWorkspaceOmissions(names:Iterable<string>):VerifiedWorkspaceOmissions{
+ const paths:string[]=[];let bytes=0,suppressed=0;
+ for(const name of names){
+  if(name.length>240||/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(name)||containsLikelySecret(name)||
+   /\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*:|\bbearer\s+\S+/i.test(name)){
+   suppressed++;continue;
+  }
+  const size=Buffer.byteLength(`${name} (excluded)\n`,'utf8');
+  if(paths.length>=500||bytes+size>8192){suppressed++;continue;}
+  paths.push(name);bytes+=size;
+ }
+ return {paths,suppressed};
+}
+/** Verify original lineage before recovery may read any historical content. */
 export async function assertVerifiedWorkspaceLineage(history:HistoryStore,sessionId:string,sequence:number,
- expected:VerificationState,patterns:string[],uris:readonly string[],cancelled:()=>boolean=()=>false):Promise<Map<string,string>>{
+ expected:VerificationState,patterns:string[],uris:readonly string[],cancelled:()=>boolean=()=>false,
+ onOmissions?:(omissions:VerifiedWorkspaceOmissions)=>void):Promise<Map<string,string>>{
  const prefixes=verificationRootPrefixes(uris),visible=createHistoricalPathVisibility(patterns,prefixes);
  const check=()=>{if(cancelled())throw new Error('Verification recovery cancelled');};
  check();
@@ -131,14 +159,27 @@ export async function assertVerifiedWorkspaceLineage(history:HistoryStore,sessio
   else throw new Error('Verification file content unavailable');
   if(files.size>5000)throw new Error('Verification recovery exceeds its file limit');
  }
+ const original:Record<string,string>=Object.create(null) as Record<string,string>;
  const eligible:Record<string,string>=Object.create(null) as Record<string,string>,aliases=new Set<string>();
  for(const [name,item] of files){
-  check();if(!visible(name))continue;
+  check();original[name]=item.hash;if(!visible(name))continue;
   if(!item.visible)throw new Error('Verification recovery includes an excluded origin');
   const key=restorePathKey(name);if(aliases.has(key))throw new Error('Verification recovery contains path aliases');aliases.add(key);
   eligible[name]=item.hash;
  }
- if(Object.keys(eligible).length!==expected.files||canonicalManifestFingerprint(eligible)!==expected.fingerprint)
+ // Newly excluded paths still contributed to the recorded fingerprint. Check
+ // their hashes as metadata, then return only currently visible, untainted
+ // references. An originally excluded inventory can match the visible set.
+ const matches=(manifest:Record<string,string>)=>Object.keys(manifest).length===expected.files&&
+  canonicalManifestFingerprint(manifest)===expected.fingerprint;
+ const fullMatch=matches(original);
+ if(!fullMatch&&!matches(eligible))
   throw new Error('Verification recovery lineage does not match the recorded endpoint');
+ // Only names authenticated by the full recorded fingerprint may appear in
+ // the preview. Hidden inventory outside that fingerprint stays undisclosed.
+ if(onOmissions){
+  const hidden=fullMatch?Object.keys(original).filter(name=>!visible(name)):[];
+  onOmissions(displayVerifiedWorkspaceOmissions(hidden));
+ }
  return new Map(Object.entries(eligible));
 }

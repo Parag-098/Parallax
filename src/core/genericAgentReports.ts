@@ -7,6 +7,9 @@ import { containsLikelySecret } from './secretDetection';
 import { assertSafeRestorePath } from './pathSafety';
 import { createHistoricalPathVisibility } from './historicalPathAccess';
 import { HistoryStore } from './store';
+import { visibleHistoricalEventIds } from './historicalVisibility';
+import { assertHistoryActivityWritable } from './historyLinkedActivityWriter';
+import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 
 const HASH=/^[a-f0-9]{64}$/;
 const LIMIT=2000;
@@ -48,18 +51,67 @@ export function validateGenericAgentReport(value:unknown,workspaceId:string):ass
   !Number.isSafeInteger(value.observedAt)||Number(value.observedAt)<0||Number(value.observedAt)>8_640_000_000_000_000)
   throw new Error('Invalid generic agent report');
 }
+
+/** The archive has already validated the complete, visible original file lineage. */
+export function genericReportMatchesArchive(report:GenericAgentReport,
+ sessions:ReadonlyMap<string,{events:readonly import('./model').HistoryEvent[]}>):boolean{
+ const e=report.evidence;
+ if(report.kind!=='change-reported'||!e)return false;
+ const event=sessions.get(e.sessionId)?.events[e.sequence-1];
+ return !!event&&event.workspaceId===report.workspaceId&&event.sessionId===e.sessionId&&
+  event.sequence===e.sequence&&event.id===e.eventId&&event.path===e.path&&
+  ['create','modify','delete','rename'].includes(event.kind);
+}
+
+/** Decode only canonical bounded slot records. Slot names never come from a report. */
+export function decodeGenericAgentSlot(name:string,bytes:Buffer,workspaceId:string):GenericAgentReport{
+ if(!/^generic-agent-reports-v1\/(?:0|[1-9][0-9]{0,3})\.json$/.test(name)||
+  Number(name.slice(name.lastIndexOf('/')+1,-5))>=LIMIT||bytes.length>1024)throw new Error('Invalid generic report slot');
+ const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),value:unknown=JSON.parse(text);
+ validateGenericAgentReport(value,workspaceId);
+ if(JSON.stringify(value)!==text)throw new Error('Noncanonical generic report');
+ return value;
+}
 /** Recheck current policy and exact recorded event before displaying or publishing a report. */
 export async function verifyGenericAgentEvidence(config:InspectionConfig,evidence:GenericAgentEvidence):Promise<boolean>{
- if(!validEvidence(evidence))return false;
+ return (await verifyGenericAgentEvidenceBatch(config,[evidence]))[0]===true;
+}
+
+/** Validate a bounded set with one original-history replay per session. */
+export async function verifyGenericAgentEvidenceBatch(config:InspectionConfig,evidence:readonly GenericAgentEvidence[],
+ cancelled:()=>boolean=()=>false):Promise<boolean[]>{
+ if(evidence.length>LIMIT)throw new Error('Generic evidence exceeds its limit');
+ const result=evidence.map(()=>false);
  const policies=(['win32','darwin'] as const).map(platform=>createHistoricalPathVisibility(config.patterns,config.rootPrefixes,platform));
- const visible=(file:string)=>(config.rootPrefixes.length>0||!/^@[a-f0-9]{12}\//i.test(file))&&policies.every(policy=>policy(file));
- if(!visible(evidence.path))return false;
+ const visible=(file:string)=>(config.rootPrefixes.length>0||config.singleRoot===true||!/^@[a-f0-9]{12}\//i.test(file))&&policies.every(policy=>policy(file));
+ const groups=new Map<string,number[]>();
+ for(let i=0;i<evidence.length;i++){
+  const e=evidence[i]!;
+  if(!validEvidence(e)||e.sequence>5000||!visible(e.path))continue;
+  const indices=groups.get(e.sessionId)??[];indices.push(i);groups.set(e.sessionId,indices);
+ }
  const history=new HistoryStore(config.directory,config.workspaceId,true);
- if(!await history.getSession(evidence.sessionId))return false;
- const event=(await history.eventsBetween(evidence.sessionId,evidence.sequence-1,evidence.sequence,1))[0];
- return !!event&&event.workspaceId===config.workspaceId&&event.sessionId===evidence.sessionId&&event.sequence===evidence.sequence&&
-  event.id===evidence.eventId&&event.path===evidence.path&&['create','modify','delete','rename'].includes(event.kind)&&
-  (!event.oldPath||visible(event.oldPath));
+ for(const [sessionId,indices] of groups){
+  if(cancelled())throw new Error('Generic evidence review cancelled');
+  if(!await history.getSession(sessionId))continue;
+  const through=Math.max(...indices.map(i=>evidence[i]!.sequence));
+  const events=await history.eventsBetween(sessionId,0,through,5000);
+  const candidates=new Map<string,typeof events[number]>(),matched:number[]=[];
+  for(const i of indices){
+   const e=evidence[i]!,event=events[e.sequence-1];
+   if(!event||event.workspaceId!==config.workspaceId||event.sessionId!==sessionId||event.sequence!==e.sequence||
+    event.id!==e.eventId||event.path!==e.path||!['create','modify','delete','rename'].includes(event.kind)||
+    event.oldPath&&!visible(event.oldPath))continue;
+   candidates.set(event.id,event);matched.push(i);
+  }
+  if(!candidates.size)continue;
+  try{
+   const ids=await visibleHistoricalEventIds(history,sessionId,[...candidates.values()],config.patterns,config.rootPrefixes,
+    cancelled,events,undefined,undefined,undefined,visible);
+   for(const i of matched)result[i]=ids.has(evidence[i]!.eventId);
+  }catch(error){if(cancelled())throw error;}
+ }
+ return result;
 }
 const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
 // Serialize writers in this host before competing for the cross-process lock.
@@ -116,8 +168,11 @@ export class GenericAgentReportStore {
   const report:GenericAgentReport={schemaVersion:1,source:'generic-reporter',workspaceId:this.workspaceId,observationId:randomUUID(),...draft,observedAt:Date.now()};
   validateGenericAgentReport(report,this.workspaceId);
   if(Buffer.byteLength(JSON.stringify(report),'utf8')>1024)throw new Error('Generic report exceeds its size limit');
+  const root=path.dirname(this.directory);
+  await assertHistoryActivityWritable(root,this.workspaceId,draft.evidence?.sessionId);
   if(!await authorized())throw new Error('Report authorization changed');
   return this.locked(async()=>{
+  await assertHistoryActivityWritable(root,this.workspaceId,draft.evidence?.sessionId);
   const info=await this.checkedDirectory(false);
   if(!info)throw new Error('Report storage unavailable');
   const temp=path.join(path.dirname(this.directory),'.generic-report-'+randomUUID()+'.tmp');
@@ -125,6 +180,7 @@ export class GenericAgentReportStore {
   try{
    try{await handle.writeFile(JSON.stringify(report),'utf8');await handle.sync();}finally{await handle.close();}
    const check=async()=>{
+    await assertHistoryActivityWritable(root,this.workspaceId,draft.evidence?.sessionId);
     if(!await authorized())throw new Error('Report authorization changed');
     const current=await this.checkedDirectory(false);
     if(!current||current.dev!==info.dev||current.ino!==info.ino)throw new Error('Report directory changed');
@@ -173,20 +229,39 @@ export class GenericAgentReportStore {
  }
  async entries():Promise<GenericAgentReport[]>{
   if(!await this.checkedDirectory(false))return [];
+  const directory=await fs.lstat(this.directory,{bigint:true});assertStableStorageIdentity(directory);
+  const checkDirectory=async()=>{
+   const current=await fs.lstat(this.directory,{bigint:true});
+   if(!current.isDirectory()||current.isSymbolicLink()||!sameStableStorageIdentity(current,directory)||
+    !same(await fs.realpath(this.directory),this.directory))throw new Error('Report directory changed');
+  };
   const result:GenericAgentReport[]=[];
+  const ids=new Set<string>();
   for await(const entry of await fs.opendir(this.directory)){
    if(entry.name==='.write-lock'&&entry.isDirectory())continue;
    if(!/^(?:0|[1-9][0-9]{0,3})\.json$/.test(entry.name)||Number(entry.name.slice(0,-5))>=this.capacity||!entry.isFile())
     throw new Error('Unexpected generic report entry');
-   const handle=await fs.open(path.join(this.directory,entry.name),constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+   await checkDirectory();
+   const file=path.join(this.directory,entry.name),before=await fs.lstat(file,{bigint:true});
+   assertStableStorageIdentity(before);
+   if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||before.size>1024n)throw new Error('Invalid generic report file');
+   const handle=await fs.open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
    try{
-    const info=await handle.stat();if(!info.isFile()||info.size>1024)throw new Error('Invalid generic report file');
-    const bytes=Buffer.alloc(info.size);let offset=0;
+    const info=await handle.stat({bigint:true}),located=await fs.lstat(file,{bigint:true});
+    if(!info.isFile()||info.nlink!==1n||!located.isFile()||located.isSymbolicLink()||
+     !sameStableStorageIdentity(info,before)||!sameStableStorageIdentity(info,located)||info.size!==before.size||
+     !same(await fs.realpath(file),file)||process.platform==='linux'&&!same(await fs.realpath('/proc/self/fd/'+handle.fd),file))
+     throw new Error('Report changed');
+    const bytes=Buffer.alloc(Number(info.size));let offset=0;
     while(offset<bytes.length){const read=await handle.read(bytes,offset,bytes.length-offset,offset);if(!read.bytesRead)throw new Error('Report changed');offset+=read.bytesRead;}
-    const after=await handle.stat();if(after.size!==info.size||after.mtimeMs!==info.mtimeMs||after.ctimeMs!==info.ctimeMs)throw new Error('Report changed');
-    const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));validateGenericAgentReport(value,this.workspaceId);result.push(value);
+    const after=await handle.stat({bigint:true});await checkDirectory();
+    if(after.size!==info.size||after.mtimeNs!==info.mtimeNs||after.ctimeNs!==info.ctimeNs)throw new Error('Report changed');
+    const value=decodeGenericAgentSlot('generic-agent-reports-v1/'+entry.name,bytes,this.workspaceId);
+    if(ids.has(value.observationId))throw new Error('Duplicate generic report');
+    ids.add(value.observationId);result.push(value);
    }finally{await handle.close();}
   }
+  await checkDirectory();
   return result.sort((a,b)=>b.observedAt-a.observedAt||a.observationId.localeCompare(b.observationId));
  }
 }
@@ -197,7 +272,7 @@ export async function manageGenericAgentReport(config:InspectionConfig,input:unk
  const draft=genericAgentDraft(config.workspaceId,input);
  const verify=async()=>{if(draft.evidence&&!await verifyGenericAgentEvidence(config,draft.evidence))throw new Error('Generic report evidence is unavailable or excluded');};
  await verify();
- const expected=digest(JSON.stringify(['generic-report-v1',config.directory,config.workspaceId,config.patterns,config.rootPrefixes,draft]));
+ const expected=digest(JSON.stringify(['generic-report-v1',config.directory,config.workspaceId,config.patterns,config.rootPrefixes,draft,...(config.singleRoot===true?['single-root']:[])]));
  if(confirmation===undefined)return {draft,confirmation:expected};
  if(confirmation!==expected)throw new Error('Generic report confirmation does not match');
  const report=await new GenericAgentReportStore(config.directory,config.workspaceId).append(draft,async()=>{await ensurePolicy?.();await verify();return true;});

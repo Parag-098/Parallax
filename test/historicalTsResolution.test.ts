@@ -45,6 +45,48 @@ describe('historical TypeScript project aliases', () => {
   assert.equal(resolver.incomplete,true);assert.deepEqual(resolver.resolve('src/use.ts','./core'),{incomplete:true});
  });
 
+ it('resolves bounded relative inheritance with declaration-relative baseUrl and paths',()=>{
+  const files={
+   'tsconfig.json':'{"extends":"./configs/tsconfig.app.json"}',
+   'configs/tsconfig.app.json':'{"extends":"./tsconfig.base.json"}',
+   'configs/tsconfig.base.json':'{"compilerOptions":{"baseUrl":"../src","paths":{"@app/*":["*"]}}}',
+   'src/core.ts':'export const value=1;','src/use.ts':"import {value} from '@app/core';",
+   'configs/lib/core.ts':'export const other=1;'};
+  const resolver=historicalTsResolver(files);
+  assert.equal(resolver.incomplete,false);
+  assert.deepEqual(resolver.resolve('src/use.ts','@app/core'),{path:'src/core.ts',incomplete:false});
+  const changed=historicalTsResolver({...files,'configs/tsconfig.base.json':'{"compilerOptions":{"paths":{"@app/*":["./lib/*"]}}}'});
+  assert.deepEqual(changed.resolve('src/use.ts','@app/core'),{path:'configs/lib/core.ts',incomplete:false});
+  const overridden=historicalTsResolver({...files,'tsconfig.json':'{"extends":"./configs/tsconfig.app.json","compilerOptions":{"baseUrl":"./src"}}'});
+  assert.deepEqual(overridden.resolve('src/use.ts','@app/core'),{path:'src/core.ts',incomplete:false});
+ });
+
+ it('fails closed for missing, cyclic, external, oversized and unsupported inherited configurations',()=>{
+  const base={'src/core.ts':'export const value=1;','src/use.ts':"import './core';"};
+  const cases:Record<string,string>[]=[
+   {'tsconfig.json':'{"extends":"./tsconfig.missing.json"}'},
+   {'tsconfig.json':'{"extends":"./tsconfig.base.json"}','tsconfig.base.json':'{"extends":"./tsconfig.json"}'},
+   {'tsconfig.json':'{"extends":"@company/tsconfig"}'},
+   {'tsconfig.json':'{"extends":"../tsconfig.base.json"}'},
+   {'tsconfig.json':'{"extends":["./tsconfig.base.json"]}','tsconfig.base.json':'{}'},
+   {'tsconfig.json':'{"extends":"./tsconfig.base.json"}','tsconfig.base.json':' '.repeat(128*1024)+'{}'},
+   {'tsconfig.json':'{"extends":"./tsconfig.base.json"}','tsconfig.base.json':'{"include":["src/**"]}'},
+   {'tsconfig.json':'{"extends":"./tsconfig.base.json"}','tsconfig.base.json':'{"compilerOptions":{"rootDirs":["src"]}}'},
+   {'tsconfig.json':'{"extends":"./tsconfig.base.json"}','tsconfig.base.json':'{"compilerOptions":{"outDir":"dist"}}'},
+  ];
+  const deep:Record<string,string>={'tsconfig.json':'{"extends":"./tsconfig.1.json"}'};
+  for(let i=1;i<=8;i++)deep[`tsconfig.${i}.json`]=i===8?'{}':JSON.stringify({extends:`./tsconfig.${i+1}.json`});
+  cases.push(deep);
+  const many:Record<string,string>={'tsconfig.json':'{"extends":"./tsconfig.0.json"}'};
+  for(let i=0;i<65;i++)many[`tsconfig.${i}.json`]='{}';
+  cases.push(many);
+  for(const configs of cases){
+   const resolver=historicalTsResolver({...base,...configs});
+   assert.equal(resolver.incomplete,true,JSON.stringify(Object.keys(configs)));
+   assert.deepEqual(resolver.resolve('src/use.ts','./core'),{incomplete:true});
+  }
+ });
+
  it('links changed exports and transitive dependents through recorded aliases', async () => {
   const result=await analyzeImpactSources({target:'src/core.ts',before:'export function run(){return 1;}',files:{
    'tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"@app/*":["src/*"]}}}',

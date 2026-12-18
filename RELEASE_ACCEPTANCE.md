@@ -1,3 +1,18 @@
+# Integrated acceptance - 2026-12-19
+
+The final local implementation passed Windows and WSL suites, Windows source and
+installed-VSIX hosts, real WSL isolation, Remote WSL recovery, cross-filesystem
+sidecars, accessibility checks, demonstrations and benchmarks. Counts, package
+checksum and remaining limits are in [FINAL_STATUS.md](FINAL_STATUS.md).
+
+Full master-specification acceptance remains partial. Native Windows isolation
+requires an enforceable confinement boundary. Provider access, human
+screen-reader review and owner legal approval remain open. No publication was
+performed. Hosted results are available through
+[CI](https://github.com/Parag-098/Parallax/actions/workflows/ci.yml).
+
+## Earlier acceptance records
+
 # Current acceptance · 2026-12-18
 
 The unpublished [local candidate](artifacts/final-acceptance/c54ad4c-final/parallax-chronicle.vsix) has SHA-256 `470624480bf1ace862e7225f2babd2389c392a9833581eb41e8730cb6af39554`. [Hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50242910619) covers `c54ad4c`. Full directive acceptance remains partial. See [FINAL_STATUS.md](FINAL_STATUS.md) and the [requirement matrix](docs/REQUIREMENT_MATRIX.md).

@@ -12,6 +12,28 @@ import { LocalInspection } from '../src/core/localInspection';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
 
 describe('automatic development knowledge',()=>{
+ it('fails closed for unknown root namespaces while permitting a verified literal single-root directory',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-knowledge-roots-'));
+  try{
+   const workspaceId=hashContent('roots'),history=new HistoryStore(root,workspaceId),session=await history.startSession();
+   const hash=await history.storeContent('recorded'),common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:1};
+   const from='@012345abcdef/private/a.ts',to='@012345abcdef/public.ts';
+   await history.append({...common,id:'start',sequence:1,kind:'session-start'},1000);
+   await history.append({...common,id:'baseline',sequence:2,kind:'workspace-baseline'},1000);
+   await history.snapshot(session.id,2,{[from]:hash},true);
+   await history.append({...common,id:'rename',sequence:3,kind:'rename',oldPath:from,path:to},1000);
+   await history.append({...common,id:'save',sequence:4,kind:'save',path:to,contentHash:hash},1000);
+   const evidence={kind:'event' as const,sessionId:session.id,sequence:4,eventId:'save'};
+   assert.equal((await visibleMemoryEventKeys(history,[evidence],['private/**'],[])).size,0);
+   const inspection=new LocalInspection({directory:root,workspaceId,patterns:['private/**'],rootPrefixes:[]});
+   try{
+    const result=await inspection.execute('knowledge',{sessionId:session.id});
+    assert.ok(!JSON.stringify(result).includes(to),'unscoped CLI policy cannot disclose a renamed root-relative exclusion');
+   }finally{inspection.dispose();}
+   const literal=await visibleMemoryEventKeys(history,[evidence],[],[],()=>false,true);
+   assert.ok(literal.has(memoryEventKey(evidence)),'verified single-root paths are literal');
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
  it('links exact historical file content and checkpoint records without accepting forged evidence',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-memory-evidence-'));
   try{

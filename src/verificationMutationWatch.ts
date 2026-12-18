@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { isRestorePathExcluded } from './core/excludes';
 import { VerificationMutationEvidence, VerificationMutationObserver } from './core/verificationEvidence';
-import { verificationWatchRelativePath } from './core/verificationWatchPath';
+import { isVerificationRootNotification, verificationWatchRelativePath } from './core/verificationWatchPath';
 import { verificationMutationManifestPath } from './core/verificationMutationPath';
 import { hashContent } from './core/content';
 
@@ -17,6 +17,7 @@ export function watchVerificationMutations(roots: readonly vscode.WorkspaceFolde
   const relevant = (uri: vscode.Uri, root: vscode.WorkspaceFolder): string|undefined => {
     if (uri.scheme !== root.uri.scheme || uri.authority !== root.uri.authority ||
       vscode.workspace.getWorkspaceFolder(uri)?.uri.toString() !== root.uri.toString()) return undefined;
+    if(isVerificationRootNotification(root.uri,uri))return undefined;
     try {
       const relative=verificationWatchRelativePath(root.uri,uri);
       return isRestorePathExcluded(relative, patterns)?undefined:relative;
@@ -34,7 +35,9 @@ export function watchVerificationMutations(roots: readonly vscode.WorkspaceFolde
       const onFile = (uri: vscode.Uri) => { const relative=relevant(uri,root);if(relative)observer.observeFileEvent(manifestPath(relative,root)); };
       resources.push(watcher.onDidCreate(onFile));
       resources.push(watcher.onDidChange(onFile));
-      resources.push(watcher.onDidDelete(onFile));
+      resources.push(watcher.onDidDelete(uri=>{
+        if(isVerificationRootNotification(root.uri,uri))observer.markIncomplete();else onFile(uri);
+      }));
     } catch { observer.markIncomplete(); }
   }
   try {

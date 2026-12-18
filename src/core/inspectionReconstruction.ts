@@ -7,12 +7,13 @@ import { HistoryStore } from './store';
  * retain the provenance needed to make that decision.
  */
 export async function reconstructInspectionFile(store:HistoryStore,sessionId:string,target:number,file:string,
-  policy:{patterns:string[];rootPrefixes:string[]},maxContentBytes=2*1024*1024):Promise<string|undefined>{
+  policy:{patterns:string[];rootPrefixes:string[];singleRoot?:boolean},maxContentBytes=2*1024*1024):Promise<string|undefined>{
   if(!Number.isSafeInteger(target)||target<0||!Number.isSafeInteger(maxContentBytes)||maxContentBytes<1||maxContentBytes>2*1024*1024||!Array.isArray(policy.patterns)||!Array.isArray(policy.rootPrefixes))
     throw new Error('Invalid inspection target');
   const windows=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes,'win32');
   const mac=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes,'darwin');
-  const visible=(name:string):boolean=>(policy.rootPrefixes.length>0||!/^@[a-f0-9]{12}\//i.test(name))&&windows(name)&&mac(name);
+  const visible=(name:string):boolean=>windows(name)&&mac(name)&&
+    (policy.rootPrefixes.length>0||policy.singleRoot===true||!/^@[a-f0-9]{12}\//i.test(name));
   if(!visible(file))throw new Error('Historical path is excluded');
   const events=await store.eventsBetween(sessionId,0,target,5000);
   let expected=1;

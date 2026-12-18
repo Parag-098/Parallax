@@ -21,6 +21,7 @@ import { TaskActivityEntry, summarizeTaskActivity, validateTaskActivityEntry, Ta
 import { TerminalActivityEntry, TerminalActivityStore, validateTerminalActivityEntry } from './terminalActivity';
 import { DebugActivityStore, DebugObservation, validateDebugObservation } from './debugActivity';
 import { archiveActivityIndex } from './historyArchiveActivity';
+import { GenericAgentReport, GenericAgentReportStore, genericReportMatchesArchive, validateGenericAgentReport } from './genericAgentReports';
 
 const MAX_BYTES=32*1024*1024, MAX_VERIFICATION=8*1024*1024;
 const MAX_CAUSAL=8*1024*1024;
@@ -63,7 +64,7 @@ function causalLinked(report:StoredCausalResult,runs:Map<string,Run>,links:reado
   };
   if(!matches(a.before,good)||!matches(a.after,good)||!matches(b.before,bad)||!matches(b.after,bad))return false;
   const before=read(a.after.sequence),after=read(b.after.sequence);
-  if([...before.keys(),...after.keys()].some(name=>/^@[a-f0-9]{12}\//i.test(name)))return false;
+  if(policy.singleRoot!==true&&[...before.keys(),...after.keys()].some(name=>/^@[a-f0-9]{12}\//i.test(name)))return false;
   const {changes,excludedChanges}=compareRegressionReferences(report.workspaceId,report.sessionId,a.after.sequence,b.after.sequence,before,after,policy.patterns);
   if(excludedChanges||!changes.length||
    regressionReferenceFingerprint(good.runId,bad.runId,a.after.fingerprint,b.after.fingerprint,changes,excludedChanges)!==report.fingerprint)return false;
@@ -78,14 +79,14 @@ function causalLinked(report:StoredCausalResult,runs:Map<string,Run>,links:reado
   return [...report.result.units,...report.result.observations.flatMap(row=>row.units)].every(id=>allowed.has(id));
  }catch{return false;}
 }
-type Policy=Pick<InspectionConfig,'patterns'|'rootPrefixes'>;
-export interface SidecarSelection { verification:boolean; memory:boolean; verificationEvidence?:boolean; causal?:boolean; taskEvidence?:boolean; activityEvidence?:boolean; }
+type Policy=Pick<InspectionConfig,'patterns'|'rootPrefixes'|'singleRoot'>;
+export interface SidecarSelection { verification:boolean; memory:boolean; verificationEvidence?:boolean; causal?:boolean; taskEvidence?:boolean; activityEvidence?:boolean; genericAgentReports?:boolean; }
 interface VerificationSidecar { entries:VerificationEntry[]; links:VerificationHistoryLink[]; evidence?:VerificationEvidence[]; }
-interface Envelope {schemaVersion:2|3|4|5|6;kind:'parallax-history-sidecars';history:unknown;
+interface Envelope {schemaVersion:2|3|4|5|6|7;kind:'parallax-history-sidecars';history:unknown;
  verification:VerificationSidecar|null;memory:DevelopmentMemoryNote[]|null;causal?:StoredCausalResult[];
  tasks?:TaskActivityEntry[];
- terminals?:TerminalActivityEntry[]; debug?:DebugObservation[];
- omitted:{verification:number;memory:number;causal?:number};}
+ terminals?:TerminalActivityEntry[]; debug?:DebugObservation[];genericAgentReports?:GenericAgentReport[];
+ omitted:{verification:number;memory:number;causal?:number;genericAgentReports?:number};}
 
 /** Read the exact regular file opened, with bounded bytes and no links. */
 async function readVerificationLines<T>(directory:string,name:string,maxRows:number,
@@ -133,12 +134,14 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
  if(!bytes.length||bytes.length>MAX_BYTES)throw new Error('Sidecar archive exceeds its limit');
  const text=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes),value:unknown=JSON.parse(text);
  if(!object(value))throw new Error('Invalid sidecar archive');
- const hasCausal=value.schemaVersion===4||(value.schemaVersion===5||value.schemaVersion===6)&&Object.hasOwn(value,'causal');
+ const modern=Number(value.schemaVersion)>=5;
+ const activityVersion=value.schemaVersion===6||value.schemaVersion===7;
+ const hasCausal=value.schemaVersion===4||modern&&Object.hasOwn(value,'causal');
  exact(value,['schemaVersion','kind','history','verification','memory','omitted',...(hasCausal?['causal']:[]),
-  ...(value.schemaVersion===5||value.schemaVersion===6?['tasks']:[]),...(value.schemaVersion===6?['terminals','debug']:[])]);
- if((value.schemaVersion!==2&&value.schemaVersion!==3&&value.schemaVersion!==4&&value.schemaVersion!==5&&value.schemaVersion!==6)||value.kind!=='parallax-history-sidecars'||JSON.stringify(value)!==text||!object(value.omitted))
+  ...(modern?['tasks']:[]),...(activityVersion?['terminals','debug']:[]),...(value.schemaVersion===7?['genericAgentReports']:[])]);
+ if((value.schemaVersion!==2&&value.schemaVersion!==3&&value.schemaVersion!==4&&value.schemaVersion!==5&&value.schemaVersion!==6&&value.schemaVersion!==7)||value.kind!=='parallax-history-sidecars'||JSON.stringify(value)!==text||!object(value.omitted))
   throw new Error('Unsupported sidecar archive');
- exact(value.omitted,['verification','memory',...(hasCausal?['causal']:[])]);
+ exact(value.omitted,['verification','memory',...(hasCausal?['causal']:[]),...(value.schemaVersion===7?['genericAgentReports']:[])]);
  for(const n of Object.values(value.omitted))if(!Number.isSafeInteger(n)||Number(n)<0||Number(n)>10000)throw new Error('Invalid omission count');
  const historyBytes=Buffer.from(JSON.stringify(value.history),'utf8');
  const history=inspectHistoryArchive(historyBytes,policy,workspaceId);
@@ -159,7 +162,7 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
  const runs=new Map<string,ReturnType<typeof summarizeVerificationEntries>[number]>();
  if(value.verification!==null){
   if(!object(value.verification))throw new Error('Invalid verification sidecar');
-  exact(value.verification,value.schemaVersion===3||(value.schemaVersion===4||value.schemaVersion===5||value.schemaVersion===6)&&Object.hasOwn(value.verification,'evidence')?['entries','links','evidence']:['entries','links']);
+  exact(value.verification,value.schemaVersion===3||(Number(value.schemaVersion)>=4)&&Object.hasOwn(value.verification,'evidence')?['entries','links','evidence']:['entries','links']);
   const {entries,links,evidence}=value.verification;
   if(!Array.isArray(entries)||entries.length>5000||!Array.isArray(links)||links.length>10000||
    Buffer.byteLength(JSON.stringify(value.verification),'utf8')>MAX_VERIFICATION)throw new Error('Verification sidecar exceeds its limit');
@@ -176,7 +179,7 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
    seen.add(key);linked.add(link.runId);
   }
   for(const run of runs.values())if(!run.sessionId&&!linked.has(run.runId))throw new Error('Verification has no archived history link');
-  if(value.schemaVersion===3||(value.schemaVersion===4||value.schemaVersion===5||value.schemaVersion===6)&&evidence!==undefined){
+  if(value.schemaVersion===3||Number(value.schemaVersion)>=4&&evidence!==undefined){
    if(!Array.isArray(evidence)||evidence.length>2500)throw new Error('Invalid archived verification evidence');
    const completed=new Set((entries as VerificationEntry[]).filter(e=>e.kind==='completed').map(e=>e.runId)),seenEvidence=new Set<string>();
    for(const item of evidence){validateVerificationEvidence(item);if(item.workspaceId!==workspaceId||!completed.has(item.runId)||seenEvidence.has(item.runId))throw new Error('Unlinked archived verification evidence');seenEvidence.add(item.runId);}
@@ -194,12 +197,12 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
    const report=validateStoredCausalResult(item,workspaceId,item.id);
    if(seen.has(report.id)||!causalLinked(report,runs,links,sessions,history.archive.contents,policy,budget))throw new Error('Duplicate or unlinked private causal report');
    seen.add(report.id);
-   if(visibleMemoryCausalReport(report,policy.patterns,policy.rootPrefixes))causalIds.add(report.id);
+   if(visibleMemoryCausalReport(report,policy.patterns,policy.rootPrefixes,policy.singleRoot===true))causalIds.add(report.id);
   }
  }
  const taskLinks=new Map<string,string>();
- if(value.schemaVersion===5||value.schemaVersion===6){
-  if(value.memory===null||!Array.isArray(value.tasks)||value.tasks.length>1000||Buffer.byteLength(JSON.stringify(value.tasks),'utf8')>4*1024*1024)
+ if(modern){
+  if(value.memory===null&&(value.schemaVersion!==7||!Array.isArray(value.tasks)||value.tasks.length>0)||!Array.isArray(value.tasks)||value.tasks.length>1000||Buffer.byteLength(JSON.stringify(value.tasks),'utf8')>4*1024*1024)
    throw new Error('Invalid archived task sidecar');
   for(const entry of value.tasks){validateTaskActivityEntry(entry);if(entry.workspaceId!==workspaceId||
    entry.kind==='started'&&(!entry.sessionId||!sessions.has(entry.sessionId)))throw new Error('Unlinked archived task');}
@@ -209,7 +212,7 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
   }
  }
  let activity:ReturnType<typeof archiveActivityIndex>|undefined;
- if(value.schemaVersion===6){
+ if(activityVersion){
   if(!Array.isArray(value.terminals)||!Array.isArray(value.debug)||value.terminals.length>1000||value.debug.length>1000||
    Buffer.byteLength(JSON.stringify(value.terminals),'utf8')>4*1024*1024||Buffer.byteLength(JSON.stringify(value.debug),'utf8')>4*1024*1024)
    throw new Error('Invalid archived activity sidecar');
@@ -243,13 +246,24 @@ export function inspectHistorySidecarArchive(bytes:Buffer,policy:Policy,workspac
  if(activity&&(referencedTerminals.size!==activity.terminalRuns.size||referencedDebug.size!==activity.debugLinks.size||
   (value.terminals as unknown[]).length!==referencedTerminals.size*2||(value.debug as unknown[]).length!==referencedDebug.size))
   throw new Error('Unreferenced or incomplete archived activity');
+ if(value.schemaVersion===7){
+  if(!Array.isArray(value.genericAgentReports)||value.genericAgentReports.length>2000)throw new Error('Invalid generic report sidecar');
+  const seen=new Set<string>();
+  for(const report of value.genericAgentReports){
+   validateGenericAgentReport(report,workspaceId);
+   if(Buffer.byteLength(JSON.stringify(report),'utf8')>1024||seen.has(report.observationId)||
+    !genericReportMatchesArchive(report,sessions))throw new Error('Duplicate or unlinked generic report');
+   seen.add(report.observationId);
+  }
+ }
  const envelope=value as unknown as Envelope;
- return {envelope,historyBytes,summary:{schemaVersion:value.schemaVersion as 2|3|4|5|6,digest:digest(bytes),history:history.summary,
+ return {envelope,historyBytes,summary:{schemaVersion:value.schemaVersion as 2|3|4|5|6|7,digest:digest(bytes),history:history.summary,
   limitations:envelope.verification?[RECOVERY_LINK_LIMITATION]:[],
   verification:envelope.verification?{runs:[...runs.values()].map(r=>({runId:r.runId,profileId:r.profileId,result:r.result,status:r.status})),
    entries:envelope.verification.entries,links:envelope.verification.links,...(envelope.verification.evidence?{evidence:envelope.verification.evidence}:{})}:null,
   memory:envelope.memory,...(envelope.causal?{causal:envelope.causal}:{}),...(envelope.tasks?{tasks:envelope.tasks}:{}),
-  ...(envelope.terminals?{terminals:envelope.terminals}:{}),...(envelope.debug?{debug:envelope.debug}:{}),omitted:envelope.omitted}};
+  ...(envelope.terminals?{terminals:envelope.terminals}:{}),...(envelope.debug?{debug:envelope.debug}:{}),
+  ...(envelope.genericAgentReports?{genericAgentReports:envelope.genericAgentReports}:{}),omitted:envelope.omitted}};
 }
 
 /** Optional sidecars are limited to evidence linked to the selected complete history. */
@@ -259,7 +273,8 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
   selection.causal!==undefined&&typeof selection.causal!=='boolean'||selection.causal&&!selection.verification||
   selection.taskEvidence!==undefined&&typeof selection.taskEvidence!=='boolean'||selection.taskEvidence&&!selection.memory||
   selection.activityEvidence!==undefined&&typeof selection.activityEvidence!=='boolean'||selection.activityEvidence&&!selection.memory||
-  Object.keys(selection).some(k=>!['verification','memory','verificationEvidence','causal','taskEvidence','activityEvidence'].includes(k))||!selection.verification&&!selection.memory)
+  selection.genericAgentReports!==undefined&&typeof selection.genericAgentReports!=='boolean'||
+  Object.keys(selection).some(k=>!['verification','memory','verificationEvidence','causal','taskEvidence','activityEvidence','genericAgentReports'].includes(k))||!selection.verification&&!selection.memory&&!selection.genericAgentReports)
   throw new Error('Select at least one sidecar');
  const check=()=>{if(cancelled())throw new Error('Sidecar archive cancelled');};
  const base=await prepareHistoryArchive(config,cancelled,heldWriter,readOnlyPreview);check();
@@ -277,7 +292,19 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
  };
  let verification:VerificationSidecar|null=null,memory:DevelopmentMemoryNote[]|null=null,causal:StoredCausalResult[]|undefined,tasks:TaskActivityEntry[]|undefined;
  let terminals:TerminalActivityEntry[]|undefined,debug:DebugObservation[]|undefined;
- const omitted:{verification:number;memory:number;causal?:number}={verification:0,memory:0};
+ const omitted:{verification:number;memory:number;causal?:number;genericAgentReports?:number}={verification:0,memory:0};
+ let genericAgentReports:GenericAgentReport[]|undefined;
+ if(selection.genericAgentReports){
+  const reports=await new GenericAgentReportStore(config.directory,config.workspaceId).entries();
+  const seen=new Set<string>();genericAgentReports=[];omitted.genericAgentReports=0;
+  for(const report of reports){
+   check();
+   if(seen.has(report.observationId))throw new Error('Duplicate generic report');
+   seen.add(report.observationId);
+   if(genericReportMatchesArchive(report,sessions))genericAgentReports.push(report);
+   else omitted.genericAgentReports++;
+  }
+ }
  if(selection.verification){
   const dir=path.join(config.directory,'verification');
   let entries:VerificationEntry[]=[],links:VerificationHistoryLink[]=[];
@@ -345,7 +372,7 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
  if(selection.memory){
   const listed=await new DevelopmentMemoryStore(config.directory,config.workspaceId).list();
   const runIds=new Set(verification?.entries.filter(e=>e.kind==='started').map(e=>e.runId)??[]);
-  const causalIds=new Set(causal?.filter(report=>visibleMemoryCausalReport(report,config.patterns,config.rootPrefixes)).map(report=>report.id)??[]);
+  const causalIds=new Set(causal?.filter(report=>visibleMemoryCausalReport(report,config.patterns,config.rootPrefixes,config.singleRoot===true)).map(report=>report.id)??[]);
   memory=[];
   for(const note of listed.notes){
    check();
@@ -371,9 +398,11 @@ export async function prepareHistorySidecarArchive(config:InspectionConfig,selec
   terminals=terminals.filter(row=>used.has(row.runId));debug=debug.filter(row=>observed.has(row.observationId));
  }
  check();
- const envelope:Envelope={schemaVersion:selection.activityEvidence?6:selection.taskEvidence?5:selection.causal?4:selection.verificationEvidence?3:2,kind:'parallax-history-sidecars',
+ const envelope:Envelope={schemaVersion:selection.genericAgentReports?7:selection.activityEvidence?6:selection.taskEvidence?5:selection.causal?4:selection.verificationEvidence?3:2,kind:'parallax-history-sidecars',
   history:JSON.parse(base.bytes.toString('utf8')),verification,memory,...(causal?{causal}:{}),
-  ...(tasks||selection.activityEvidence?{tasks:tasks??[]}:{}),...(terminals?{terminals}:{}),...(debug?{debug}:{}),omitted};
+  ...(tasks||selection.activityEvidence||selection.genericAgentReports?{tasks:tasks??[]}:{}),
+  ...(terminals||selection.genericAgentReports?{terminals:terminals??[]}:{}),...(debug||selection.genericAgentReports?{debug:debug??[]}:{}),
+  ...(genericAgentReports?{genericAgentReports}:{}),omitted};
  const bytes=Buffer.from(JSON.stringify(envelope),'utf8');
  return {bytes,summary:inspectHistorySidecarArchive(bytes,config,config.workspaceId).summary};
 }
@@ -414,7 +443,7 @@ export async function importHistorySidecarArchive(bytes:Buffer,policy:Policy,wor
     await handle.writeFile(data);await handle.sync();
    }finally{await handle.close();}
   };
-  const {verification,memory,causal,tasks,terminals,debug}=inspected.envelope;
+  const {verification,memory,causal,tasks,terminals,debug,genericAgentReports}=inspected.envelope;
   if(verification){
    await check(root);const dir=path.join(root,'verification');await fs.mkdir(dir,{mode:0o700});await check(dir);
    const lines=(values:readonly unknown[])=>Buffer.from(values.map(v=>JSON.stringify(v)+'\n').join(''),'utf8');
@@ -441,6 +470,13 @@ export async function importHistorySidecarArchive(bytes:Buffer,policy:Policy,wor
    const ordered=(reports:readonly StoredCausalResult[])=>[...reports].sort((a,b)=>a.id.localeCompare(b.id));
    if(listed.unavailable||JSON.stringify(ordered(listed.reports))!==JSON.stringify(ordered(causal)))
     throw new Error('Staged causal validation failed');
+  }
+  if(genericAgentReports?.length){
+   await check(root);const dir=path.join(root,'generic-agent-reports-v1');await fs.mkdir(dir,{mode:0o700});await check(dir);
+   for(let i=0;i<genericAgentReports.length;i++)await write(dir,String(i)+'.json',Buffer.from(JSON.stringify(genericAgentReports[i]),'utf8'));
+   const staged=await new GenericAgentReportStore(root,workspaceId).entries();
+   const ordered=(reports:readonly GenericAgentReport[])=>[...reports].sort((a,b)=>a.observationId.localeCompare(b.observationId));
+   if(JSON.stringify(ordered(staged))!==JSON.stringify(ordered(genericAgentReports)))throw new Error('Staged generic report validation failed');
   }
   const stageTasks=!!tasks&&(tasks.length>0||inspected.envelope.schemaVersion===5);
   if(stageTasks||terminals?.length||debug?.length){

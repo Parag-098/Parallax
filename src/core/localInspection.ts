@@ -23,7 +23,7 @@ const defaults=['**/node_modules/**','**/.git/**','**/dist/**','**/build/**','**
   '**/.env','**/.env.*','**/.npmrc','**/*.pem','**/*.key','**/id_rsa','**/id_ed25519','**/secrets/**'];
 const idPattern=/^[\w-]{1,128}$/;
 export type InspectionOperation='storage-audit'|'sessions'|'events'|'search'|'verification'|'working-states'|'preview'|'historical-content'|'memory'|'knowledge'|'investigations'|'experiments'|'session-summary'|'recovery-preview'|'compare-states'|'checkpoints'|'storage'|'diagnostics';
-export interface InspectionConfig { directory:string; workspaceId:string; patterns:string[]; rootPrefixes:string[]; }
+export interface InspectionConfig { directory:string; workspaceId:string; patterns:string[]; rootPrefixes:string[]; /** Trusted caller has verified exactly one workspace root. */ singleRoot?:boolean; }
 export interface InspectionResponse { schemaVersion:1; operation:InspectionOperation; data:unknown; }
 export interface SelectedVersion { sessionId:string; sequence:number; path:string; }
 export interface SelectedContent extends SelectedVersion { contentHash:string; text:string; }
@@ -94,7 +94,7 @@ export class LocalInspection {
     this.store=new HistoryStore(config.directory,config.workspaceId,true);
     const visible=createHistoricalPathVisibility(config.patterns,config.rootPrefixes);
     // A root-shaped path without a configured root is ambiguous; omit it.
-    this.visible=file=>(config.rootPrefixes.length>0||!/^@[a-f0-9]{12}\//i.test(file))&&visible(file);
+    this.visible=file=>(config.rootPrefixes.length>0||config.singleRoot===true||!/^@[a-f0-9]{12}\//i.test(file))&&visible(file);
   }
   get workspaceId():string{return this.config.workspaceId;}
   dispose():void{this.reader.dispose();this.recoveryPlanner.dispose();}
@@ -131,7 +131,7 @@ export class LocalInspection {
       if(!await this.store.getSession(version.sessionId))throw new Error('Session is unavailable');
       await regularFile(path.join(this.config.directory,`events-${version.sessionId}.jsonl`),32*1024*1024);
       const text=await this.reader.read(this.store,version.sessionId,version.sequence,version.path,maxContentBytes,isCancelled,
-        {patterns:this.config.patterns,rootPrefixes:this.config.rootPrefixes});
+        {patterns:this.config.patterns,rootPrefixes:this.config.rootPrefixes,singleRoot:this.config.singleRoot});
       if(text===undefined||Buffer.byteLength(text,'utf8')>maxContentBytes||containsLikelySecret(text))throw new Error('Historical content is unavailable or excluded');
       total+=Buffer.byteLength(text,'utf8');if(total>16*1024*1024)throw new Error('Selected content exceeds the total limit');
       result.push({...version,contentHash:hashContent(text),text});

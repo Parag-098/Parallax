@@ -34,6 +34,8 @@ The locator compares complete linked passing endpoints across up to 64 local wor
 
 Recovery uses the existing grouped preview, confirmation, pre-state capture and journal. Before reading historical content, it checks the original bounded event prefix and baseline, verifies the endpoint fingerprint, and rejects visible files whose rename lineage crossed an excluded path. The lineage check requires at most 5,000 events and files. The recovery preview also bounds subsequent events to 5,000. Unrecorded and excluded files remain untouched. Multi-root recovery requires trusted local roots and active recording. Paths are resolved to their current root by the recorded namespace and revalidated before writes.
 
+Excluded names appear in the preview only when authenticated by the full recorded fingerprint. Names with control or formatting characters, likely credentials, or excessive length are withheld. The displayed names have an 8 KiB UTF-8 budget and a 500-name limit. The preview reports the number withheld without exposing their names or reading their content.
+
 The focused locator tests cover root identity, mismatched links and namespace boundaries, and excluded rename origins. Interactive multi-root Extension Host recovery and platform-specific filesystem behavior remain unverified.
 
 - **Status:** Partial.

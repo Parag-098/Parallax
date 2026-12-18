@@ -20,7 +20,7 @@ const BATCH_SIZE=512;
 
 export interface HistoricalContentSearchResult { sessionId:string; sequence:number; timestamp:number; path:string; contentHash:string; snippet:string; }
 export interface HistoricalContentSearchProgress { scannedSequenceSlots:number; scannedEvents:number; blobsRead:number; bytesRead:number; }
-export interface HistoricalContentSearchOptions { excludePatterns?:string[]; multiRootPrefixes?:string[]; maxSequenceSlots?:number; maxBlobs?:number; maxBlobBytes?:number; maxTotalBytes?:number; maxResults?:number; batchSize?:number; isCancelled?:()=>boolean; onProgress?:(state:HistoricalContentSearchProgress)=>void; }
+export interface HistoricalContentSearchOptions { excludePatterns?:string[]; multiRootPrefixes?:string[]; singleRoot?:boolean; maxSequenceSlots?:number; maxBlobs?:number; maxBlobBytes?:number; maxTotalBytes?:number; maxResults?:number; batchSize?:number; isCancelled?:()=>boolean; onProgress?:(state:HistoricalContentSearchProgress)=>void; }
 export type HistoricalContentLimit='catalog'|'sessions'|'sequence-slots'|'unique-blobs'|'blob-bytes'|'total-bytes'|'results'|'baseline'|'provenance';
 export interface HistoricalContentSearchPage { results:HistoricalContentSearchResult[]; scannedSequenceSlots:number; scannedEvents:number; blobsRead:number; bytesRead:number; skippedBlobs:number; truncated:boolean; limitReached:HistoricalContentLimit[]; }
 
@@ -28,9 +28,17 @@ interface BlobMatch { matches:boolean; snippet?:string; skipped?:boolean; }
 
 function bounded(value:number|undefined,fallback:number,minimum:number,maximum:number):number{return value===undefined?fallback:Number.isSafeInteger(value)?Math.max(minimum,Math.min(maximum,value)):fallback;}
 function checkCancelled(options:HistoricalContentSearchOptions):void{if(options.isCancelled?.())throw new HistorySearchCancelledError();}
-function searchPathVisibility(patterns:string[],prefixes:string[]):(name:string)=>boolean{
+function searchRootPrefixes(input:readonly string[]|undefined):string[]{
+ if(input===undefined)return [];
+ if(!Array.isArray(input)||input.length>64||input.some(value=>typeof value!=='string'||!/^[0-9a-f]{12}$/i.test(value)))
+  throw new Error('Invalid historical search root prefixes');
+ const prefixes=input.map(value=>value.toLowerCase());
+ if(new Set(prefixes).size!==prefixes.length)throw new Error('Invalid historical search root prefixes');
+ return prefixes;
+}
+function searchPathVisibility(patterns:string[],prefixes:string[],singleRoot=false):(name:string)=>boolean{
  const windows=createHistoricalPathVisibility(patterns,prefixes,'win32'),mac=createHistoricalPathVisibility(patterns,prefixes,'darwin');
- return name=>(prefixes.length>0||!/^@[a-f0-9]{12}\//i.test(name))&&windows(name)&&mac(name);
+ return name=>windows(name)&&mac(name)&&(prefixes.length>0||singleRoot||!/^@[a-f0-9]{12}\//i.test(name));
 }
 function validSession(value:Session,workspaceId:string):boolean{return !!value&&typeof value.id==='string'&&/^[\w-]+$/.test(value.id)&&value.workspaceId===workspaceId&&Number.isFinite(value.startedAt)&&value.startedAt>=0;}
 function compare(left:HistoricalContentSearchResult,right:HistoricalContentSearchResult):number{return right.timestamp-left.timestamp||(left.sessionId<right.sessionId?-1:left.sessionId>right.sessionId?1:0)||right.sequence-left.sequence||(left.path<right.path?-1:left.path>right.path?1:0);}
@@ -85,8 +93,8 @@ export async function searchHistoricalContent(store:HistoryStore,input:string,op
  const query=parseHistorySearchQuery(input),terms=query.clauses.filter(clause=>clause.field==='text').map(clause=>clause.value),clauses=query.clauses;
  if(!terms.length)throw new Error('Enter at least one text term to search historical content');
  if(clauses.some(clause=>clause.field==='checkpoint'))throw new Error('Checkpoint filters are not supported for historical content search');
- const prefixes=(options.multiRootPrefixes??[]).filter(value=>/^[0-9a-f]{12}$/i.test(value)).map(value=>value.toLowerCase()),slotLimit=bounded(options.maxSequenceSlots,HISTORICAL_CONTENT_SEQUENCE_LIMIT,1,HISTORICAL_CONTENT_SEQUENCE_LIMIT),blobLimit=bounded(options.maxBlobs,HISTORICAL_CONTENT_BLOB_LIMIT,1,HISTORICAL_CONTENT_BLOB_LIMIT),perBlobLimit=bounded(options.maxBlobBytes,HISTORICAL_CONTENT_PER_BLOB_BYTES,1,HISTORICAL_CONTENT_PER_BLOB_BYTES),totalByteLimit=bounded(options.maxTotalBytes,HISTORICAL_CONTENT_TOTAL_BYTES,1,HISTORICAL_CONTENT_TOTAL_BYTES),resultLimit=bounded(options.maxResults,HISTORICAL_CONTENT_RESULT_LIMIT,1,HISTORICAL_CONTENT_RESULT_LIMIT),batchSize=bounded(options.batchSize,BATCH_SIZE,1,1000);
- const isVisible=searchPathVisibility(options.excludePatterns??[],prefixes);
+ const prefixes=searchRootPrefixes(options.multiRootPrefixes),slotLimit=bounded(options.maxSequenceSlots,HISTORICAL_CONTENT_SEQUENCE_LIMIT,1,HISTORICAL_CONTENT_SEQUENCE_LIMIT),blobLimit=bounded(options.maxBlobs,HISTORICAL_CONTENT_BLOB_LIMIT,1,HISTORICAL_CONTENT_BLOB_LIMIT),perBlobLimit=bounded(options.maxBlobBytes,HISTORICAL_CONTENT_PER_BLOB_BYTES,1,HISTORICAL_CONTENT_PER_BLOB_BYTES),totalByteLimit=bounded(options.maxTotalBytes,HISTORICAL_CONTENT_TOTAL_BYTES,1,HISTORICAL_CONTENT_TOTAL_BYTES),resultLimit=bounded(options.maxResults,HISTORICAL_CONTENT_RESULT_LIMIT,1,HISTORICAL_CONTENT_RESULT_LIMIT),batchSize=bounded(options.batchSize,BATCH_SIZE,1,1000);
+ const isVisible=searchPathVisibility(options.excludePatterns??[],prefixes,options.singleRoot===true);
  checkCancelled(options);const sessionCatalog=await collectCatalogPages((limit,cursor,cancel)=>store.sessionsPage(limit,cursor,cancel),3000,options.isCancelled);checkCancelled(options);
  let allSessions=sessionCatalog.items.filter(value=>validSession(value,store.workspaceId)),catalogComplete=sessionCatalog.complete&&!sessionCatalog.hasMore;
  if(!catalogComplete){const discovered=await discoverAdditionalSessions(store,allSessions,clauses,options);allSessions=discovered.sessions;catalogComplete=discovered.complete;}
@@ -202,14 +210,14 @@ export async function searchHistoricalContentPage(store:HistoryStore,input:strin
  cursor?:ContentSearchCursor):Promise<ResumableContentPage>{
  const query=parseHistorySearchQuery(input),terms=query.clauses.filter(c=>c.field==='text').map(c=>c.value),clauses=query.clauses;
  if(!terms.length||clauses.some(c=>c.field==='checkpoint'))throw new Error('Invalid historical content query');
- const prefixes=(options.multiRootPrefixes??[]).filter(v=>/^[0-9a-f]{12}$/i.test(v)).map(v=>v.toLowerCase());
- const patterns=options.excludePatterns??[],visible=searchPathVisibility(patterns,prefixes),scope=options.scope;
+ const prefixes=searchRootPrefixes(options.multiRootPrefixes);
+ const patterns=options.excludePatterns??[],visible=searchPathVisibility(patterns,prefixes,options.singleRoot===true),scope=options.scope;
  if(scope){
   if(typeof scope.sessionId!=='string'||!/^[\w-]{1,128}$/.test(scope.sessionId))throw new Error('Invalid content search session');
   assertSafeRestorePath(scope.path);
   if(!visible(scope.path))throw new Error('Content search path is excluded or unavailable');
  }
- const fingerprint=createHash('sha256').update(JSON.stringify([input,patterns,prefixes,scope?.sessionId,scope?.path])).digest('hex');
+ const fingerprint=createHash('sha256').update(JSON.stringify([input,patterns,prefixes,options.singleRoot===true,scope?.sessionId,scope?.path])).digest('hex');
  const previous=cursor?contentCursors.get(cursor):undefined;
  if(cursor&&(!previous||previous.store!==store||previous.fingerprint!==fingerprint))throw new Error('Content search continuation is no longer valid');
  const state:ContentTraversal=previous?{...previous,queue:[...previous.queue],active:previous.active?{...previous.active,
