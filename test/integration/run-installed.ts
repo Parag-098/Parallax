@@ -1,3 +1,4 @@
+import { createOwnedTempDirectory, cleanupOwnedTempDirectories, finishOwnedTempCleanup } from './ownedTempCleanup';
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
@@ -8,7 +9,9 @@ import { assertShutdownCapture } from './shutdownProbe';
 async function main():Promise<void>{
  const extension=process.env.PARALLAX_INSTALLED_EXTENSION,profile=process.env.PARALLAX_INSTALL_PROFILE,code=process.env.VSCODE_EXECUTABLE;
  if(!extension||!profile)throw new Error('Set PARALLAX_INSTALLED_EXTENSION and PARALLAX_INSTALL_PROFILE to run the installed-VSIX host probe.');
- const fixture=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-installed-vsix-')),previewWorkspace=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-installed-preview-')),previewUserData=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-installed-preview-user-'));
+ const fixtureTemp=await createOwnedTempDirectory(path.join(os.tmpdir(),'parallax-installed-vsix-')),previewTemp=await createOwnedTempDirectory(path.join(os.tmpdir(),'parallax-causal-installed-preview-')),userTemp=await createOwnedTempDirectory(path.join(os.tmpdir(),'parallax-installed-preview-user-'));
+ const fixture=fixtureTemp.root,previewWorkspace=previewTemp.root,previewUserData=userTemp.root;
+  let primaryFailure: { error: unknown } | undefined;
  try{
   const workspaceRoot=path.resolve(__dirname,'..','..','..'),packageManifest=JSON.parse(await fs.readFile(path.join(workspaceRoot,'package.json'),'utf8')) as {publisher:unknown;name:unknown;contributes?:{configuration?:{properties?:Record<string,{default?:unknown}>}}},defaultExclusions=packageManifest.contributes?.configuration?.properties?.['parallax.excludePatterns']?.default;
   if(!Array.isArray(defaultExclusions)||!defaultExclusions.every(value=>typeof value==='string'))throw new Error('Manifest does not define valid default exclusion patterns.');
@@ -27,6 +30,6 @@ async function main():Promise<void>{
   if(status!==0)throw new Error(`Installed VSIX host probe failed with status ${status}`);
   await assertShutdownCapture(storage);
   const previewMarker={schemaVersion:1,kind:'last-known-working-state-preview',workspaceId:'c'.repeat(64),runId:'00000000-0000-4000-8000-000000000003',fingerprint:'d'.repeat(64),token:'00000000-0000-4000-8000-000000000004'};await fs.writeFile(path.join(previewWorkspace,'.parallax-lkw-preview.json'),JSON.stringify(previewMarker));await fs.writeFile(path.join(previewWorkspace,'preview-fixture.ts'),'export const previewFixture = true;\n');await fs.mkdir(path.join(previewUserData,'User'),{recursive:true});await fs.writeFile(path.join(previewUserData,'User','settings.json'),JSON.stringify({'parallax.blackBoxTaskCaptureEnabled':true}));const previewStorage=path.join(previewUserData,'User','globalStorage',extensionId);const previewStatus=await runTests({...(code?{vscodeExecutablePath:code}:{}),extensionDevelopmentPath:harnessExtension,extensionTestsPath:path.join(installedOut,'test','integration','suite','index.js'),extensionTestsEnv:{PARALLAX_EXTENSION_ID:extensionId,PARALLAX_TEST_STORAGE:previewStorage,PARALLAX_TEST_NODE_EXECUTABLE:process.execPath,PARALLAX_PACKAGE_HOST:'true',PARALLAX_TEST_HOOKS:'true',PARALLAX_PREVIEW_PROBE:'true'},launchArgs:[previewWorkspace,'--user-data-dir',previewUserData,'--extensions-dir',extensions,'--disable-workspace-trust','--disable-gpu']});if(previewStatus!==0)throw new Error(`Installed VSIX marked-preview probe failed with status ${previewStatus}`);
- }finally{await fs.rm(fixture,{recursive:true,force:true,maxRetries:10,retryDelay:250});await fs.rm(previewWorkspace,{recursive:true,force:true,maxRetries:10,retryDelay:250});await fs.rm(previewUserData,{recursive:true,force:true,maxRetries:10,retryDelay:250});}
+ }catch(error){primaryFailure={error};throw error;}finally{await finishOwnedTempCleanup(()=>cleanupOwnedTempDirectories([fixtureTemp,previewTemp,userTemp]),primaryFailure);}
 }
 void main().catch(error=>{console.error(error);process.exitCode=1;});

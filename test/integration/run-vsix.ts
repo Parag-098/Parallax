@@ -1,3 +1,4 @@
+import { createOwnedTempDirectory, cleanupOwnedTempDirectory, finishOwnedTempCleanup } from './ownedTempCleanup';
 import { spawn } from 'child_process';
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
@@ -31,13 +32,6 @@ async function regularFile(file: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 
-async function removeOwnedDirectory(root: string, owned: { dev: number; ino: number }): Promise<void> {
-  const current = await fs.lstat(root);
-  if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== owned.dev || current.ino !== owned.ino)
-    throw new Error('Acceptance temporary directory changed; refusing cleanup');
-  await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
-}
-
 /** Windows code.cmd invokes Electron as Node. Invoke that executable directly to avoid cmd quoting. */
 async function cliCommand(executable: string): Promise<{ executable: string; args: string[]; env: NodeJS.ProcessEnv }> {
   if (process.platform !== 'win32') return {
@@ -60,8 +54,8 @@ async function main(): Promise<void> {
   if (process.argv.length !== 3 || !process.argv[2]) throw new Error('Pass exactly one VSIX path');
   const input = path.resolve(process.argv[2]);
   if (path.extname(input).toLowerCase() !== '.vsix' || !await regularFile(input)) throw new Error('VSIX file is unavailable');
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'parallax-vsix-acceptance-'));
-  const owned = await fs.lstat(root);
+  const { root, identity: owned } = await createOwnedTempDirectory(path.join(os.tmpdir(), 'parallax-vsix-acceptance-'));
+  let primaryFailure: { error: unknown } | undefined;
   try {
     const profile = path.join(root, 'profile'), extensions = path.join(profile, 'extensions');
     const candidate = path.join(root, 'candidate.vsix');
@@ -118,9 +112,11 @@ async function main(): Promise<void> {
       VSCODE_EXECUTABLE: code,
     });
     console.log('Isolated installed-VSIX host acceptance passed.');
+  } catch (error) {
+    primaryFailure = { error };
+    throw error;
   } finally {
-    // Only remove the unique directory created by this process.
-    await removeOwnedDirectory(root, owned);
+    await finishOwnedTempCleanup(() => cleanupOwnedTempDirectory(root, owned), primaryFailure);
   }
 }
 
