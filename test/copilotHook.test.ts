@@ -41,8 +41,13 @@ describe('Copilot CLI session boundary hooks',()=>{
  it('generates separate command hooks with explicit event kinds',()=>{
   const snippet=JSON.parse(copilotHookSetupSnippet(root,config));
   assert.equal(snippet.version,1);assert.deepEqual(Object.keys(snippet.hooks),['sessionStart','sessionEnd']);
-  assert.ok(snippet.hooks.sessionStart[0].bash.endsWith("'started'"));
-  assert.ok(snippet.hooks.sessionEnd[0].powershell.endsWith("'ended'"));
+  assert.equal(typeof snippet.hooks.sessionStart[0].exec,'string');
+  assert.equal(snippet.hooks.sessionStart[0].args.at(-1),'started');
+  assert.equal(snippet.hooks.sessionEnd[0].exec,snippet.hooks.sessionStart[0].exec);
+  assert.equal(snippet.hooks.sessionEnd[0].args.at(-1),'ended');
+  assert.equal(snippet.hooks.sessionEnd[0].timeoutSec,5);
+  assert.equal(snippet.hooks.sessionEnd[0].bash,undefined);
+  assert.equal(snippet.hooks.sessionEnd[0].powershell,undefined);
   assert.throws(()=>copilotHookSetupSnippet(root,config+'\n'));
  });
  it('rejects invalid inputs and keeps revoked staged writes private',async()=>{
@@ -67,21 +72,10 @@ describe('Copilot CLI session boundary hooks',()=>{
  (cli?it:it.skip)('receives real local CLI boundaries in offline mode',async function(){
   this.timeout(60000);
   await promisify(execFile)('git',['init','--quiet'],{cwd:workspace});
-  const helper=path.resolve(__dirname,'../src/copilotHook.js'),hooks=path.join(root,'copilot-home','hooks');
-  const wrapper=path.join(root,'wrapper.js'),marker=path.join(root,'hook-markers.jsonl');
-  await fs.writeFile(wrapper,`const fs=require('fs'),cp=require('child_process');
-   fs.appendFileSync(${JSON.stringify(marker)},'started\\n');
-   const input=fs.readFileSync(0);let keys=[];try{keys=Object.keys(JSON.parse(input.toString('utf8')));}catch{}
-   fs.appendFileSync(${JSON.stringify(marker)},JSON.stringify(keys)+'\\n');
-   const p=cp.spawnSync(process.execPath,[${JSON.stringify(helper)},...process.argv.slice(2)],{input,encoding:'utf8'});
-   if(p.stdout)process.stdout.write(p.stdout);`);
+  const extension=path.join(root,'extension'),hooks=path.join(root,'copilot-home','hooks');
+  await fs.cp(path.resolve(__dirname,'../src'),path.join(extension,'out'),{recursive:true});
   await fs.mkdir(hooks,{recursive:true});
-  const ps=(s:string)=>"'"+s.replace(/'/g,"''")+"'";
-  const bash=(s:string)=>"'"+s.replace(/'/g,"'\\\\''")+"'";
-  const hook=(kind:string)=>({type:'command',timeoutSec:5,
-   bash:[process.execPath,wrapper,'--config',config,'--kind',kind].map(bash).join(' '),
-   powershell:'& '+[process.execPath,wrapper,'--config',config,'--kind',kind].map(ps).join(' ')});
-  await fs.writeFile(path.join(hooks,'parallax.json'),JSON.stringify({version:1,hooks:{sessionStart:[hook('started')],sessionEnd:[hook('ended')]}}));
+  await fs.writeFile(path.join(hooks,'parallax.json'),copilotHookSetupSnippet(extension,config));
   const server=http.createServer((request,response)=>{
    if(request.url?.endsWith('/models')){
     response.setHeader('Content-Type','application/json');
@@ -97,15 +91,24 @@ describe('Copilot CLI session boundary hooks',()=>{
   });
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const address=server.address();if(!address||typeof address==='string')throw new Error('Local provider unavailable');
+  const control=path.join(path.dirname(config),'agent-hook-control-v1.json');
+  const refresh=async()=>{
+   const temporary=control+'.refresh';
+   await fs.writeFile(temporary,JSON.stringify({schemaVersion:1,workspaceId,enabled:true,updatedAt:Date.now()}));
+   await fs.rename(temporary,control);
+  };
+  await refresh();
+  let refreshing=Promise.resolve();
+  const heartbeat=setInterval(()=>{refreshing=refreshing.then(refresh);},5000);
   const env:NodeJS.ProcessEnv={PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,TEMP:process.env.TEMP,TMP:process.env.TMP,
    HOME:root,USERPROFILE:root,COPILOT_HOME:path.join(root,'copilot-home'),COPILOT_OFFLINE:'true',COPILOT_AUTO_UPDATE:'false',
    COPILOT_PROVIDER_BASE_URL:'http://127.0.0.1:'+address.port+'/v1',COPILOT_PROVIDER_TYPE:'openai',COPILOT_MODEL:'offline-test',CI:'true'};
   try{await promisify(execFile)(cli!,['--trust-folder','--no-auto-update','--disable-client-telemetry','--disable-builtin-mcps','--log-level','all','-p','Reply OK'],{cwd:workspace,env,timeout:45000,maxBuffer:1024*1024});}
   catch(error){const result=error as Error & {code?:unknown};throw new Error('Offline Copilot CLI failed: '+String(result.code??result.name));}
-  finally{await new Promise<void>(resolve=>server.close(()=>resolve()));}
+  finally{clearInterval(heartbeat);await refreshing;await new Promise<void>(resolve=>server.close(()=>resolve()));}
   const rows=await new CopilotSessionBoundaryStore(storage,workspaceId).entries();
   if(!rows.length){
-   const diagnostics=await fs.readFile(marker,'utf8').catch(()=>'(no hook invocation)');
+   const diagnostics='No boundary was published';
    const logDir=path.join(root,'copilot-home','logs'),logs=await fs.readdir(logDir).catch(()=>[]);
    const lines=(await Promise.all(logs.filter(n=>n.endsWith('.log')).map(n=>fs.readFile(path.join(logDir,n),'utf8')))).join('\n')
     .split('\n').filter(line=>/hook/i.test(line)).slice(-12).map(line=>line.replaceAll(root,'<fixture>').slice(0,400));

@@ -1,5 +1,14 @@
 # Active checkpoint · 2026-12-18
 
+## Release verification · 2026-12-18
+
+Windows full suite passed with 770 passing and 22 pending. The inspected VSIX contained 227 entries and 219 matching runtime files. The initial installed-host run timed out in a test-only Codex bridge invocation under concurrent load. Its test allowance and diagnostics were improved.
+
+Clean Linux build, lint, type checking and instrumented suite passed with 771 passing and 21 pending. Core line coverage was 94.95%, function coverage 95.47%, and branch coverage 81%. The source was the preceding search revision; the subsequent Copilot setup change has focused real-CLI validation.
+
+Copilot CLI 1.0.105 delivered start and end boundaries using the generated direct-executable hooks in an offline loopback fixture. Five focused tests, build, lint, type checking, matrix validation and independent source review passed. Refreshing the fixture's consent control models the extension's live authorization heartbeat. The updated package and installed-host checks remain to be completed.
+
+
 ## Search traversal checkpoint · 2026-12-18
 
 Commit 48ee3dd bounds metadata catalog traversal to one scan and detects concurrent catalog changes. The Windows 5,000-session fixture measured 1.95 seconds for an older-session query, compared with 9.58 seconds before the change. Hosted validation is tracked in [run 50220325756](https://github.com/Parag-098/Parallax/actions/runs/50220325756).

@@ -6,7 +6,7 @@
 | WSL2 | Clean Node 22 install, build, lint and type checking passed. Full suite passed 644 with 13 pending. |
 | Installed host | Windows VS Code 1.150 installed the preceding pytest candidate and passed activation and feature checks. Earlier Linux 1.108 and Windows 1.85 checks are historical. |
 | Native UI | Five installed VS Code states reported zero axe violations. Manual screen-reader, contrast and accessible-name review remain open. |
-| Integrations | Real Claude, Codex, MCP and offline Ollama fixtures passed within their documented scopes. Copilot delivery remains unverified after an offline attempt. |
+| Integrations | Real Claude, Codex, Copilot CLI, MCP and offline Ollama fixtures passed within their documented scopes. |
 | Security | Audit reported zero vulnerabilities. The VSIX scan had no matches. Three synthetic test markers were detected in source. |
 | Package | Current causal archive candidate contains 197 entries, 190 matching runtime files and no forbidden entries. SHA-256 is recorded in FINAL_STATUS.md. |
 | Coverage | Core-only c8 measured 95.98% lines and statements, 95.09% functions and 80.52% branches. |
