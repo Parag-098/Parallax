@@ -1,3 +1,7 @@
+# Current handover · 2026-12-18
+
+Code revision `bbe8f85` passed [hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50238111748), local Windows validation and exact installed-VSIX acceptance. Clean WSL validation of the preceding runtime revision passed. The candidate and remaining acceptance gates are recorded in [FINAL_STATUS.md](FINAL_STATUS.md).
+
 # Integrated handover · 2026-12-18
 
 Runtime revision `f9ead9170f10903b2640370bb1a42bcd7f750e5f` passed local Windows and clean Linux suites, [hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50232635514), and the local Windows installed-VSIX check. The final evidence and open acceptance gates are recorded in [FINAL_STATUS.md](FINAL_STATUS.md).

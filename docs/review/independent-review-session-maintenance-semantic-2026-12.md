@@ -11,3 +11,7 @@ Independent read-only reviews covered guarded closed-session deletion and recove
 - The semantic review checked each consumer against its own recorded TypeScript configuration. A follow-up review approved the corrected project discovery and declaration-file resolution. Tests cover unrelated configurations, excluded consumers and unsupported cross-project references.
 
 The reviewers reported no unresolved critical or high findings within these scopes. The reviews do not establish universal attribution, unrestricted sidecar deletion, package-based TypeScript resolution, or security of arbitrary test programs.
+
+## Verification-aware follow-up
+
+The follow-up storage review checked exact single-root replay fingerprints, full original verification backup validation, unrelated-row preservation and interrupted replacement recovery. A queued start against schema-less history was fenced against deletion. The semantic follow-up checked bounded direct cross-project imports and configured path aliases. Invalid configuration and ambiguous resolution fail closed. Focused tests and the full platform suites passed after corrections.
