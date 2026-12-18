@@ -1,6 +1,6 @@
 # Snapshot Reconstruction Resource Review — 2026-12-15
 
-- **Status:** Initial single-file allocation reduction is implemented and tested. Full streaming schema-v1 validation remains a research/implementation follow-up.
+- **Status:** Canonical single-file streaming validation is implemented and tested. Legacy fallback and full-workspace parsing remain bounded by the existing read limit.
 - **Scope:** P0 CORE-003 follow-up for latency and memory when reading large schema-v1 snapshots under accepted decision D-010.
 - **Compatibility:** The initial reduction changes only the in-memory representation used by indexed single-file reconstruction. Persisted data, fingerprints, reader limits, and observable reconstruction behavior are unchanged.
 
@@ -49,4 +49,16 @@ An opt-in VS Code host benchmark will compare direct and worker file reconstruct
 | Direct | 4,525.30 ms | 2,335.13 ms | 1,208,123,392 bytes |
 | Worker | 11,369.41 ms | 180.82 ms | 1,238,589,440 bytes |
 
-These are single runs. The process high water mark includes host startup and all threads; the heartbeat includes scheduling and machine load. The worker improved responsiveness in this run and did not reduce peak process memory. Full workspace reconstruction and streaming validation remain open. The benchmark uses an external OS monitor and confirms process scope shutdown before removing its temporary files. Independent review approved the launcher after failure handling fixes.
+These are single runs preceding streaming projection. The process high water mark includes host startup and all threads; the heartbeat includes scheduling and machine load. The worker improved responsiveness in this run and did not reduce peak process memory. Full-workspace streaming remains open. The benchmark uses an external OS monitor and confirms process scope shutdown before removing its temporary files. Independent review approved the launcher after failure handling fixes.
+
+## Streaming projection measurement
+
+`npm run benchmark:snapshot-projection` used the same 256 MiB, 925,000-entry fixture in fresh Node v24.16.0 Windows processes.
+
+| Mode | Elapsed | Peak RSS |
+|---|---:|---:|
+| Full parser | 3,109.43 ms | 1,022,369,792 bytes |
+| Streaming, one pass | 2,956.98 ms | 81,907,712 bytes |
+| Streaming, rename endpoints, two passes | 6,150.18 ms | 83,107,840 bytes |
+
+Each mode ran once. Peak RSS includes process startup. The benchmark measures a warm local synthetic fixture and does not establish cold-disk or VS Code host responsiveness. Noncanonical snapshots and large metadata use the existing full parser. The streaming candidate budget counts unique file sizes, and physical reads can reach twice that budget. See [streaming projection](../features/snapshot-file-projection.md).

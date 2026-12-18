@@ -56,15 +56,25 @@ export async function reconstruct(store: HistoryStore, events: HistoryEvent[], t
 /** Indexed variant used by the extension host; event memory is bounded to the range after a snapshot. */
 export async function reconstructAt(store:HistoryStore,sessionId:string,target:number,requestedPath:string,maxContentBytes?:number,limits?:{maxSnapshotBytes:number;maxSnapshotCandidates:number;maxFiles:number;maxEvents:number}):Promise<string|undefined>{
  if(!Number.isSafeInteger(target)||target<0||requestedPath.startsWith('/')||requestedPath.includes('\\')||requestedPath.split('/').some(part=>part==='..'))throw new Error('Invalid historical reconstruction target');
- let lastError:unknown;
- for await(const snapshot of snapshotAnchors(store,sessionId,target,limits?.maxSnapshotBytes,limits?.maxFiles,limits?.maxSnapshotCandidates))try{
-  const start=snapshot?.sequence??0,events=await store.eventsBetween(sessionId,start,target,limits?.maxEvents);const newest=(await store.eventPage(sessionId,Number.MAX_SAFE_INTEGER,1))[0];
+ let lastError:unknown,selectedTail:{sequence:number;events:HistoryEvent[]}|undefined;
+ const select=async(sequence:number):Promise<ReadonlySet<string>>=>{
+  const events=await store.eventsBetween(sessionId,sequence,target,limits?.maxEvents);selectedTail={sequence,events};
+  const paths=new Set([requestedPath]);
+  // A rename may move an existing destination or source into the requested path.
+  // Retain every rename endpoint so replay preserves the full-manifest semantics.
+  for(const event of events)if(event.kind==='rename'){if(event.path)paths.add(event.path);if(event.oldPath)paths.add(event.oldPath);}
+  return paths;
+ };
+ async function* anchors(){
+  yield* store.projectedSnapshotCandidates(sessionId,target,requestedPath,select,limits?.maxSnapshotBytes,limits?.maxSnapshotCandidates,limits?.maxFiles);
+  yield undefined;
+ }
+ for await(const snapshot of anchors())try{
+  const start=snapshot?.sequence??0,events=snapshot&&selectedTail?.sequence===start?selectedTail.events:await store.eventsBetween(sessionId,start,target,limits?.maxEvents);const newest=(await store.eventPage(sessionId,Number.MAX_SAFE_INTEGER,1))[0];
   if(newest&&(newest.workspaceId!==store.workspaceId||newest.sessionId!==sessionId))throw new Error('Historical event belongs to another workspace or session');if(!newest&&target>start)throw new Error(`History through sequence ${target} is unavailable`);
   if(target>Math.max(start,newest?.sequence??0))throw new Error(`History through sequence ${target} is unavailable`);
-  // The parsed snapshot is already an ephemeral, validated record. Reuse its
-  // file map for this single-path reconstruction instead of allocating a
-  // second Map containing every manifest entry.
-  const state=snapshot?.files??Object.create(null) as Record<string,string>;
+  // The projection has already validated the full snapshot fingerprint.
+  const state=Object.fromEntries(snapshot?.files??[]) as Record<string,string>;
   for(const file in state)if(Object.prototype.hasOwnProperty.call(state,file)){const hash=state[file]!;if(file.startsWith('/')||file.includes('\\')||file.split('/').some(p=>p==='..')||!/^[a-f0-9]{64}$/.test(hash))throw new Error('Unsafe path or content reference in snapshot');}
   let expected=start+1;const first=await store.firstEvent(sessionId);if(first&&(first.workspaceId!==store.workspaceId||first.sessionId!==sessionId))throw new Error('Historical event belongs to another workspace or session');
   // Retention can remove the prefix only when a retained anchor snapshot covers it.

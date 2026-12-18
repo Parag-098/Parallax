@@ -684,6 +684,7 @@
     "benchmark:snapshot-retention": "npm run compile-tests && node --expose-gc out/test/snapshotRetention.bench.js",
     "benchmark:snapshot-read-bound": "npm run compile-tests && node --expose-gc --max-old-space-size=2048 out/test/snapshotReadBound.bench.js",
     "benchmark:snapshot-manifest-bound": "npm run compile-tests && node --expose-gc --max-old-space-size=3072 out/test/snapshotManifestBound.bench.js",
+    "benchmark:snapshot-projection": "npm run compile-tests && node out/test/snapshotProjection.bench.js",
     "benchmark:snapshot-host": "npm run build && npm run compile-tests && node out/test/integration/runSnapshotBenchmark.js",
     "benchmark:history-search": "npm run compile-tests && node --expose-gc out/test/historySearch.bench.js",
     "benchmark:historical-content-search": "npm run compile-tests && node --expose-gc out/test/historicalContentSearch.bench.js",

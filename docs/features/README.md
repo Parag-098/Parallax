@@ -25,6 +25,7 @@ Statuses below reflect the repository implementation as currently verified.
 | [Generic agent reporting](generic-agent-reporting.md) | Partial | Explicit, preview-confirmed local reports for unsupported agents. |
 | [Event capture and recording](event-capture-and-recording.md) | Partial | Capture file changes and baseline inventories; folder add/remove/switch behavior is verified in a saved multi-root Extension Development Host workspace. |
 | [Content storage and reconstruction](content-storage-and-reconstruction.md) | Partial | Hash, persist, diff, and snapshot-indexed reconstruction with explicit corruption and bounded-range handling. |
+| [Streaming snapshot projection](snapshot-file-projection.md) | Implemented | Validate canonical snapshots incrementally for indexed single-file reconstruction. |
 | [Snapshots, checkpoints, and replay](snapshots-checkpoints-and-replay.md) | Partial | Fingerprinted snapshots, retention anchors, checkpoints, and replay navigation. |
 | [Git awareness](git-awareness.md) | Partial | Public Git API commits/checkouts and generic observed HEAD transitions. |
 | [Session Explorer](session-explorer.md) | Partial | Browse local sessions and inspect a selected session. |

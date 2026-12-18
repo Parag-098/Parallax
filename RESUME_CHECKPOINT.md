@@ -283,3 +283,7 @@ The current worktree contains the integrated verification evidence, task-linked 
 Windows clean installation, build, lint, typecheck, 571 tests and automated accessibility passed. Clean WSL Node 22 validation passed 563 tests. The first packaged VSIX `continuation-20261217/parallax-chronicle-release.vsix` failed the strict installed-host dense parser timeout twice. A parser performance correction is in progress. Rebuild and revalidate after that correction, then package and test the replacement. The original VSIX and logs remain as evidence of the failure.
 
 After fixes, run clean installation, build, lint, typecheck, full tests, demos, isolated WSL validation, then package and inspect one final VSIX and exercise installed hosts. Record actual results and update the acceptance documents. Do not commit, push or publish.
+
+## Streaming snapshot projection — 2026-12-18
+
+Canonical single-file snapshot projection and rename replay are implemented. Build, lint, typecheck, focused tests, and maximum-size Windows benchmark passed. Independent review approved after corrections. Full-workspace and legacy fallback parsing still materialize manifests. See docs/research/snapshot-reconstruction-resource-review-2026-12.md.

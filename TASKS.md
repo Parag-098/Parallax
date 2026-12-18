@@ -104,3 +104,7 @@ Statuses: `DONE` means verified in this repository/session; `IN PROGRESS` means 
 ## Final acceptance groups
 
 Directive §34 criteria 1-40 map in order to: `RELEASE-001`, `UI-001`, `RELEASE-001`, `AUD-003`, `CORE-002`, `TIME-001`, `TIME-003`, `TIME-002`, `BLACKBOX-001`, `VER-002`, `VER-003`, `CAUSAL-001..003`, `REC-001..003`, `AGENT-001..002`, `RISK-001`, `EXP-001`, `TEMP-001..002`, `MEM-001`, `INTEROP-001..002`, `EXPORT-001`, `TIME-003`, `PRIV-001`, `UI-001`, `TEST-001`, `REVIEW-001`, `PERF-001`, `REC-002`, `COMPAT-001`, `DOC-002`, `RELEASE-001`, `DEMO-001`, `RELEASE-001`, `DEMO-001`, `RELEASE-001`, `SHOWCASE-001`, `RELEASE-001`, `COMPAT-001`, and `ACCEPT-001`.
+
+## Streaming snapshot projection — 2026-12-18
+
+CORE-003 now streams canonical indexed single-file snapshots, verifies the full fingerprint, and retains requested and rename paths. Legacy fallback and full-workspace parsing remain bounded by the existing read limit. The Windows 256 MiB benchmark measured 81.9 MB peak RSS in one pass and 83.1 MB in two passes, compared with 1,022.4 MB for the full parser. Independent review approved after fixes. See docs/features/snapshot-file-projection.md.

@@ -176,12 +176,12 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### CORE-003
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/reconstruct.ts](../src/core/reconstruct.ts), [src/core/historicalFileReader.ts](../src/core/historicalFileReader.ts), [src/core/historicalReconstructionWorker.ts](../src/core/historicalReconstructionWorker.ts), [src/core/store.ts](../src/core/store.ts)
+- **Source** [src/core/reconstruct.ts](../src/core/reconstruct.ts), [src/core/historicalFileReader.ts](../src/core/historicalFileReader.ts), [src/core/historicalReconstructionWorker.ts](../src/core/historicalReconstructionWorker.ts), [src/core/store.ts](../src/core/store.ts), [streaming projection](../src/core/snapshotFileProjection.ts)
 - **Entry points** Historical editor and restore preview
 - **Tests** [test/core.test.ts](../test/core.test.ts), [test/historicalFileReader.test.ts](../test/historicalFileReader.test.ts), [test/snapshotReadBound.bench.ts](../test/snapshotReadBound.bench.ts), [test/snapshotManifestBound.bench.ts](../test/snapshotManifestBound.bench.ts)
 - **Recorded evidence** Reconstruction identifies missing/corrupt content by relative file, session, sequence, and hash. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CORE-001
-- **Remaining work** Stream large manifests and measure more workloads and cold storage
+- **Remaining work** Measure other manifest shapes and cold storage. Full-workspace and legacy fallback parsing still materialize manifests.
 - **Release blocking** Yes
 
 <a id="task-core-004"></a>

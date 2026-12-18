@@ -6,6 +6,7 @@ import * as os from 'os';
 import { Checkpoint, HistoryEvent, Session, Snapshot } from './model';
 import { hashContent } from './content';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
+import { projectSnapshotFiles, SnapshotFileProjection, UnsupportedSnapshotProjection } from './snapshotFileProjection';
 
 /** Zero disables the quota. Invalid values fail closed instead of disabling it. */
 export function contentQuotaBytes(value:unknown):number{
@@ -134,12 +135,71 @@ export class HistoryStore {
    return{snapshot:value,byteLength};
   }catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;}
  }
- async *snapshotCandidates(sessionId:string,throughSequence=Number.MAX_SAFE_INTEGER,maxTotalBytes=maxSnapshotReadBytes,maxCandidates=maxSnapshotCandidates,maxFiles=Number.MAX_SAFE_INTEGER):AsyncGenerator<Snapshot>{
+ private async snapshotCandidateNames(sessionId:string,throughSequence:number,maxTotalBytes:number,maxCandidates:number,maxFiles:number):Promise<{name:string;sequence:number}[]>{
   if(!/^[\w-]{1,128}$/.test(sessionId)||!Number.isSafeInteger(throughSequence)||throughSequence<0||!Number.isSafeInteger(maxTotalBytes)||maxTotalBytes<1||maxTotalBytes>maxSnapshotReadBytes||!Number.isSafeInteger(maxCandidates)||maxCandidates<1||maxCandidates>maxSnapshotCandidates||!Number.isSafeInteger(maxFiles)||maxFiles<0)throw new Error('Invalid snapshot candidate request');
-  await this.ensure();const prefix=`snapshot-${sessionId}-`,candidates:{name:string;sequence:number}[]=[],directory=await fs.opendir(this.root);
+  await this.ensure();const prefix='snapshot-'+sessionId+'-',candidates:{name:string;sequence:number}[]=[],directory=await fs.opendir(this.root);
   try{for await(const entry of directory){if(!entry.isFile()||!entry.name.startsWith(prefix)||!entry.name.endsWith('.json'))continue;const sequenceText=entry.name.slice(prefix.length,-'.json'.length),sequence=Number(sequenceText);if(String(sequence)!==sequenceText||!Number.isSafeInteger(sequence)||sequence<0||sequence>throughSequence)continue;const candidate={name:entry.name,sequence},insert=candidates.findIndex(item=>sequence>item.sequence);if(insert<0){if(candidates.length<maxCandidates)candidates.push(candidate);}else{candidates.splice(insert,0,candidate);if(candidates.length>maxCandidates)candidates.pop();}}}finally{await directory.close().catch(()=>undefined);}
-  let bytesRead=0;
-  for(const candidate of candidates){const remaining=maxTotalBytes-bytesRead;if(remaining<=0)break;try{const value=await this.readSnapshotJson(path.join(this.root,candidate.name),remaining,size=>{bytesRead+=size;});const files=value&&typeof value==='object'&&!Array.isArray(value)?(value as {files?:unknown}).files:undefined;if(files&&typeof files==='object'&&!Array.isArray(files)&&Object.keys(files).length<=maxFiles&&this.validSnapshot(value,sessionId,throughSequence)&&value.sequence===candidate.sequence)yield value;}catch{/* Ignore corrupt accelerators; the bounded search continues with an older candidate. */}}
+  return candidates;
+ }
+ async *snapshotCandidates(sessionId:string,throughSequence=Number.MAX_SAFE_INTEGER,maxTotalBytes=maxSnapshotReadBytes,maxCandidates=maxSnapshotCandidates,maxFiles=Number.MAX_SAFE_INTEGER):AsyncGenerator<Snapshot>{
+  const candidates=await this.snapshotCandidateNames(sessionId,throughSequence,maxTotalBytes,maxCandidates,maxFiles);let bytesRead=0;
+  for(const candidate of candidates){const remaining=maxTotalBytes-bytesRead;if(remaining<=0)break;try{const value=await this.readSnapshotJson(path.join(this.root,candidate.name),remaining,size=>{bytesRead+=size;});const files=value&&typeof value==='object'&&!Array.isArray(value)?(value as {files?:unknown}).files:undefined;if(files&&typeof files==='object'&&!Array.isArray(files)&&Object.keys(files).length<=maxFiles&&this.validSnapshot(value,sessionId,throughSequence)&&value.sequence===candidate.sequence)yield value;}catch{/* Ignore corrupt accelerators; continue with an older candidate. */}}
+ }
+ /** Only the selected references are retained for canonical snapshots. */
+ async *projectedSnapshotCandidates(sessionId:string,throughSequence:number,requestedPath:string,select:(sequence:number)=>Promise<ReadonlySet<string>>,
+  maxTotalBytes=maxSnapshotReadBytes,maxCandidates=maxSnapshotCandidates,maxFiles=Number.MAX_SAFE_INTEGER):AsyncGenerator<SnapshotFileProjection>{
+  const candidates=await this.snapshotCandidateNames(sessionId,throughSequence,maxTotalBytes,maxCandidates,maxFiles);let bytesRead=0;
+  for(const candidate of candidates){
+   const remaining=maxTotalBytes-bytesRead;if(remaining<=0)break;
+   let selecting=false;
+   const selectValidated=async():Promise<ReadonlySet<string>>=>{
+    selecting=true;const wanted=await select(candidate.sequence);selecting=false;return wanted;
+   };
+   try{
+    const file=path.join(this.root,candidate.name);
+    try{
+     const before=await fs.lstat(file,{bigint:true});
+     if(!before.isFile()||before.isSymbolicLink()||before.size>BigInt(remaining))throw new Error('Snapshot is not a bounded regular file');
+     assertStableStorageIdentity(before);
+     const flags=fsConstants.O_RDONLY|(process.platform==='win32'?0:fsConstants.O_NOFOLLOW??0);
+     const handle=await fs.open(file,flags);
+     let projected:SnapshotFileProjection;
+     try{
+      const opened=await handle.stat({bigint:true});
+      if(!opened.isFile()||!sameStableStorageIdentity(before,opened)||opened.size!==before.size)throw new Error('Snapshot changed during read');
+      const size=Number(opened.size);bytesRead+=size;
+      const chunks=async function*():AsyncGenerator<Uint8Array>{
+       let offset=0;
+       while(offset<size){const buffer=Buffer.allocUnsafe(Math.min(64*1024,size-offset)),read=await handle.read(buffer,0,buffer.length,offset);
+        if(!read.bytesRead)throw new Error('Snapshot changed during read');offset+=read.bytesRead;yield buffer.subarray(0,read.bytesRead);}
+      };
+      projected=await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,new Set([requestedPath]),maxFiles);
+      // Validate the snapshot before scanning the event tail. Rename endpoints
+      // may require a second pass through the same validated file.
+      const wanted=await selectValidated();
+      if([...wanted].some(name=>name!==requestedPath))
+       projected=await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,wanted,maxFiles);
+      const after=await handle.stat({bigint:true}),located=await fs.lstat(file,{bigint:true});
+      if(!sameStableStorageIdentity(opened,after)||!sameStableStorageIdentity(opened,located)||located.isSymbolicLink()||
+       after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs)throw new Error('Snapshot changed during read');
+     }finally{await handle.close();}
+     yield projected;
+    }catch(error){
+     if(selecting)throw error;
+     if(!(error instanceof UnsupportedSnapshotProjection))throw error;
+     const value=await this.readSnapshotJson(file,remaining,()=>undefined);
+     if(!this.validSnapshot(value,sessionId,throughSequence)||value.sequence!==candidate.sequence||Object.keys(value.files).length>maxFiles)continue;
+     const wanted=await selectValidated();
+     const files=new Map<string,string>();
+     for(const name in value.files)if(Object.prototype.hasOwnProperty.call(value.files,name)&&wanted.has(name))files.set(name,value.files[name]!);
+     yield{sequence:value.sequence,files};
+    }
+   }catch(error){
+    // A failed event-tail scan cannot be repaired by retrying every older anchor.
+    if(selecting)throw error;
+    // Invalid snapshots cannot seed reconstruction.
+   }
+  }
  }
  private catalogRoot():string{return path.join(this.root,'catalog-v1');}
  private catalogStatePath():string{return path.join(this.catalogRoot(),'state.json');}
