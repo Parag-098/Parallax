@@ -10,6 +10,8 @@ import { compactStorage } from '../src/core/storageCompaction';
 import { hashContent } from '../src/core/content';
 import { VerificationStore, createVerificationState } from '../src/core/verification';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
+import { TaskActivityStore } from '../src/core/taskActivity';
+import { createMemoryTaskResolver } from '../src/core/developmentMemoryEvidence';
 
 describe('copy-only storage compaction', () => {
  const workspaceId = 'a'.repeat(64);
@@ -46,6 +48,17 @@ describe('copy-only storage compaction', () => {
   assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes.length,1);
   assert.equal(await fs.readFile(path.join(output,'verification','verification-v1.jsonl'),'utf8'),
    await fs.readFile(path.join(source,'verification','verification-v1.jsonl'),'utf8'));
+ });
+ it('retains task-linked notes and their original task records during compaction',async()=>{
+  const taskId=randomUUID(),directory=path.join(source,'black-box'),tasks=new TaskActivityStore(directory,workspaceId);
+  await tasks.append({schemaVersion:1,kind:'started',workspaceId,runId:taskId,sessionId,taskCategory:'npm',startedAt:10});
+  await tasks.append({schemaVersion:1,kind:'completed',workspaceId,runId:taskId,endedAt:20,durationMs:10,outcome:'passed',exitCode:0});
+  await new DevelopmentMemoryStore(source,workspaceId).add('Task evidence',{kind:'task',sessionId,runId:taskId},async()=>true,'task');
+  const preview=await compactStorage(config,output);await compactStorage(config,output,preview.confirmation);
+  assert.equal(await fs.readFile(path.join(output,'black-box','task-events-v1.jsonl'),'utf8'),
+   await fs.readFile(path.join(directory,'task-events-v1.jsonl'),'utf8'));
+  assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes[0]?.text,'Task evidence');
+  assert.equal(await createMemoryTaskResolver(new HistoryStore(output,workspaceId,true))({kind:'task',sessionId,runId:taskId}),true);
  });
  it('refuses unvalidated sidecar files and concurrent sidecar writers',async()=>{
   const directory=path.join(source,'verification');await fs.mkdir(directory);

@@ -214,7 +214,8 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   }
  }
  if(copySidecars&&sidecarNames.length&&(!sidecarWriter||sidecarData)){
-  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true,verificationEvidence:true},cancelled,!sidecarWriter,sidecarWriter);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true,verificationEvidence:true,
+   causal:names.includes('causal-results-v1'),taskEvidence:names.includes('black-box')},cancelled,!sidecarWriter,sidecarWriter);
   const envelope=JSON.parse(prepared.bytes.toString('utf8')) as {verification:{entries:unknown[];links:unknown[];evidence:unknown[]}|null;memory:unknown[]|null;omitted:{verification:number;memory:number}};
   inspectHistorySidecarArchive(prepared.bytes,config,config.workspaceId);
   if(envelope.omitted.verification||envelope.omitted.memory)throw new Error('Sidecar records cannot be copied without loss');

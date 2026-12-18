@@ -512,12 +512,12 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### MEM-001
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/manage.ts](../src/manage.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/developmentMemory.ts](../src/core/developmentMemory.ts), [src/core/developmentMemoryEvidence.ts](../src/core/developmentMemoryEvidence.ts), [src/core/checkpointEvidence.ts](../src/core/checkpointEvidence.ts), [src/core/developmentKnowledge.ts](../src/core/developmentKnowledge.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/core/causalResults.ts](../src/core/causalResults.ts)
+- **Source** [src/manage.ts](../src/manage.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/developmentMemory.ts](../src/core/developmentMemory.ts), [src/core/developmentMemoryEvidence.ts](../src/core/developmentMemoryEvidence.ts), [src/core/checkpointEvidence.ts](../src/core/checkpointEvidence.ts), [src/core/developmentKnowledge.ts](../src/core/developmentKnowledge.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/core/historySidecarArchive.ts](../src/core/historySidecarArchive.ts)
 - **Entry points** Development Memory, CLI and MCP
 - **Tests** [test/developmentMemory.test.ts](../test/developmentMemory.test.ts), [test/developmentKnowledge.test.ts](../test/developmentKnowledge.test.ts), [test/managedMemory.test.ts](../test/managedMemory.test.ts), [test/localInspection.test.ts](../test/localInspection.test.ts), [test/memoryTaskEvidence.test.ts](../test/memoryTaskEvidence.test.ts), [test/memoryCausalEvidence.test.ts](../test/memoryCausalEvidence.test.ts), [test/historySidecarArchive.test.ts](../test/historySidecarArchive.test.ts)
 - **Recorded evidence** Categorized notes, structured decisions, evidence-aware search, export, pruning and preview-confirmed CLI management are available. References can resolve events, files, checkpoints, verification runs, completed task observations and validated causal reports with visible path plans. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** TIME-002, VER-002
-- **Remaining work** Additional evidence types and task-linked archive portability
+- **Remaining work** Additional evidence types remain open
 - **Release blocking** Yes
 
 <a id="task-interop-001"></a>

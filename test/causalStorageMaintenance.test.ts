@@ -11,6 +11,8 @@ import { manageStorageGarbageCollection } from '../src/core/storageGarbageCollec
 import { hashContent } from '../src/core/content';
 import { deriveCausalHunks } from '../src/core/causalChangePlan';
 import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
+import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
+import { createMemoryCausalResolver } from '../src/core/developmentMemoryEvidence';
 
 describe('causal result storage maintenance',function(){
  this.timeout(120000);
@@ -95,7 +97,7 @@ describe('causal result storage maintenance',function(){
  });
  it('preserves a verified text-hunk plan through copy and collection',async()=>{
   const row=JSON.parse(await fs.readFile(reportFile,'utf8')) as {
-   schemaVersion:number;fingerprint:string;unitPlan?:unknown;result:{units:string[]}};
+   id:string;schemaVersion:number;fingerprint:string;unitPlan?:unknown;result:{units:string[]}};
   const change={id:row.result.units[0]!,path:'src/a.ts',kind:'modified' as const,
    beforeHash:hashContent('before'),afterHash:hashContent('after')};
   const units=await deriveCausalHunks(change,'before','after');
@@ -103,8 +105,11 @@ describe('causal result storage maintenance',function(){
   row.schemaVersion=2;row.unitPlan={schemaVersion:1,mode:'hunk',investigationFingerprint:row.fingerprint,
    fingerprint:hashContent(JSON.stringify([1,'hunk',row.fingerprint,units])),units};row.result.units=units.map(unit=>unit.id);
   const bytes=Buffer.from(JSON.stringify(row));await fs.writeFile(reportFile,bytes);
+  await new DevelopmentMemoryStore(source,workspaceId).add('Causal evidence',{kind:'causal',reportId:row.id},async()=>true,'experiment');
   const preview=await compactStorage(config,output);await compactStorage(config,output,preview.confirmation);
   assert.deepEqual(await fs.readFile(path.join(output,'causal-results-v1',path.basename(reportFile))),bytes);
+  assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes[0]?.text,'Causal evidence');
+  assert.equal(await createMemoryCausalResolver(new HistoryStore(output,workspaceId,true),[],[])({kind:'causal',reportId:row.id}),true);
   const q=await manageStorageGarbageCollection(config,quarantine,'quarantine');
   if(process.platform==='linux'||process.platform==='win32')await manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation);
   else await assert.rejects(manageStorageGarbageCollection(config,quarantine,'quarantine',q.confirmation),/require Linux directory handles/);

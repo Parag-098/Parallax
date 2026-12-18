@@ -11,6 +11,7 @@ import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { hashContent } from '../src/core/content';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
 import { TaskActivityStore } from '../src/core/taskActivity';
+import { createMemoryTaskResolver } from '../src/core/developmentMemoryEvidence';
 import { CausalResultStore } from '../src/core/causalResults';
 import { createFileCausalChangePlan, deriveCausalHunks } from '../src/core/causalChangePlan';
 import { buildRegressionInvestigation } from '../src/core/regressionInvestigation';
@@ -204,13 +205,57 @@ describe('opt-in history sidecar archives',()=>{
   const withoutEvidence=await prepareHistorySidecarArchive(config,{verification:true,memory:false,causal:true});
   assert.equal(withoutEvidence.summary.schemaVersion,4);assert.equal(withoutEvidence.summary.verification?.evidence,undefined);
  });
- it('omits task-linked notes because task sidecars are not selected for archives',async()=>{
+ it('exports only explicitly selected completed tasks linked to included notes',async()=>{
   const taskStore=new TaskActivityStore(path.join(source,'black-box'),workspaceId),taskId=randomUUID();
   await taskStore.append({schemaVersion:1,kind:'started',workspaceId,runId:taskId,sessionId,taskCategory:'npm',startedAt:10});
   await taskStore.append({schemaVersion:1,kind:'completed',workspaceId,runId:taskId,endedAt:20,durationMs:10,outcome:'passed',exitCode:0});
+  const unused=randomUUID(),incomplete=randomUUID();
+  await taskStore.append({schemaVersion:1,kind:'started',workspaceId,runId:unused,sessionId,taskCategory:'shell',startedAt:30});
+  await taskStore.append({schemaVersion:1,kind:'completed',workspaceId,runId:unused,endedAt:40,durationMs:10,outcome:'failed',exitCode:1});
+  await taskStore.append({schemaVersion:1,kind:'started',workspaceId,runId:incomplete,sessionId,taskCategory:'other',startedAt:50});
   await new DevelopmentMemoryStore(source,workspaceId).add('Task note',{kind:'task',sessionId,runId:taskId},async()=>true,'task');
+  await new DevelopmentMemoryStore(source,workspaceId).add('Incomplete task note',{kind:'task',sessionId,runId:incomplete},async()=>true,'task');
   const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true});
-  assert.ok(!prepared.summary.memory?.some(note=>note.text==='Task note'));assert.equal(prepared.summary.omitted.memory,2);
+  assert.ok(!prepared.summary.memory?.some(note=>note.text==='Task note'));
+  const selected=await prepareHistorySidecarArchive(config,{verification:false,memory:true,taskEvidence:true});
+  assert.equal(selected.summary.schemaVersion,5);assert.equal(selected.summary.tasks?.length,2);
+  assert.ok(selected.summary.memory?.some(note=>note.text==='Task note'));
+  assert.ok(!selected.summary.memory?.some(note=>note.text==='Incomplete task note'));
+  const tampered=JSON.parse(selected.bytes.toString()) as {tasks:{runId:string;workspaceId:string}[];memory:{evidence:{kind:string;runId?:string;sessionId?:string}}[]};
+  tampered.tasks[0]!.workspaceId='b'.repeat(64);
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/Unlinked/);
+  tampered.tasks[0]!.workspaceId=workspaceId;tampered.tasks.pop();
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/Incomplete/);
+  tampered.tasks=JSON.parse(selected.bytes.toString()).tasks as typeof tampered.tasks;tampered.tasks.push(...tampered.tasks);
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/Duplicate/);
+  tampered.tasks=JSON.parse(selected.bytes.toString()).tasks as typeof tampered.tasks;
+  tampered.memory.find(n=>n.evidence.kind==='task')!.evidence.sessionId=randomUUID();
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(tampered)),config,workspaceId),/unlinked memory/);
+  const extra=JSON.parse(selected.bytes.toString()) as {tasks:{runId:string}[]};
+  extra.tasks.push(...(await taskStore.entries()).filter(e=>e.runId===unused));
+  assert.throws(()=>inspectHistorySidecarArchive(Buffer.from(JSON.stringify(extra)),config,workspaceId),/Unreferenced/);
+  await assert.rejects(prepareHistorySidecarArchive(config,{verification:true,memory:false,taskEvidence:true}),/Select/);
+  const output=path.join(root,'task-staged'),preview=await previewHistorySidecarImport(selected.bytes,config,workspaceId,output,source);
+  await importHistorySidecarArchive(selected.bytes,config,workspaceId,output,source,preview.confirmation);
+  assert.equal((await new TaskActivityStore(path.join(output,'black-box'),workspaceId).runs())[0]?.runId,taskId);
+  assert.ok((await new DevelopmentMemoryStore(output,workspaceId).list()).notes.some(note=>note.text==='Task note'));
+  assert.equal(await createMemoryTaskResolver(new HistoryStore(output,workspaceId,true))({kind:'task',sessionId,runId:taskId}),true);
+  const policy=path.join(root,'task-policy.json');await fs.writeFile(policy,JSON.stringify({excludePatterns:[],rootPrefixes:[]}));
+  const cli=path.join(__dirname,'../src/historyArchive.js'),common=['--store',source,'--workspace',workspaceId,'--policy',policy];
+  const previewCli=JSON.parse((await exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','memory,task-evidence'])).stdout) as {schemaVersion:number;tasks:unknown[];digest:string};
+  assert.equal(previewCli.schemaVersion,5);assert.equal(previewCli.tasks.length,2);
+  await assert.rejects(exec(process.execPath,[cli,'sidecar-export-preview',...common,'--include','task-evidence']));
+  const archive=path.join(root,'task-export.json'),cliArgs=[cli,'sidecar-export',...common,'--include','memory,task-evidence','--output',archive,'--confirm'];
+  await assert.rejects(exec(process.execPath,[...cliArgs,'0'.repeat(64)]));
+  await exec(process.execPath,[...cliArgs,previewCli.digest]);
+  assert.equal(inspectHistorySidecarArchive(await fs.readFile(archive),config,workspaceId).summary.tasks?.length,2);
+  const taskFile=path.join(source,'black-box','task-events-v1.jsonl'),original=await fs.readFile(taskFile);
+  try{
+   await fs.appendFile(taskFile,'{broken\n');
+   const invalid=await prepareHistorySidecarArchive(config,{verification:false,memory:true,taskEvidence:true});
+   assert.equal(invalid.summary.tasks?.length,0);assert.ok(!invalid.summary.memory?.some(n=>n.evidence.kind==='task'));
+   assert.ok(invalid.summary.memory?.some(n=>n.evidence.kind==='event'),'unrelated evidence remains available');
+  }finally{await fs.writeFile(taskFile,original);}
  });
  it('omits unselected sidecars and rejects tampered references, private notes and foreign workspaces',async()=>{
   const {bytes,summary}=await prepareHistorySidecarArchive(config,{verification:false,memory:true});
