@@ -31,4 +31,4 @@ To publish the reviewed artifact, run the following from the repository root wit
 npx --yes @vscode/vsce@4.1.0 publish --packagePath <approved-vsix-path>
 ~~~
 
-Use `--pre-release` only for an explicitly approved pre-release artifact with a compatible version. Verify the published listing and installation afterward. Git pushes and release tags require their own authorization.
+Use `--pre-release` only for an explicitly approved pre-release artifact with a compatible version. Verify the published listing and installation afterward. Verified pushes to the existing repository require maintainer authorization. Release tags and public releases require separate authorization.

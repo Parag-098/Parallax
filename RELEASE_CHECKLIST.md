@@ -94,7 +94,7 @@ Local clean installs, builds, lint, type checks, unit tests, source hosts, insta
 
 # Release Acceptance Checklist
 
-No marketplace publication, public release, remote push, or paid service is authorized. This checklist prepares a local release candidate for review.
+This checklist prepares a local release candidate. Verified pushes to the existing repository are authorized for this assignment. Marketplace publication, public releases and paid services require separate authorization.
 
 ## Repository and build
 

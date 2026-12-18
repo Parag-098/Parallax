@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Bound metadata catalog traversal and defer event reads until a query needs them.
+- Label structural historical changes and use bounded Python import hints for causal experiments.
+- Verify historical structure navigation and preservation of unrelated edits during isolated recovery.
+
 - Add separately opted-in Codex post-tool category observations to the unified activity timeline.
 
 - Show opt-in debug lifecycle boundaries in the unified session activity timeline.
