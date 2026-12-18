@@ -332,10 +332,10 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### VER-002
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/verificationManifest.ts](../src/core/verificationManifest.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/verificationExecution.ts](../src/core/verificationExecution.ts), [src/core/windowsJobRunner.ts](../src/core/windowsJobRunner.ts), [src/extension.ts](../src/extension.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/verificationMutationWatch.ts](../src/verificationMutationWatch.ts)
+- **Source** [src/core/verificationManifest.ts](../src/core/verificationManifest.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/verificationExecution.ts](../src/core/verificationExecution.ts), [src/core/windowsJobRunner.ts](../src/core/windowsJobRunner.ts), [src/extension.ts](../src/extension.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/core/junitEvidence.ts](../src/core/junitEvidence.ts), [src/verificationMutationWatch.ts](../src/verificationMutationWatch.ts)
 - **Entry points** Parallax: Run Verification Profile
-- **Tests** [test/verificationManifest.test.ts](../test/verificationManifest.test.ts), [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/verificationEvidence.test.ts](../test/verificationEvidence.test.ts)
-- **Recorded evidence** Configured verification profiles associate bounded endpoint manifests with results. Opt-in environment fingerprints, configured Jest test IDs and statuses, and observed VS Code mutation counts are stored separately. See [task inventory](../TASKS.md) for the full record.
+- **Tests** [test/verificationManifest.test.ts](../test/verificationManifest.test.ts), [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/verificationEvidence.test.ts](../test/verificationEvidence.test.ts), [test/junitEvidence.test.ts](../test/junitEvidence.test.ts)
+- **Recorded evidence** Configured verification profiles associate bounded endpoint manifests with results. Opt-in environment fingerprints, configured Jest or JUnit test IDs and statuses, and observed VS Code mutation counts are stored separately. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-001
 - **Remaining work** Arbitrary test observation and mutation attribution remain limited
 - **Release blocking** Yes

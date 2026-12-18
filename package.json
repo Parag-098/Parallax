@@ -400,7 +400,7 @@
               "evidence": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "Optional local verification evidence. Jest reports require one {parallaxReport} argument placeholder.",
+                "description": "Optional local verification evidence. A report requires one {parallaxReport} argument placeholder.",
                 "properties": {
                   "environment": {
                     "type": "boolean",
@@ -411,6 +411,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Read a configured Jest JSON report and store hashed test IDs and statuses locally."
+                  },
+                  "junitReport": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Read a configured JUnit XML report and store hashed test IDs and statuses locally. Select only one report format."
                   },
                   "mutations": {
                     "type": "boolean",
@@ -678,6 +683,7 @@
     "diff": "^9.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "saxes": "6.0.0",
     "typescript": "5.9.3"
   },
   "devDependencies": {

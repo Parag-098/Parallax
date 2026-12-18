@@ -50,3 +50,11 @@ FINAL_STATUS.md
 !node_modules/@lezer/*/package.json
 !node_modules/@lezer/*/LICENSE
 !node_modules/@lezer/*/dist/index.cjs
+
+!node_modules/saxes/package.json
+!node_modules/saxes/saxes.js
+!node_modules/xmlchars/package.json
+!node_modules/xmlchars/LICENSE
+!node_modules/xmlchars/xml/1.0/ed5.js
+!node_modules/xmlchars/xml/1.1/ed2.js
+!node_modules/xmlchars/xmlns/1.0/ed3.js

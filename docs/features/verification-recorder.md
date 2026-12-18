@@ -36,7 +36,7 @@ Verification inventories share a limit of 64 roots, 5,000 inspected file candida
 
 ## Non-goals for this slice
 
-- Observing arbitrary VS Code Testing API runs. Per-test results are available only from explicitly configured Jest JSON reports.
+- Observing arbitrary VS Code Testing API runs. Per-test results require explicitly configured Jest JSON or JUnit XML reports.
 - Automatically running tests when a workspace opens or files change.
 - Running shell command strings, replaying recorded terminal commands, or capturing raw output.
 - Automatic profile execution, regression minimization, or unattended restoration.
@@ -85,6 +85,12 @@ Example User settings:
 
 Each machine-scoped verification profile can opt into `"evidence": {"environment": true, "jestReport": true}`. Either option can be used independently. For Jest reporting, add exactly one `{parallaxReport}` placeholder to the argument array, for example `"--json", "--outputFile={parallaxReport}"`. Parallax supplies a fresh temporary report path and reads it after the configured process scope stops. A missing, oversized, unsafe, malformed, or incomplete report produces incomplete test evidence. The runner must support Jest's JSON format. The report is an assertion by the configured runner and is not independent proof that a test executed.
 
+### Configured JUnit XML reports
+
+Set `"evidence": {"junitReport": true}` and include exactly one `{parallaxReport}` argument placeholder. For pytest, use `"-m", "pytest", "--junitxml={parallaxReport}"`. Choose either JUnit or Jest reporting for a profile. Parallax reads a bounded local XML report after the process scope stops and stores only hashed suite/class/test identities and statuses. It rejects document type declarations, malformed XML, excessive nesting and ambiguous identities. Skipped cases are pending and errors are failed. Incomplete reports cannot establish complete per-test coverage. Raw names, messages and captured output are never persisted by this evidence path. Existing Jest evidence remains readable. Configured reports remain assertions made by the runner.
+
+JUnit evidence adds a new basis value to the evidence sidecar. Older Parallax versions may reject that sidecar until upgraded. The underlying verification history remains readable. Preserve a copy before opening the same storage with an older version.
+
 The optional `"mutations": true` setting counts delivered VS Code file and document change callbacks during the verification window. Counts may include duplicate notifications and do not establish which process changed a file. Watchers can miss or coalesce changes, including changes reverted between endpoint scans. Zero callbacks never proves that the workspace stayed unchanged. Subscription failures and the 100,000-callback cap mark coverage incomplete. No paths or document contents are stored in this evidence.
 
 Environment evidence fingerprints the extension host's OS platform, architecture, OS release, and Node version at the two endpoints. It does not identify the tested program's runtime or capture environment variables. Matching fingerprints do not establish identical dependencies or execution environments.
@@ -123,7 +129,7 @@ History sidecar archive version 3 includes this evidence only when `verification
 - [x] The source and packaged Extension Host suites select the Last Known Working State candidate, verify the current manifest matches, and confirm the locator neither reruns the process nor changes verification history.
 - [x] On a stale single-root result with a valid linked endpoint, the locator verifies the reconstructed manifest fingerprint and reports bounded added, removed, and modified eligible paths without writing history or file contents; source Extension Host coverage verifies all three kinds, current exclusions, exclusion changes and a simulated workspace-identity change while the path prompt is open, no workspace file mutation, and no sidecar/event writes.
 - [x] A missing history link retains stale fingerprint status and shows no partial path list; code guards also omit path detail for mismatched links, multi-root workspaces, excluded paths, and failed reconstruction. Corrupt sidecars cannot produce path rows.
-- [x] Opt-in configured Jest JSON reports provide bounded hashed test identifiers and reported statuses. Other runners and arbitrary VS Code test runs remain unsupported.
+- [x] Opt-in configured Jest JSON and JUnit XML reports provide bounded hashed test identifiers and reported statuses. Arbitrary VS Code test runs remain unsupported.
 - [x] A stale candidate with a validated complete single-root endpoint can be opened as a bounded temporary copy in a new VS Code window; the preview is marked to disable Parallax file and task recording and does not run the profile or grant workspace trust. Cleanup is explicit and validates the tracked temp path and marker.
 - [x] Preview activation checks only managed direct-child roots under OS temporary storage and accepts only bounded regular non-symlink marker files; unit coverage checks unmanaged roots, oversized markers, and symlinks where supported.
 - [x] The candidate action list can invoke the existing full-workspace restore preview for the linked endpoint. The complete diff and explicit confirmation precede journaled application; cancel and workspace/exclusion races leave active files and history untouched.

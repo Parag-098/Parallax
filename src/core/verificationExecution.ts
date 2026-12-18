@@ -14,7 +14,7 @@ export interface VerificationProfile {
  cwd:string;
  timeoutMs:number;
  /** Explicit machine-profile opt-in. Report paths are supplied by Parallax. */
- evidence?:{environment?:boolean;jestReport?:boolean;mutations?:boolean};
+ evidence?:{environment?:boolean;jestReport?:boolean;junitReport?:boolean;mutations?:boolean};
 }
 
 /** An opaque comparison key for the executable configuration. Labels do not affect execution. */
@@ -68,11 +68,11 @@ export function parseVerificationProfiles(value:unknown):VerificationProfile[]{
   if(profile.evidence!==undefined){
    if(!profile.evidence||typeof profile.evidence!=='object'||Array.isArray(profile.evidence))throw new Error('Invalid verification evidence options');
    const options=profile.evidence as Record<string,unknown>;
-   if(Object.keys(options).some(key=>!['environment','jestReport','mutations'].includes(key))||Object.values(options).some(option=>typeof option!=='boolean'))throw new Error('Invalid verification evidence options');
-   evidence={...(options.environment===true?{environment:true}:{}),...(options.jestReport===true?{jestReport:true}:{}),...(options.mutations===true?{mutations:true}:{})};
+   if(Object.keys(options).some(key=>!['environment','jestReport','junitReport','mutations'].includes(key))||Object.values(options).some(option=>typeof option!=='boolean')||options.jestReport===true&&options.junitReport===true)throw new Error('Invalid verification evidence options');
+   evidence={...(options.environment===true?{environment:true}:{}),...(options.jestReport===true?{jestReport:true}:{}),...(options.junitReport===true?{junitReport:true}:{}),...(options.mutations===true?{mutations:true}:{})};
   }
   const reportArgs=args.filter(arg=>arg.includes('{parallaxReport}'));
-  if(evidence?.jestReport?reportArgs.length!==1||reportArgs[0]!.split('{parallaxReport}').length!==2:reportArgs.length>0)throw new Error('Jest evidence requires exactly one {parallaxReport} argument placeholder');
+  if(evidence?.jestReport||evidence?.junitReport?reportArgs.length!==1||reportArgs[0]!.split('{parallaxReport}').length!==2:reportArgs.length>0)throw new Error('Report evidence requires exactly one {parallaxReport} argument placeholder');
   return{id:profile.id,label:profile.label.trim(),program:profile.program,args:[...args] as string[],cwd,timeoutMs,...(evidence?{evidence}:{})};
  });
 }

@@ -1,5 +1,9 @@
 # Active checkpoint · 2026-12-18
 
+The historical bookmark milestone `9dddd2e` is pushed. Its hosted validation is tracked at [run 50201901990](https://github.com/Parag-098/Parallax/actions/runs/50201901990).
+
+Current changes add opt-in JUnit XML test evidence alongside existing Jest support. A real pytest report produced the expected passed, failed and pending statuses. Focused tests, lint, type checking and production audit passed. The inspected local VSIX has 223 entries, 215 matching runtime files and no forbidden entries or packaged credential matches. Independent review approved the corrected parser. Push the milestone and inspect hosted validation.
+
 The assignment remains active on `main`. Preserve the unrelated untracked `square-image.jpg`.
 
 Commit `10aea71` added verified-endpoint checkpoints and revisioned preview tracking. Its [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50200219415) passed Linux and audit. Windows validation is still running.
