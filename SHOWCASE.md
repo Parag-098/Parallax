@@ -74,3 +74,7 @@ Parallax helps you inspect the development work between Git commits. Browse loca
 5. **3:30–4:00** — Explain local storage, Git coexistence and the limits of timing-based attribution.
 
 The [regression walkthrough](docs/demos/regression-workflow.md) provides the repeatable fixture. The [interview guide](docs/INTERVIEW_GUIDE.md) covers architecture and tradeoffs. The [release record](RELEASE_ACCEPTANCE.md) lists verified scope and remaining gates.
+
+## Regression demonstration
+
+The [regression walkthrough](docs/demos/regression-workflow.md) includes an optional isolated Linux experiment. Its fixture records a transient failure followed by two interacting changes, tests candidate subsets, and previews recovery that preserves an unrelated change and a later edit. The recorded run completed 18 experiment calls. This is evidence for the fixture and its configured test.

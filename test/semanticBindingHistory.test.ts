@@ -22,6 +22,38 @@ describe('historical semantic binding evidence',()=>{
   const result=historicalSemanticBindings(before,after,'core.ts');
   assert.equal(result.status,'bounded');assert.deepEqual(result.entries,[]);
  });
+ it('checks direct source imports in independently configured projects',()=>{
+  const before={'lib/tsconfig.json':'{"include":["src/**/*.ts"]}',
+   'app/tsconfig.json':'{"compilerOptions":{"moduleResolution":"node"},"include":["src/**/*.ts"]}',
+   'lib/src/core.ts':'export function oldName() { return 1; }',
+   'app/src/use.ts':"import { oldName as run } from '../../lib/src/core'; run();"};
+  const after={...before,'lib/src/core.ts':'export function newName() { return 1; }',
+   'app/src/use.ts':"import { newName as run } from '../../lib/src/core'; run();"};
+  const result=historicalSemanticBindings(before,after,'lib/src/core.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/src/use.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+  const excluded={'app/tsconfig.json':'{"files":["src/other.ts"]}','app/src/other.ts':''};
+  assert.deepEqual(historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts').entries,[]);
+ });
+ it('withholds cross-project evidence for references, indirect targets and path aliases',()=>{
+  const files={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
+   'lib/core.ts':'export function value() { return 1; }',
+   'lib/dependency.ts':'export const n = 1;',
+   'app/use.ts':"import { value } from '../lib/core';"};
+  const cases:Record<string,string>[]=[
+   {'app/tsconfig.json':'{"references":[{"path":"../lib"}]}'},
+   {'app/tsconfig.json':'{"compilerOptions":{"rootDir":"."}}'},
+   {'lib/core.ts':"import { n } from './dependency'; export function value() { return n; }"},
+   {'lib/core.ts':"export type Value = import('./dependency').N; export function value() { return 1; }"},
+   {'app/tsconfig.json':'{"compilerOptions":{"baseUrl":".","paths":{"lib":["../lib/core"]}}}',
+    'app/use.ts':"import { value } from 'lib';"},
+   {'app/barrel.ts':"export { value } from '../lib/core';",'app/use.ts':"import { value } from './barrel';"}
+  ];
+  for(const extra of cases){
+   const input={...files,...extra};
+   assert.deepEqual(historicalSemanticBindings(input,input,'lib/core.ts').entries,[]);
+  }
+ });
  it('links a rename only through a resolved stable consumer binding and exact declaration text',async()=>{
   const beforeFiles={'src/core.ts':'export function oldName() { return 1; }',
    'src/use.ts':"import { oldName as run } from './core';\nrun();",

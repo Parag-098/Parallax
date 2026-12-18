@@ -1,5 +1,15 @@
 # Integrated acceptance checks
 
+## Current evidence
+
+- Source `c6e1e22` passed [hosted Windows, Linux and audit](https://github.com/Parag-098/Parallax/actions/runs/50224129833). Windows reported 773 passing and 20 pending. Linux reported 772 passing and 21 pending. Both hosted installed-VSIX checks passed.
+- A clean WSL Node 22 installation of `c6e1e22` passed build, lint, type checking and 772 tests with 21 pending. Core c8 coverage reached 94.95% lines, 95.46% functions and 81.05% branches.
+- [Hosted CI for `0b46968`](https://github.com/Parag-098/Parallax/actions/runs/50225517918) passed Windows with 776 passing and 20 pending, Linux with 775 passing and 21 pending, and dependency audit. Both packaged-host jobs passed.
+- The local Windows installed-VSIX run passed on VS Code 1.150 against `c6e1e22`. The subsequent test-harness cleanup change adds three focused tests for identity checks, bounded retries and combined failures. The updated harness passed installed VSIX runs on Windows VS Code 1.85 and 1.150.
+- Real provider checks and platform-specific pending reasons are recorded in [pending tests](docs/PENDING_TESTS.md). Manual assistive-technology and legal review remain open.
+
+## Earlier checks
+
 | Check | Result |
 | --- | --- |
 | Windows | Clean install, build, lint and type checking passed. Full instrumented Mocha suite passed 649 with 8 pending. |

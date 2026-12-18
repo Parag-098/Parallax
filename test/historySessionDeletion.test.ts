@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore, snapshotHash } from '../src/core/store';
+import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { deleteHistorySessions, initializeDeletionCatalogLock, restoreDeletedHistory } from '../src/core/historySessionDeletion';
 import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
@@ -34,6 +35,77 @@ describe('closed session deletion',function(){
   }finally{await store.releaseWriterLease();}
  });
  afterEach(async()=>{await fs.rm(temp,{recursive:true,force:true});});
+ async function linkedMemorySession(text:string){
+  const store=new HistoryStore(root,workspaceId);await store.acquireWriterLease();
+  try{
+   const session=await store.startSession(),contentHash=await store.storeContent(text),eventId=randomUUID();
+   const common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:Date.now()};
+   await store.append({...common,id:randomUUID(),sequence:1,kind:'session-start'},100);
+   await store.append({...common,id:randomUUID(),sequence:2,kind:'workspace-baseline',metadata:{files:'1',complete:'true'}},100);
+   await store.snapshot(session.id,2,{'src/a.ts':contentHash},true);
+   await store.append({...common,id:eventId,sequence:3,kind:'save',path:'src/a.ts',contentHash},100);
+   await store.append({...common,id:randomUUID(),sequence:4,kind:'session-end'},100);await store.endSession(session);
+   return {sessionId:session.id,eventId};
+  }finally{await store.releaseWriterLease();}
+ }
+ test('deletes and restores only explicitly event-linked memory notes',async()=>{
+  const a=await linkedMemorySession('linked a'),b=await linkedMemorySession('linked b');
+  const memory=new DevelopmentMemoryStore(root,workspaceId);
+  const noteA=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
+  const noteB=await memory.add('Unrelated note',{kind:'event',...b,sequence:3},async()=>true);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(preview.memoryNotes,[noteA.id]);assert.ok(!JSON.stringify(preview).includes('Selected note'));
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual((await memory.list()).notes.map(n=>n.id),[noteB.id]);
+  const restore=await restoreDeletedHistory(config,backup);assert.deepEqual(restore.memoryNotes,[noteA.id]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await memory.list()).notes.map(n=>n.id)),new Set([noteA.id,noteB.id]));
+ });
+ test('recovers interrupted note deletion without overwriting substituted notes',async()=>{
+  const a=await linkedMemorySession('linked');const memory=new DevelopmentMemoryStore(root,workspaceId);
+  const note=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
+  const maintenance=require('../src/core/storageGarbageCollection') as typeof import('../src/core/storageGarbageCollection');
+  const original=maintenance.unlinkVerified;
+  Object.defineProperty(maintenance,'unlinkVerified',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(args[0]===root&&args[2]!=='.parallax-history-deletion-pending')throw new Error('injected after note deletion');
+   return original(...args);
+  }});
+  try{
+   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation),/interrupted/);
+  }finally{Object.defineProperty(maintenance,'unlinkVerified',{configurable:true,writable:true,value:original});}
+  const file=path.join(root,'memory-v1',note.id+'.json');await assert.rejects(fs.stat(file),{code:'ENOENT'});
+  const stage=path.join(root,'memory-v1','.gc-removing-interrupted');await fs.mkdir(stage);
+  await assert.rejects(restoreDeletedHistory(config,backup),/gc-removing/);await fs.rmdir(stage);
+  await fs.writeFile(file,'substituted');await assert.rejects(restoreDeletedHistory(config,backup),/conflicts/);
+  assert.equal(await fs.readFile(file,'utf8'),'substituted');await fs.unlink(file);
+  const restore=await restoreDeletedHistory(config,backup);await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.equal((await memory.list()).notes[0]?.id,note.id);
+ });
+ test('refuses indirect memory and invalid event evidence',async()=>{
+  const a=await linkedMemorySession('linked'),memory=new DevelopmentMemoryStore(root,workspaceId);
+  const indirect=await memory.add('Indirect',{kind:'verification',runId:randomUUID()},async()=>true);
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));await memory.remove(indirect.id);
+  await memory.add('Invalid event',{kind:'event',...a,eventId:randomUUID(),sequence:3},async()=>true);
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));
+  await assert.rejects(fs.stat(backup),{code:'ENOENT'});
+ });
+ test('rejects forged private memory in a retained backup',async()=>{
+  const a=await linkedMemorySession('linked'),memory=new DevelopmentMemoryStore(root,workspaceId);
+  const note=await memory.add('Selected note',{kind:'event',...a,sequence:3},async()=>true);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  const journalPath=path.join(backup,'journal.json');
+  const journal=JSON.parse(await fs.readFile(journalPath,'utf8')) as {data:{files:{name:string;hash:string;size:number}[]};sha256:string};
+  const entry=journal.data.files.find(file=>file.name==='memory-v1/'+note.id+'.json')!;
+  const forged=Buffer.from(JSON.stringify({...note,text:'ghp_'+'A'.repeat(36)}));
+  const digest=(value:Buffer|string)=>createHash('sha256').update(value).digest('hex');
+  entry.hash=digest(forged);entry.size=forged.length;
+  await fs.writeFile(path.join(backup,'objects',entry.hash),forged);
+  journal.sha256=digest(JSON.stringify(journal.data));await fs.writeFile(journalPath,JSON.stringify(journal));
+  await assert.rejects(restoreDeletedHistory(config,backup),/private|Invalid/);
+  assert.deepEqual((await memory.list()).notes,[]);
+ });
  test('reports a retained catalog lock when initialization fails after creation',async()=>{
   const directory=path.join(temp,'lock-fixture');await fs.mkdir(directory);
   const file=path.join(directory,'catalog.lock'),native=require('fs/promises') as typeof import('fs/promises'),open=native.open;

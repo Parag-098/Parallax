@@ -1,21 +1,12 @@
 # Pending test inventory
 
-The accepted Windows run had 8 pending tests and WSL had 13. These tests remain enabled on their supported platforms or when the optional runtime is explicitly selected. Pending results do not count as passes.
+The `0b46968` hosted Windows run reported 20 pending and Linux reported 21 pending. Pending tests do not count as passes. The subsequent harness-only revision adds cleanup tests. See [the hosted run](https://github.com/Parag-098/Parallax/actions/runs/50225517918) and [test matrix](../TEST_MATRIX.md).
 
 | Tests | Reason and impact |
 | --- | --- |
-| Linux descriptor paths and empty supervisor file list | Linux-only checks. They passed on WSL. |
-| Confirmed garbage collection, quarantine restore and purge, and directory-swap regressions | Linux-only mutation checks using pinned directory handles. Other platforms verify preview and refusal. Linux results are recorded in the current CI run. |
-| Manual task directory-swap and pinned-list regressions | Linux-only handle-relative checks. Other platforms retain the documented path-based limitation. |
-| Private note storage and escaped POSIX process group | POSIX-only checks. They passed on WSL. A deliberately detached process can escape a POSIX process group. |
-| Linked verification files and symlinked schema | Windows skipped when symlink creation was denied. Both passed on WSL. Windows pathname race limits remain documented. |
-| Windows transient lock creation denial and owned lock release | Windows-only regression tests. Both passed on Windows. |
-| Windows hook UTF-8 streaming | Windows-only bridge test. Passed on Windows. |
-| Detached descendant after Windows verification root exits | Windows-only Job Object test. Passed on Windows. |
-| Windows controller startup failure and cancellation during initialization | Windows-only Job Object tests. Both passed on Windows. |
-| Orphaned process filtering and nested Windows descendants | Windows-only process tests. Both passed on Windows. |
-| Windows job cancellation, timeout and unresponsive controller | Windows-only Job Object tests. All three passed on Windows. |
-| Real Claude CLI boundaries | Optional executable required. The separate real CLI run passed 6 tests. |
-| Real Copilot CLI boundaries | Optional executable required. The offline attempt loaded hooks without delivering records. This remains an external verification gap. |
+| Linux directory handles, pinned-directory swaps, private permissions, descriptor paths, and Linux maintenance | Linux-only mutation and safety checks. They pass on Linux. Other platforms exercise refusal or their native equivalents. |
+| POSIX process-group escape and empty supervisor file list | POSIX-only checks. A deliberately detached process can escape a process group. |
+| Windows native maintenance and workspace restore, lock retry, hook streaming, Job Object cancellation and descendant handling | Windows-only checks. They pass on Windows and remain pending on Linux. |
+| Real Claude and Copilot CLI boundary delivery | Optional locally installed CLIs. Separate offline checks passed with the real providers, including Copilot CLI 1.0.105. CI does not assume these executables are installed. |
 
-The Linux-only and Windows-only tests do not indicate failures on the other platform. The Copilot delivery gap remains open for provider acceptance. macOS is outside the current release scope.
+macOS is outside the current release scope. Symlink-dependent tests can also be pending on Windows when the host denies symlink creation. A pending test is not evidence of success on that host.

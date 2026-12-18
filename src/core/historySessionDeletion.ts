@@ -15,9 +15,11 @@ import { snapshotHash } from './store';
 import { replayContentReferences } from './reconstruct';
 import { containsLikelySecret } from './secretDetection';
 import { runWithCleanup } from './runWithCleanup';
+import { inspectHistorySidecarArchive } from './historySidecarArchive';
 
 const PENDING='.parallax-history-deletion-pending';
 const HASH=/^[a-f0-9]{64}$/, ID=/^[\w-]{1,128}$/;
+const MEMORY_FILE=/^memory-v1\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\.json$/;
 type Identity={dev:string;ino:string};
 type FileEntry={name:string;hash:string;size:number};
 type Journal={version:1;workspaceId:string;root:string;rootIdentity:Identity;backup:string;backupIdentity:Identity;
@@ -91,7 +93,10 @@ async function clearPublication(directory:string,identity:Identity,name:string,e
 }
 /** Never reopen a store while a prior guarded unlink may have retained evidence. */
 async function assertNoRemovalStages(root:string):Promise<void>{
- for(const directory of [root,path.join(root,'content'),path.join(root,'catalog-v1')]){
+ const directories=[root,path.join(root,'content'),path.join(root,'catalog-v1')];
+ const memory=path.join(root,'memory-v1');
+ try{await directoryIdentity(memory);directories.push(memory);}catch(error){if(!missing(error))throw error;}
+ for(const directory of directories){
   const identity=await directoryIdentity(directory);
   const scan=async(base:string)=>{
    let count=0;for await(const entry of await fs.opendir(base)){
@@ -104,8 +109,28 @@ async function assertNoRemovalStages(root:string):Promise<void>{
   else {await scan(directory);if(!sameId(await directoryIdentity(directory),identity))throw new Error('History directory changed');}
  }
 }
+/** Memory notes are individually stored. Only exact event links are eligible for deletion. */
+function memoryFile(entry:FileEntry,bytes:Buffer,ids:Set<string>):unknown{
+ const match=MEMORY_FILE.exec(entry.name);
+ if(!match||bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Invalid backed-up memory note');
+ const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),note:unknown=JSON.parse(text);
+ if(!obj(note)||note.id!==match[1]||JSON.stringify(note)!==text||!obj(note.evidence)||
+  note.evidence.kind!=='event'||typeof note.evidence.sessionId!=='string'||!ids.has(note.evidence.sessionId))
+  throw new Error('Memory note is not linked to the selected history');
+ return note;
+}
+function validateSelectedMemory(notes:unknown[],archiveBytes:Buffer,config:InspectionConfig):void{
+ if(!notes.length)return;
+ // Reuse the portable sidecar validator to check fields, privacy, event identity and checkpoint links.
+ const envelope=Buffer.from(JSON.stringify({schemaVersion:2,kind:'parallax-history-sidecars',
+  history:JSON.parse(archiveBytes.toString('utf8')) as unknown,verification:null,memory:notes,omitted:{verification:0,memory:0}}));
+ inspectHistorySidecarArchive(envelope,config,config.workspaceId);
+}
 function fileLocation(root:string,name:string):{directory:string;name:string}{
  return {directory:path.join(root,path.posix.dirname(name)==='.'?'':path.posix.dirname(name)),name:path.posix.basename(name)};
+}
+async function fileDirectoryIdentity(directory:string,root:string,rootIdentity:Identity):Promise<Identity>{
+ return same(directory,root)?rootIdentity:directoryIdentity(directory);
 }
 /** Initialize a new lock in an already verified directory. Capture creation before any I/O can fail.
  * An incomplete lock is retained for manual inspection rather than risking removal of a replacement.
@@ -270,20 +295,31 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  store:import('./store').HistoryStore,cancelled:()=>boolean){
  await assertNoRemovalStages(config.directory);
  const inventory=await inspectClosedStorage(config,backup,false,check,cancelled,store,true);
- if(inventory.entries.some(entry=>!coreEntry(entry.name)))throw new Error('History deletion requires a store without sidecar records');
+ if(inventory.entries.some(entry=>!coreEntry(entry.name)&&!MEMORY_FILE.test(entry.name)))
+  throw new Error('History deletion cannot safely associate these sidecar records');
  const prepared=await prepareHistoryArchive(config,cancelled,store,false,ids);
  const archive=inspectHistoryArchive(prepared.bytes,config,config.workspaceId).archive;
- const selected=idsFromArchive(archive),files:FileEntry[]=[];
+ const selected=idsFromArchive(archive),files:FileEntry[]=[],notes:unknown[]=[];
  const validation=validationFor(config);
  let catalog:FileEntry|undefined;
  for(const entry of inventory.entries){
   if(entry.name==='catalog-v1/state.json'){catalog=entry;continue;}
+  if(MEMORY_FILE.test(entry.name)){
+   const bytes=await readCompactionFile(config.directory,entry.name,16*1024);
+   if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Memory note changed');
+   const note:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+   if(!obj(note)||!obj(note.evidence)||note.evidence.kind!=='event'||typeof note.evidence.sessionId!=='string')
+    throw new Error('History deletion cannot safely associate indirect memory notes');
+   if(selected.ids.has(note.evidence.sessionId)){notes.push(memoryFile(entry,bytes,selected.ids));files.push(entry);}
+   continue;
+  }
   if(selectedName(entry.name,selected.ids,selected.checkpoints)){
    const bytes=await readCompactionFile(config.directory,entry.name);
    validateFile(entry,bytes,archive,selected.ids,selected.checkpoints,validation);
    files.push(entry);
   }
  }
+ validateSelectedMemory(notes,prepared.bytes,config);
  files.sort((a,b)=>a.name.localeCompare(b.name));requiredFiles(archive,files);
  if(files.reduce((sum,file)=>sum+file.size,0)>64*1024*1024)throw new Error('Deletion metadata exceeds its size limit');
  const token=hash(JSON.stringify(['history-session-delete-v1',inventory.confirmation,ids,files,catalog,hash(prepared.bytes),policyHash(config)]));
@@ -298,7 +334,9 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
  return locked(config,false,async(check,_store,native,rootIdentity)=>{
   await ensurePolicy();
   const plan=await selectedPlan(config,backup,ids,check,_store,cancelled);
-  const result={sessions:ids,files:plan.files.length,bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
+  const result={sessions:ids,files:plan.files.length,memoryNotes:plan.files.flatMap(file=>{
+   const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];
+  }),bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
    backup,confirmation:plan.token,contentRetained:true};
   if(confirmation===undefined)return result;
   if(confirmation!==plan.token)throw new Error('History deletion preview changed');
@@ -312,7 +350,8 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   for(const file of plan.files){
    await check();
    const bytes=await readCompactionFile(config.directory,file.name);
-   validateFile(file,bytes,archive,selected.ids,selected.checkpoints,validation);
+   if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids);
+   else validateFile(file,bytes,archive,selected.ids,selected.checkpoints,validation);
    if(!copied.has(file.hash)){await writeNew(objects,objectsIdentity,file.hash,bytes,native);copied.add(file.hash);}
   }
   await writeNew(backup,backupIdentity,'archive.json',plan.archiveBytes,native);
@@ -331,9 +370,10 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
     await check();await ensurePolicy();const loc=fileLocation(config.directory,plan.catalog.name);
     await unlinkVerified(loc.directory,await directoryIdentity(loc.directory),loc.name,plan.catalog.hash,plan.catalog.size,undefined,native);
    }
-   for(const file of plan.files){
+  for(const file of [...plan.files].sort((a,b)=>Number(MEMORY_FILE.test(b.name))-Number(MEMORY_FILE.test(a.name)))){
     await check();await ensurePolicy();
-    await unlinkVerified(config.directory,rootIdentity,file.name,file.hash,file.size,undefined,native);
+    const loc=fileLocation(config.directory,file.name);
+    await unlinkVerified(loc.directory,await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),loc.name,file.hash,file.size,undefined,native);
    }
    await check();await ensurePolicy();
    await unlinkVerified(config.directory,rootIdentity,PENDING,hash(marker),marker.length,undefined,native);
@@ -377,13 +417,16 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  if([...selected.ids].sort().join(',')!==ids.join(','))throw new Error('Deletion archive selection changed');
  requiredFiles(archive,journal.files);
  const objects=path.join(backup,'objects');await directoryIdentity(objects);
- const contents=new Map<string,Buffer>(),objectsByHash=new Map<string,Buffer>();
+ const contents=new Map<string,Buffer>(),objectsByHash=new Map<string,Buffer>(),notes:unknown[]=[];
  const validation=validationFor(config);
  for(const file of journal.files){
   let content=objectsByHash.get(file.hash);
   if(!content){content=await readCompactionFile(objects,file.hash,file.size);objectsByHash.set(file.hash,content);}
-  validateFile(file,content,archive,selected.ids,selected.checkpoints,validation);contents.set(file.name,content);
+  if(MEMORY_FILE.test(file.name))notes.push(memoryFile(file,content,selected.ids));
+  else validateFile(file,content,archive,selected.ids,selected.checkpoints,validation);
+  contents.set(file.name,content);
  }
+ validateSelectedMemory(notes,archiveBytes,config);
  return {journal,checksum:wrapper.sha256,archive,contents};
 }
 
@@ -400,7 +443,8 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
   const markerState=await inspectPublication(config.directory,rootIdentity,PENDING,hash(markerBytes),markerBytes.length);
   const states=new Map<string,Publication>();
   for(const file of journal.files){
-   await check();states.set(file.name,await inspectPublication(config.directory,rootIdentity,file.name,file.hash,file.size));
+   await check();const loc=fileLocation(config.directory,file.name);
+   states.set(file.name,await inspectPublication(loc.directory,await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),loc.name,file.hash,file.size));
   }
   const contentDir=path.join(config.directory,'content'),contentIdentity=await directoryIdentity(contentDir);
   const blobs=new Map<string,{state:Publication;size:number}>();
@@ -412,6 +456,7 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
   }
   const token=hash(JSON.stringify(['history-session-delete-restore-v1',checksum,rootIdentity,[...states],[...blobs],markerState,policyHash(config)]));
   const result={sessions:journal.sessions,files:[...states.values()].filter(state=>!state.present).length,
+   memoryNotes:journal.files.flatMap(file=>{const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];}),
    contentFiles:[...blobs.values()].filter(({state})=>!state.present).length,backup,confirmation:token};
   if(confirmation===undefined)return result;
   if(token!==confirmation)throw new Error('History recovery preview changed');
@@ -424,16 +469,19 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
     if(!state.present){await ensurePolicy();await writeNew(contentDir,contentIdentity,id,Buffer.from(archive.contents[id]!,'base64'),native);}
    }
    // Restore content first and the session metadata last. Existing identical files are retained.
-   const ordered=[...journal.files].sort((a,b)=>Number(a.name.startsWith('session-'))-Number(b.name.startsWith('session-')));
+   const rank=(name:string)=>MEMORY_FILE.test(name)?2:name.startsWith('session-')?1:0;
+   const ordered=[...journal.files].sort((a,b)=>rank(a.name)-rank(b.name));
    for(const file of ordered){
-    const state=states.get(file.name)!;
-    await check();await clearPublication(config.directory,rootIdentity,file.name,file.hash,file.size,state,native);
+    const state=states.get(file.name)!,loc=fileLocation(config.directory,file.name);
+    const identity=await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity);
+    await check();await clearPublication(loc.directory,identity,loc.name,file.hash,file.size,state,native);
     if(state.present)continue;
-    await ensurePolicy();await writeNew(config.directory,rootIdentity,file.name,contents.get(file.name)!,native);
+    await ensurePolicy();await writeNew(loc.directory,identity,loc.name,contents.get(file.name)!,native);
    }
    // Verify every restored endpoint before reopening the store.
    for(const file of journal.files){
-    await check();const state=await inspectPublication(config.directory,rootIdentity,file.name,file.hash,file.size);
+    await check();const loc=fileLocation(config.directory,file.name);
+    const state=await inspectPublication(loc.directory,await fileDirectoryIdentity(loc.directory,config.directory,rootIdentity),loc.name,file.hash,file.size);
     if(!state.present||state.pending!=='none')throw new Error('Restored history changed');
    }
    for(const [id,{size}] of blobs){

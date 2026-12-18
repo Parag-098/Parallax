@@ -19,7 +19,7 @@ This process prepares a VSIX for maintainer review. It does not publish to the V
 
 The existing script `npm run package` defaults to a filename derived from the manifest. To preserve existing artifacts during local validation, pass `--out <new-path>` through npm and choose a path that does not already exist.
 
-The VSIX acceptance runner uses VS Code 1.150.0 by default. Set `PARALLAX_VSCODE_VERSION` or `PARALLAX_VSCODE_EXECUTABLE` to select another test host. It installs into a unique temporary profile, checks the installed extension identity and version, and runs the existing packaged-host probes. The temporary profile is removed afterward. VS Code downloads may require network access during development validation.
+The VSIX acceptance runner uses VS Code 1.150.0 by default. Set `PARALLAX_VSCODE_VERSION` or `PARALLAX_VSCODE_EXECUTABLE` to select another test host. It installs into a unique temporary profile, checks the installed extension identity and version, and runs the existing packaged-host probes. The runner checks the temporary directory identity and attempts cleanup afterward. Cleanup errors fail acceptance and preserve any host failure. Inspect any retained temporary directory only after closing the test hosts. VS Code downloads may require network access during development validation.
 
 ## Marketplace publication after approval
 

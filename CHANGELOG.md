@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Export selected closed file-history sessions with a local preview and confirmation.
+- Add previewed deletion and restoration of closed sessions and their validated event-linked memory notes, with a private backup and guarded recovery.
+- Support bounded direct relative TypeScript imports across independently configured projects.
+- Add explicitly configured Windows-to-WSL causal isolation using delegated systemd user scopes.
+- Bound installed-host test cleanup retries and preserve simultaneous host and cleanup failures.
 - Bound metadata catalog traversal and defer event reads until a query needs them.
 - Label structural historical changes and use bounded Python import hints for causal experiments.
 - Verify historical structure navigation and preservation of unrelated edits during isolated recovery.

@@ -1,5 +1,21 @@
 # Workspace benchmark
 
+## Final implementation rerun, 2026-12-18
+
+[Raw Windows samples](final-windows-2026-12-18.json) were collected against implementation revision `0b46968`. Windows x64, Node 24.16.0, Intel Core i7-13620H, approximately 16 GiB RAM. Workspace results are medians of three runs after one warmup.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 89.91 ms | 84.79 ms | 30.66 ms | 227.90 ms |
+| 1,000 | 842.85 ms | 876.01 ms | 280.20 ms | 241.50 ms |
+| 5,000 | 4,720.55 ms | 5,286.54 ms | 1,503.96 ms | 350.77 ms |
+
+The 25,000-slot metadata search measured 141.25 ms median and 177.84 ms p95. The content search fixture measured 247.51 ms median and 256.97 ms p95. Each search used five measured runs after one warmup. The content fixture shares one verified blob. These results use warm local fixtures and do not measure cold disks or many distinct large blobs.
+
+The [installed Windows host sample](host-final-windows-2026-12-18.json) measured 467.78 ms activation and 231.0 MiB shared extension-host RSS after three seconds idle. This is one sample and includes VS Code services.
+
+Run `npm run benchmark:workspaces`, `npm run benchmark:history-search` and `npm run benchmark:historical-content-search` to reproduce.
+
 Run `npm run benchmark:workspaces` from the repository root. It builds the extension host and creates a private temporary workspace. The script removes its own fixture directory after checking its resolved location. The benchmark warms each operation once and reports the median of three measured runs, with a five-millisecond RSS sampler. Run it on an otherwise idle machine for more useful comparisons.
 
 ## Integrated measurements, 2026-12-18

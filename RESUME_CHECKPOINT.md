@@ -1,5 +1,9 @@
 # Active checkpoint · 2026-12-18
 
+## Final validation and handover
+
+Implementation revision `0b46968` bounds installed-host cleanup retries and preserves both host and cleanup errors. The revision passed hosted Windows and Linux CI and installed-host checks on Windows 1.85 and 1.150. The preceding runtime revision `c6e1e22` passed clean WSL validation. The selected-session export remains limited to closed file history. See [FINAL_STATUS.md](FINAL_STATUS.md) for the current release gate and evidence.
+
 ## Selected history export · 2026-12-18
 
 Selected closed sessions can be exported through VS Code or the CLI. The preview lists session IDs and identifies sidecars as excluded. The original store is unchanged. This provides a way to stage a selected history copy, with full in-place history deletion still open.

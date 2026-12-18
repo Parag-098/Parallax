@@ -15,7 +15,7 @@ const digest=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex
 const unavailable=():SemanticBindingAnalysis=>({status:'unavailable',entries:[]});
 const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 
-function bindings(files:Record<string,string>,target:string):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>}|undefined{
+function projectBindings(files:Record<string,string>,target:string,anchor=target):{items:Map<string,Binding>;incomplete:boolean;uniqueConsumers:Set<string>}|undefined{
  if(Object.keys(files).some(name=>/\.(?:mts|cts|mjs|cjs)$/i.test(name)))return undefined;
  const entries=Object.entries(files).filter(([name])=>SOURCE.test(name)||HISTORICAL_TS_CONFIG_FILE.test(name));
  // JavaScript inclusion and output-directory rules remain outside the bounded model.
@@ -23,13 +23,33 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  if(!SOURCE.test(target)||!Object.hasOwn(files,target)||entries.length>MAX_FILES||
   entries.reduce((sum,[,text])=>sum+Buffer.byteLength(text),0)>MAX_BYTES||
   entries.some(([name])=>name.includes('\\')||name.includes('\0')||path.posix.isAbsolute(name)||path.posix.normalize(name)!==name||name.startsWith('../')))return undefined;
- const project=historicalTsProject(files,target);if(!project)return undefined;
+ const project=historicalTsProject(files,anchor);if(!project)return undefined;
+ const externalTarget=!project.sourceFiles.includes(target);
+ if(externalTarget){
+  // An explicit rootDir may make an out-of-project source illegal to
+  // compile. Its emit boundaries are outside this source-only bridge.
+  for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
+   const config=ts.parseConfigFileTextToJson(name,text).config as {compilerOptions?:{rootDir?:unknown}}|undefined;
+   if(config?.compilerOptions?.rootDir!==undefined)return undefined;
+  }
+  // A consumer project can import a recorded source directly. Restrict this
+  // bridge to standalone declarations whose exports do not depend on another
+  // project's module or ambient declaration resolution.
+  const text=files[target];if(text===undefined)return undefined;
+  const parsed=ts.createSourceFile(target,text,ts.ScriptTarget.Latest,true);
+  const references=ts.preProcessFile(text,true,false);
+  if(!ts.isExternalModule(parsed)||references.importedFiles.length||references.referencedFiles.length||references.typeReferenceDirectives.length||
+   references.libReferenceDirectives.length||references.isLibFile||parsed.statements.some(statement=>
+    ts.isImportDeclaration(statement)||ts.isImportEqualsDeclaration(statement)||ts.isExportDeclaration(statement)||
+    ts.isExportAssignment(statement)||ts.isModuleDeclaration(statement)))return undefined;
+ }
  for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
   const parsed=ts.parseConfigFileTextToJson(name,text);
   if(parsed.error||parsed.config?.compilerOptions?.outDir!==undefined)return undefined;
  }
  const resolver=historicalTsResolver(project.resolutionFiles);if(resolver.incomplete)return undefined;
  const sources=new Map(project.sourceFiles.map(name=>[ROOT+'/'+name,files[name]!]));
+ if(externalTarget)sources.set(ROOT+'/'+target,files[target]!);
  // Exact consumer text can witness a move only when no other recorded
  // project source has the same content at this endpoint.
  const sourceHashes=new Map<string,string>(),hashCounts=new Map<string,number>();
@@ -39,6 +59,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
  const uniqueConsumers=new Set([...hashCounts].filter(([,count])=>count===1).map(([hash])=>hash));
  const resolveInProject=(from:string,spec:string)=>{
   const result=resolver.resolve(from,spec);
+  if(externalTarget&&result.path===target&&!/^\.{1,2}\//.test(spec))return {incomplete:true};
   return result.path&&!sources.has(ROOT+'/'+result.path)?{incomplete:true}:result;
  };
  const dirs=new Set<string>([ROOT,'/']);
@@ -162,6 +183,7 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
     const resolvedImport=resolveInProject(consumer,statement.moduleSpecifier.text);
     incomplete||=resolvedImport.incomplete;
     if(!resolvedImport.path)continue;
+    if(externalTarget&&resolvedImport.path!==target)continue;
     for(const specifier of importedNames(statement.importClause)){
      // Namespace imports do not identify one exported declaration.
      if(ts.isNamespaceImport(specifier.declaration))continue;
@@ -191,6 +213,45 @@ function bindings(files:Record<string,string>,target:string):{items:Map<string,B
   }
   return {items,incomplete,uniqueConsumers};
  }catch{return undefined;}
+}
+
+/** Include direct source imports from independently configured projects.
+ * Each consumer is checked using its own recorded configuration. Project
+ * reference output redirects and package-based resolution remain unsupported.
+ */
+function bindings(files:Record<string,string>,target:string):ReturnType<typeof projectBindings>{
+ const primary=projectBindings(files,target);if(!primary)return undefined;
+ const configs=Object.keys(files).filter(name=>HISTORICAL_TS_CONFIG.test(name)).sort();
+ if(configs.length<2)return primary;
+ if(configs.length>4){primary.incomplete=true;return primary;}
+ for(const config of configs){
+  const directory=path.posix.dirname(config),anchor=path.posix.join(directory,'__parallax_anchor__.ts');
+  const project=historicalTsProject(files,anchor);
+  if(!project){primary.incomplete=true;continue;}
+  if(project.sourceFiles.includes(target))continue;
+  const resolver=historicalTsResolver(project.resolutionFiles);
+  if(resolver.incomplete){primary.incomplete=true;continue;}
+  const importsTarget=project.sourceFiles.some(name=>{
+   const imports=ts.preProcessFile(files[name]!,true,false).importedFiles;
+   return imports.some(item=>/^\.{1,2}\//.test(item.fileName)&&resolver.resolve(name,item.fileName).path===target);
+  });
+  if(!importsTarget)continue;
+  const external=projectBindings(files,target,anchor);
+  if(!external){primary.incomplete=true;continue;}
+  primary.incomplete||=external.incomplete;
+  for(const [id,binding] of external.items){
+   if(primary.items.has(id)||primary.items.size>=MAX_BINDINGS){primary.incomplete=true;primary.items.delete(id);continue;}
+   primary.items.set(id,binding);
+  }
+ }
+ // A consumer move requires unique text across the entire recorded inventory,
+ // including independently configured projects.
+ const counts=new Map<string,number>();
+ for(const [name,text] of Object.entries(files))if(/\.(?:ts|tsx)$/i.test(name)){
+  const hash=digest(text);counts.set(hash,(counts.get(hash)??0)+1);
+ }
+ primary.uniqueConsumers=new Set([...counts].filter(([,count])=>count===1).map(([hash])=>hash));
+ return primary;
 }
 
 /** Compare checker-resolved imports at two endpoints. This is evidence of

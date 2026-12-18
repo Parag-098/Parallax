@@ -1,5 +1,10 @@
 # Current release gate
 
+- [x] Hosted Windows and Linux validation and dependency audit passed for implementation revision `0b46968` in [run 50225517918](https://github.com/Parag-098/Parallax/actions/runs/50225517918).
+- [x] Locally package and inspect the updated VSIX and verify its checksum.
+- [ ] Resolve mandatory product gaps and external acceptance items listed in [FINAL_STATUS.md](FINAL_STATUS.md).
+- [ ] Obtain separate authorization for publication.
+
 - [x] Windows clean installation, build, lint, type checking and full instrumented tests
 - [x] WSL clean installation, build, lint and full tests
 - [x] Installed Windows VSIX and native automated accessibility checks

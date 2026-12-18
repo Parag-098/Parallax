@@ -30,6 +30,14 @@ In VS Code, open Extensions, select the `…` menu and choose **Install from VSI
 
 For a source checkout, install the project dependencies with `npm install`, then run `npm run build`. Use the repository's documented packaging command when you need a local VSIX. See `docs/RELEASING.md` in the checkout for release checks.
 
+## Exporting selected history
+
+Stop recording in every window using the workspace. Run **Parallax: Export Selected File History Sessions**, select closed sessions, and review the paths, metadata and destination before confirming. The source remains unchanged. File-history exports exclude sidecars. See [file history archives](docs/features/file-history-archives.md) for CLI commands and limits.
+
+## Deleting or restoring closed sessions
+
+Stop recording in every window and close older Parallax hosts. Run **Parallax: Delete Closed History Sessions** to select sessions, choose a private backup outside the workspace and review the preview. Confirm to delete the selected metadata. Content blobs remain until separately collected. **Parallax: Restore Deleted History** previews restoration from the retained backup. Stores with sidecar records are currently refused. See [closed-session deletion](docs/features/history-session-deletion.md) for limits and interrupted recovery.
+
 ## Troubleshooting
 
 If no events appear, confirm the workspace is trusted, recording is enabled, and the file is eligible under the exclusion settings. Check the Extension Host log for errors. A changed set of workspace roots uses a separate history identity. Existing history remains in its original storage.

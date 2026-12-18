@@ -1,5 +1,9 @@
 # Current release assessment
 
+## Current assessment
+
+Full release acceptance remains open. The current implementation, package evidence and platform assessments are recorded in [FINAL_STATUS.md](FINAL_STATUS.md). Selected closed-session export, guarded deletion and restoration of file history and validated event-linked memory notes, Windows-to-WSL isolation, and the non-monotonic regression demonstration have bounded verification. Other sidecars, broader causal execution and semantic coverage remain incomplete. Earlier dated records below are historical.
+
 ## Causal archive candidate - 2026-12-18
 
 Explicitly selected causal reports can be exported and imported with replayed verification links, change identities and whole-file plans. Hunk plans remain local. Build, lint, type checking, targeted tests and package inspection passed. The candidate SHA-256 is `f35fb82a719709620f4855e88ffd06ea24f4dc846e259c2fa92739bf8b3967a2`. Independent review approved. The preceding hosted run passed all platform and audit jobs. Full directive acceptance remains open.
@@ -114,24 +118,24 @@ The workspace benchmark and the bounded credential-pattern scan passed within th
 
 The records below describe earlier source states and candidates.
 
-# Current release gate · 2026-12-17
+# Current release gate Â· 2026-12-17
 
 The full directive remains partial and release-blocked. Clean installation, build, lint, type checks, full tests, package inspection and installed-host acceptance passed locally on Windows and Linux. The final VSIX is in artifacts/final-acceptance. Real Codex boundary delivery, delegated Linux isolation and local llama.cpp inference passed within the documented fixtures. Hosted CI, macOS, Remote WSL, manual assistive-technology and wider native layout review, official Ollama, legal review and remaining mandatory product capabilities remain open. No publication is authorized.
 
-## File-history archive milestone · 2026-12-16
+## File-history archive milestone Â· 2026-12-16
 
 Bounded offline file-history export and isolated staging are available through the CLI and VS Code commands. The archive preserves closed file sessions and checkpoints. Auxiliary sidecars and active-history merging remain open. Native dialog and cross-platform acceptance remain unverified. No release handover or current-source VSIX has been produced.
 
 
-## Latest milestone · 2026-12-16
+## Latest milestone Â· 2026-12-16
 
 The full product remains partial and release-blocked. New source includes project knowledge, manual agent tasks, selected-file reproduction workspace materialization, editable issue drafts, aggregate local AI architecture and memory explanations, and repeated verification failure signals. Native visual acceptance and real external providers remain unverified. No current-source VSIX or final release handover has been produced.
 
-## Current acceptance gate · 2026-12-16
+## Current acceptance gate Â· 2026-12-16
 
 The full directive remains partial and release-blocked. The current source includes the integrated workspace tools, Python parser, dependency graph, categorized memory and CLI inspection additions. The latest source validation is recorded in TEST_MATRIX.md. No current-source VSIX was produced. Prior candidate results below remain historical.
 
-# Release Acceptance Record — 2026-12-15
+# Release Acceptance Record â€” 2026-12-15
 
 - Product status: **Partial; not release-ready for the full target directive.**
 - Branch: `main`; no commit or push created.
@@ -223,7 +227,7 @@ The full directive remains partial and release-blocked. The current source inclu
 | Fresh `npm ci` | Passed | Clean dependency installation completed; 221 packages added and 0 vulnerabilities reported. `npm test` and Extension Host integration passed afterward. |
 | Screenshot/accessibility/general performance | Not run | Search-specific benchmark evidence is recorded above; no visual theme, systematic accessibility, or broader performance review was run. |
 
-## Directive §34 acceptance map
+## Directive Â§34 acceptance map
 
 Statuses below distinguish verified current behavior from the full target directive. This map does not grant release approval. The task dependencies and detailed command records remain in [TASKS.md](TASKS.md) and [TEST_MATRIX.md](TEST_MATRIX.md).
 
@@ -232,7 +236,7 @@ Statuses below distinguish verified current behavior from the full target direct
 | 1 | Clean dependency install and build | Implemented | Clean npm ci, production build, lint and type checks passed on Windows. The isolated WSL Node 22 snapshot also passed. |
 | 2 | Extension activates | Implemented | Windows VS Code 1.150 source-host checks passed, including restart and marked-preview probes. The current VSIX activated from its installed extension directory on Windows and Linux. |
 | 3 | Package installs locally | Implemented | The current VSIX installed into a fresh isolated Windows profile. Actual installed-extension activation, recording, shutdown and the broader copied-harness host suite passed. |
-| 4 | Existing useful functionality remains operational | Partial | Current text history, Git metadata, search, restore, and verification paths have regression coverage; the directive’s broader capabilities remain incomplete. |
+| 4 | Existing useful functionality remains operational | Partial | Current text history, Git metadata, search, restore, and verification paths have regression coverage; the directiveâ€™s broader capabilities remain incomplete. |
 | 5 | Development history records correctly | Partial | Supported text capture, public Git metadata, task lifecycle, debug boundaries, session boundaries and shutdown persistence are exercised. Real offline Codex start/stop delivery passed. Arbitrary terminal, test and debugger output remains outside the supported scope. |
 | 6 | Historical workspace reconstruction is accurate | Partial | Corruption, missing content, snapshots, retention anchors, schema-v1 fingerprint bytes, seeded event histories, and both exact-256-MiB padded and 925,000-entry manifest reads are covered; other key distributions, cold-disk behavior, and broad large-history evidence remain. |
 | 7 | Checkpoints work | Partial | Snapshot/checkpoint persistence, retention, and anchors are tested; large-history paging and broader interactive flows remain incomplete. |
@@ -240,7 +244,7 @@ Statuses below distinguish verified current behavior from the full target direct
 | 9 | Development Black Box works with supported sources | Partial | Task, terminal, diagnostic and agent observations use bounded sidecars. Real Codex turn boundaries and Claude session boundaries passed offline. Timing links are non-causal and provider coverage remains limited. |
 | 10 | Verification outcomes match workspace state | Partial | Confirmed profiles record bounded endpoint evidence. Opt-in environment fingerprints, configured Jest test identities and delivered mutation counts are available. Arbitrary runners and complete mutation attribution remain unsupported. |
 | 11 | Last Known Working State works | Partial | The command compares bounded fingerprints with passing records and offers guarded recovery. Multi-root selection and removal during verification passed Windows host tests. Broader locator and platform acceptance remain open. |
-| 12 | Causal Rewind isolates regression-inducing changes | Partial | Bounded file and text-hunk minimization matches failure signatures, detects flakiness and caches subset/complement runs. Real delegated Linux isolation verified interacting changes. General runners and Windows execution remain open. |
+| 12 | Causal Rewind isolates regression-inducing changes | Partial | Bounded file and text-hunk minimization matches failure signatures, detects flakiness and caches subset/complement runs. Real delegated Linux isolation verified interacting changes. An opt-in Windows-to-WSL provider passed focused execution and cancellation checks. General runners and native Windows execution remain open. |
 | 13 | Selective recovery preserves unrelated changes | Partial | Single-file hunks, symbol labels and bounded multi-file three-way plans support preview, conflict refusal and journaled application. Verified experimental hunks map to manual recovery. Broader semantic selection remains open. |
 | 14 | Recovery conflicts and failures are handled safely | Partial | Preview, confirmation, rollback, durable journal, and restart recovery are tested; parent-path TOCTOU and manual progress cancellation remain. |
 | 15 | Agent task recording works through verified integrations | Partial | Real offline Codex stop, interruption and declined permission, Claude session boundaries and Copilot CLI 1.0.105 direct-executable boundaries passed. Cline and Cursor delivery and generic reports remain unverified. |

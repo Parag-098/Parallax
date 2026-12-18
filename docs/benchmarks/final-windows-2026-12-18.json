@@ -1,0 +1,297 @@
+{
+  "benchmark-workspaces": {
+    "platform": "win32",
+    "arch": "x64",
+    "node": "v24.16.0",
+    "runs": 3,
+    "warmup": 1,
+    "gc": true,
+    "results": [
+      {
+        "files": 100,
+        "bytes": 60850,
+        "reports": [
+          {
+            "name": "inventory-references",
+            "medianMs": 89.91,
+            "samples": [
+              {
+                "ms": 91.46,
+                "sampledRssDelta": 73728
+              },
+              {
+                "ms": 84.65,
+                "sampledRssDelta": 53248
+              },
+              {
+                "ms": 89.91,
+                "sampledRssDelta": 1495040
+              }
+            ]
+          },
+          {
+            "name": "inventory-with-contents",
+            "medianMs": 84.79,
+            "samples": [
+              {
+                "ms": 84.79,
+                "sampledRssDelta": 122880
+              },
+              {
+                "ms": 88.21,
+                "sampledRssDelta": 4096
+              },
+              {
+                "ms": 82.91,
+                "sampledRssDelta": 356352
+              }
+            ]
+          },
+          {
+            "name": "reconstruct-workspace",
+            "medianMs": 30.66,
+            "samples": [
+              {
+                "ms": 38.05,
+                "sampledRssDelta": 90112
+              },
+              {
+                "ms": 30.66,
+                "sampledRssDelta": 12288
+              },
+              {
+                "ms": 29.28,
+                "sampledRssDelta": 28672
+              }
+            ]
+          },
+          {
+            "name": "append-100-events",
+            "medianMs": 227.9,
+            "samples": [
+              {
+                "ms": 234.13,
+                "sampledRssDelta": 1814528
+              },
+              {
+                "ms": 222.25,
+                "sampledRssDelta": 1507328
+              },
+              {
+                "ms": 227.9,
+                "sampledRssDelta": 1654784
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "files": 1000,
+        "bytes": 608500,
+        "reports": [
+          {
+            "name": "inventory-references",
+            "medianMs": 842.85,
+            "samples": [
+              {
+                "ms": 839.26,
+                "sampledRssDelta": 753664
+              },
+              {
+                "ms": 842.85,
+                "sampledRssDelta": 602112
+              },
+              {
+                "ms": 939.71,
+                "sampledRssDelta": 14401536
+              }
+            ]
+          },
+          {
+            "name": "inventory-with-contents",
+            "medianMs": 876.01,
+            "samples": [
+              {
+                "ms": 876.01,
+                "sampledRssDelta": 1261568
+              },
+              {
+                "ms": 867.45,
+                "sampledRssDelta": 1851392
+              },
+              {
+                "ms": 892.48,
+                "sampledRssDelta": 1490944
+              }
+            ]
+          },
+          {
+            "name": "reconstruct-workspace",
+            "medianMs": 280.2,
+            "samples": [
+              {
+                "ms": 285.45,
+                "sampledRssDelta": 557056
+              },
+              {
+                "ms": 279.84,
+                "sampledRssDelta": 147456
+              },
+              {
+                "ms": 280.2,
+                "sampledRssDelta": 225280
+              }
+            ]
+          },
+          {
+            "name": "append-100-events",
+            "medianMs": 241.5,
+            "samples": [
+              {
+                "ms": 241.5,
+                "sampledRssDelta": 4399104
+              },
+              {
+                "ms": 246.32,
+                "sampledRssDelta": 3821568
+              },
+              {
+                "ms": 238.44,
+                "sampledRssDelta": 3137536
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "files": 5000,
+        "bytes": 3042500,
+        "reports": [
+          {
+            "name": "inventory-references",
+            "medianMs": 4720.55,
+            "samples": [
+              {
+                "ms": 4770.61,
+                "sampledRssDelta": 954368
+              },
+              {
+                "ms": 4720.55,
+                "sampledRssDelta": 56954880
+              },
+              {
+                "ms": 4714.51,
+                "sampledRssDelta": 0
+              }
+            ]
+          },
+          {
+            "name": "inventory-with-contents",
+            "medianMs": 5286.54,
+            "samples": [
+              {
+                "ms": 5286.54,
+                "sampledRssDelta": 1273856
+              },
+              {
+                "ms": 5785.98,
+                "sampledRssDelta": 1458176
+              },
+              {
+                "ms": 5043.74,
+                "sampledRssDelta": 1794048
+              }
+            ]
+          },
+          {
+            "name": "reconstruct-workspace",
+            "medianMs": 1503.96,
+            "samples": [
+              {
+                "ms": 1515.99,
+                "sampledRssDelta": 1748992
+              },
+              {
+                "ms": 1459.68,
+                "sampledRssDelta": 1187840
+              },
+              {
+                "ms": 1503.96,
+                "sampledRssDelta": 1196032
+              }
+            ]
+          },
+          {
+            "name": "append-100-events",
+            "medianMs": 350.77,
+            "samples": [
+              {
+                "ms": 269.61,
+                "sampledRssDelta": 0
+              },
+              {
+                "ms": 350.77,
+                "sampledRssDelta": 0
+              },
+              {
+                "ms": 663.05,
+                "sampledRssDelta": 0
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "benchmark-history-search": {
+    "fixture": "local JSONL + sparse index; one session; all 25,000 events match",
+    "runs": 5,
+    "warmupRuns": 1,
+    "sequenceSlots": 25000,
+    "retainedResults": 5000,
+    "retainedResultTextCharacters": 255000,
+    "latencyMs": {
+      "median": 141.25,
+      "p95": 177.84,
+      "max": 177.84
+    },
+    "heapUsedBytes": {
+      "medianBefore": 7280272,
+      "medianAfter": 8777480
+    },
+    "retainedHeapDeltaBytes": {
+      "median": 1497208,
+      "p95": 1509008,
+      "max": 1509008
+    },
+    "node": "v24.16.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "benchmark-content-search": {
+    "fixture": "local JSONL + sparse index; one session; 25,000 mixed create/modify/save events; one repeated verified text blob",
+    "runs": 5,
+    "warmupRuns": 1,
+    "sequenceSlots": 25000,
+    "retainedResults": 200,
+    "blobsVerifiedPerQuery": 1,
+    "retainedResultTextCharacters": 14970,
+    "latencyMs": {
+      "median": 247.51,
+      "p95": 256.97,
+      "max": 256.97
+    },
+    "heapUsedBytes": {
+      "medianBefore": 6073728,
+      "medianAfter": 6194976
+    },
+    "retainedHeapDeltaBytes": {
+      "median": 121248,
+      "p95": 198016,
+      "max": 198016
+    },
+    "node": "v24.16.0",
+    "platform": "win32",
+    "arch": "x64"
+  }
+}
