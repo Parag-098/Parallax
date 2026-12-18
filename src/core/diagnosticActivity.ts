@@ -6,6 +6,7 @@ import * as os from 'os';
 import { constants as fsConstants } from 'fs';
 import { randomUUID } from 'crypto';
 import { sameStableStorageIdentity } from './storageIdentity';
+import { assertHistoryImportComplete } from './store';
 
 export interface DiagnosticSeverityCounts {
   error: number;
@@ -151,6 +152,7 @@ export class DiagnosticActivityStore {
           await fs.lstat(path.join(this.historyRoot,'.parallax-history-deletion-pending'));
           throw new Error('History deletion is pending; restore the retained history backup before updating diagnostics');
         }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+        await assertHistoryImportComplete(this.historyRoot);
       }
       return await task();
     } finally {

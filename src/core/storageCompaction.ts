@@ -17,7 +17,7 @@ import { CodexToolActivityStore } from './codexToolActivity';
 import { validateClaudeSessionBoundary } from './claudeSessionBoundaries';
 import { validateClineTaskBoundary } from './clineTaskBoundaries';
 import { validateCopilotSessionBoundary } from './copilotSessionBoundaries';
-import { validateCursorSessionBoundary } from './cursorSessionBoundaries';
+import { validateCursorSessionBoundary, validateGrokTerminalBoundary } from './cursorSessionBoundaries';
 import { MAX_CAUSAL_REPORT_BYTES, validateStoredCausalResult } from './causalResults';
 import { canonicalManifestFingerprint, summarizeVerificationEntries, VerificationEntry, VerificationHistoryLink } from './verification';
 import { containsLikelySecret } from './secretDetection';
@@ -291,7 +291,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
  for(const [name,validate] of [
   ['cline-task-boundaries-v1',validateClineTaskBoundary],
   ['copilot-session-boundaries-v1',validateCopilotSessionBoundary],
-  ['cursor-session-boundaries-v1',validateCursorSessionBoundary]
+  ['cursor-session-boundaries-v1',validateCursorSessionBoundary],['grok-terminal-session-boundaries-v1',validateGrokTerminalBoundary]
  ] as const){
   if(!copySidecars||!names.includes(name))continue;
   const dir=path.join(root,name),info=await fs.lstat(dir,{bigint:true});
@@ -413,8 +413,9 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
     continue;
    }
    const configNames:Record<string,string>={'codex-hook-config-v1.json':'codex','claude-hook-config-v1.json':'claude-code',
-    'cline-hook-config-v1.json':'cline','copilot-hook-config-v1.json':'copilot-cli','cursor-hook-config-v1.json':'cursor'};
-   const temporary=/^((?:codex|claude|cline|copilot|cursor)-hook-config-v1\.json|agent-hook-control-v1\.json|codex-tool-control-v1\.json)\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/.exec(child);
+    'cline-hook-config-v1.json':'cline','copilot-hook-config-v1.json':'copilot-cli','cursor-hook-config-v1.json':'cursor',
+    'grok-terminal-hook-config-v1.json':'grok-terminal'};
+   const temporary=/^((?:codex|claude|cline|copilot|cursor|grok-terminal)-hook-config-v1\.json|agent-hook-control-v1\.json|codex-tool-control-v1\.json)\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/.exec(child);
    if(temporary){
     const info=await fs.lstat(path.join(directory,child),{bigint:true}).catch(error=>{
      if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;
@@ -473,7 +474,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   if(copySidecars&&name==='causal-results-v1')continue;
   if(copySidecars&&name==='manual-agent-tasks-v1')continue;
   if(copySidecars&&name==='black-box')continue;
-  if(copySidecars&&['cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1'].includes(name))continue;
+  if(copySidecars&&['cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','grok-terminal-session-boundaries-v1'].includes(name))continue;
   if(name==='recorder.lock'&&maintenanceCheck){await maintenanceCheck();continue;}
   if (name === 'content' || name === 'catalog-v1') {
    const stat = await fs.lstat(path.join(root, name));
@@ -709,7 +710,7 @@ export async function compactStorage(config: InspectionConfig, output: string, c
  await makeDirectory('content');
  if (prepared.entries.some(entry => entry.name === 'catalog-v1/state.json'))
   await makeDirectory('catalog-v1');
- for(const directory of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1'])if(prepared.entries.some(entry=>entry.name.startsWith(directory+'/')))
+ for(const directory of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','grok-terminal-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1'])if(prepared.entries.some(entry=>entry.name.startsWith(directory+'/')))
   await makeDirectory(directory);
  if(prepared.entries.some(entry=>entry.name.startsWith('black-box/')))await makeDirectory('black-box');
  if(prepared.entries.some(entry=>entry.name.startsWith('black-box/claude-session-boundaries-v1/')))

@@ -46,9 +46,10 @@ import { claudeHookSetupSnippet } from './core/claudeHookSetup';
 import { copilotHookSetupSnippet } from './core/copilotHookSetup';
 import { clineHookSetupFiles } from './core/clineHookSetup';
 import { cursorHookSetupSnippet } from './core/cursorHookSetup';
+import { grokTerminalHookSetupSnippet } from './core/grokTerminalHookSetup';
 import { CopilotSessionBoundaryStore } from './core/copilotSessionBoundaries';
 import { ClineTaskBoundaryStore } from './core/clineTaskBoundaries';
-import { CursorSessionBoundaryStore } from './core/cursorSessionBoundaries';
+import { CursorSessionBoundaryStore, GrokTerminalBoundaryStore } from './core/cursorSessionBoundaries';
 import { CLAUDE_BOUNDARY_LIMIT, ClaudeSessionBoundaryStore } from './core/claudeSessionBoundaries';
 import { HistorySearchCancelledError, HistorySearchCursor, HistorySearchResult, parseHistorySearchQuery, searchHistoryPage } from './core/historySearch';
 import { ContentSearchCursor, HistoricalContentLimit, HistoricalContentSearchPage, HistoricalContentSearchResult, searchHistoricalContent, searchHistoricalContentPage } from './core/historicalContentSearch';
@@ -62,7 +63,7 @@ import { reviewIntroducedCredentials } from './core/credentialChangeReview';
 import { auditHistoricalPrivacy } from './core/historicalPrivacyAudit';
 import { isMigrationSqlCandidate } from './core/migrationRisk';
 import { reviewIntroducedMigrationSql } from './core/migrationChangeReview';
-import { DependencyReviewCancelledError, reviewProhibitedDependencies, validateProhibitedDependencies } from './core/dependencyRisk';
+import { DependencyReviewCancelledError, isPythonRequirementsPath, reviewProhibitedDependencies, validateProhibitedDependencies, validateProhibitedPythonDependencies } from './core/dependencyRisk';
 import { TemporalSymbolSearchCancelledError } from './core/temporalSymbolParser';
 import { TemporalSymbolLimit, TemporalSymbolSearchPage, TemporalSymbolSearchResult, searchHistoricalSymbol } from './core/temporalSymbolSearch';
 import { DevelopmentMemoryStore, MemoryEvidence, MEMORY_CATEGORIES, searchMemoryNotes, exportMemoryNotes } from './core/developmentMemory';
@@ -99,6 +100,7 @@ import { AgentRiskSignal, analyzeAgentRiskSignals, validateAgentRiskPolicy } fro
 import { visibleHistoricalEventIds } from './core/historicalVisibility';
 import { EXPERIMENT_WORKSPACE_MARKER, ExperimentWorkspaceManager, isManagedExperimentWorkspaceRoot, ManagedExperimentWorkspace, validExperimentName, parseExperimentWorkspaceBudget } from './core/experimentWorkspaces';
 import { prepareCodexExperimentLaunch } from './core/codexExperimentLaunch';
+import { prepareClaudeExperimentLaunch } from './core/claudeExperimentLaunch';
 import { compareExperimentPerformance, parseExperimentPerformanceProfiles } from './core/experimentPerformance';
 import { measureExperimentTextChanges } from './core/experimentMetrics';
 import { listConfigurationHistory } from './core/configurationHistory';
@@ -178,6 +180,7 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
   vscode.commands.registerCommand('parallax.copyCopilotHookSetup',()=>copyAdditionalHookSetup(context,'copilot-cli')),
   vscode.commands.registerCommand('parallax.copyClineHookSetup',()=>copyAdditionalHookSetup(context,'cline')),
   vscode.commands.registerCommand('parallax.copyCursorHookSetup',()=>copyAdditionalHookSetup(context,'cursor')),
+  vscode.commands.registerCommand('parallax.copyGrokTerminalHookSetup',()=>copyAdditionalHookSetup(context,'grok-terminal')),
   vscode.commands.registerCommand('parallax.showAdditionalAgentBoundaries',()=>showAdditionalAgentBoundaries(context)),
   vscode.commands.registerCommand('parallax.showClaudeSessionBoundaries',()=>showClaudeSessionBoundaries(context)));
  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(()=>{
@@ -336,8 +339,8 @@ async function showClaudeSessionBoundaries(context:vscode.ExtensionContext):Prom
   })),{title:'Claude Code session boundaries',placeHolder:'Newest 100 observations at most'});
  }catch{void vscode.window.showWarningMessage('Claude Code boundary storage is unavailable.');}
 }
-async function copyAdditionalHookSetup(context:vscode.ExtensionContext,adapter:'copilot-cli'|'cline'|'cursor'):Promise<void>{
- const roots=[...(vscode.workspace.workspaceFolders??[])],label=adapter==='copilot-cli'?'Copilot CLI':adapter==='cline'?'Cline':'Cursor';
+async function copyAdditionalHookSetup(context:vscode.ExtensionContext,adapter:'copilot-cli'|'cline'|'cursor'|'grok-terminal'):Promise<void>{
+ const roots=[...(vscode.workspace.workspaceFolders??[])],label=adapter==='copilot-cli'?'Copilot CLI':adapter==='cline'?'Cline':adapter==='cursor'?'Cursor':'Grok Build Terminal';
  if(shuttingDown||deactivated||!vscode.workspace.isTrusted||roots.length!==1||roots[0]!.uri.scheme!=='file'||
   vscode.env.remoteName||isolatedPreviewWorkspace||workspaceTransitioning){
   void vscode.window.showWarningMessage(`${label} hooks require one trusted local workspace and a local Extension Host.`);return;
@@ -346,8 +349,10 @@ async function copyAdditionalHookSetup(context:vscode.ExtensionContext,adapter:'
  const configPath=path.join(directory,(adapter==='copilot-cli'?'copilot':adapter)+'-hook-config-v1.json');
  try{
   const snippet=adapter==='copilot-cli'?copilotHookSetupSnippet(context.extensionPath,configPath):
-   adapter==='cursor'?cursorHookSetupSnippet(context.extensionPath,configPath):JSON.stringify(clineHookSetupFiles(context.extensionPath,configPath),null,2);
+   adapter==='cursor'?cursorHookSetupSnippet(context.extensionPath,configPath):
+   adapter==='grok-terminal'?grokTerminalHookSetupSnippet(context.extensionPath,configPath):JSON.stringify(clineHookSetupFiles(context.extensionPath,configPath),null,2);
   const instructions=adapter==='cline'?'The copied JSON maps hook filenames to script contents. Create the corresponding files in the Cline hooks directory using the provider guide.':
+   adapter==='grok-terminal'?'Save the copied JSON as .grok/hooks/parallax-boundaries.json and review the project trust prompt in Grok.':
    `Merge the copied JSON into your ${label} user hook configuration using the provider guide.`;
   const approved=await vscode.window.showInformationMessage(`Review ${label} boundary hooks.`,{modal:true,
    detail:`These hooks store local observation times, boundary kinds and hashed provider identifiers under ${path.dirname(directory)}. Prompts, responses, commands, paths and other payload fields are discarded. Enable Parallax: Black Box Agent Capture Enabled to authorize capture. ${instructions} Remove the hooks and disable capture to stop.\n\n${snippet}`},'Copy setup');
@@ -365,9 +370,9 @@ async function showAdditionalAgentBoundaries(context:vscode.ExtensionContext):Pr
  if(!roots.length){void vscode.window.showInformationMessage('Open a workspace to inspect agent boundaries.');return;}
  const id=workspaceIdentity(roots),root=path.dirname(agentHookDirectory(context,id));
  const results=await Promise.allSettled([new CopilotSessionBoundaryStore(root,id).entries(),
-  new ClineTaskBoundaryStore(root,id).entries(),new CursorSessionBoundaryStore(root,id).entries()]);
+  new ClineTaskBoundaryStore(root,id).entries(),new CursorSessionBoundaryStore(root,id).entries(),new GrokTerminalBoundaryStore(root,id).entries()]);
  if(workspaceIdentity(vscode.workspace.workspaceFolders??[])!==id)return;
- const labels=['Copilot CLI','Cline','Cursor'];
+ const labels=['Copilot CLI','Cline','Cursor','Grok Build Terminal'];
  const rows=results.flatMap((result,index)=>result.status==='fulfilled'?result.value.map(row=>({
   label:labels[index]+' · '+row.kind.replace('-', ' '),observedAt:row.observedAt,
   detail:'Provider-reported boundary · authorship unverified'
@@ -389,7 +394,8 @@ function readAgentBoundaryView(context:vscode.ExtensionContext,id:string,fresh=f
   new ClaudeSessionBoundaryStore(directory,id).entries().then(rows=>rows.map(r=>({provider:'Claude Code' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
   new CopilotSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Copilot CLI' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
   new ClineTaskBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cline' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
-  new CursorSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cursor' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt})))
+  new CursorSessionBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Cursor' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt}))),
+  new GrokTerminalBoundaryStore(root,id).entries().then(rows=>rows.map(r=>({provider:'Grok Build Terminal' as const,observationId:r.observationId,kind:r.kind,observedAt:r.observedAt})))
  ]).then(results=>({rows:results.flatMap(result=>result.status==='fulfilled'?result.value as AgentBoundaryView[]:[])
   .sort((a,b)=>b.observedAt-a.observedAt||a.observationId.localeCompare(b.observationId)),unavailable:results.some(r=>r.status==='rejected')}));
  });
@@ -900,7 +906,7 @@ async function showSemanticSymbolHistory():Promise<void>{
   const selectedLineage=lineage[0]!.item;
   const destination=await pickCurrentHistoryItems([
    {label:'Open declaration',witness:undefined as number|undefined},
-   ...selectedLineage.witnesses.map((w,index)=>({label:`Import ${w.localNames[0]} · line ${w.lines[0]}`,description:w.consumerPaths.join(' → '),witness:index}))
+   ...selectedLineage.witnesses.map((w,index)=>({label:`Import ${w.localNames[0]} · line ${w.lines[0]}`,description:w.consumerPaths.join(' → '),detail:w.consumerBasis.join(' · '),witness:index}))
   ],{title:'Inspect semantic evidence',placeHolder:'Choose the declaration or a resolved import witness'},current);
   if(!destination?.length||!current())return;
   const witnessIndex=destination[0]!.witness;
@@ -923,23 +929,39 @@ async function showStructuralSymbolHistory():Promise<void>{
  await sessionReady;const history=store,sessionId=viewedSessionId;
  if(!history||!sessionId){void vscode.window.showInformationMessage('Select a recorded history session first.');return;}
  const policy=historicalAccessPolicy(),visible=createHistoricalPathVisibility(policy.patterns,policy.rootPrefixes);
- const current=()=>store===history&&viewedSessionId===sessionId&&historicalAccessMatches(policy)&&!shuttingDown&&!deactivated;
+ const current=()=>store===history&&viewedSessionId===sessionId&&historicalAccessMatches(policy)&&!shuttingDown&&!deactivated&&!workspaceTransitioning;
  try{
   const page=await history.eventPage(sessionId,Number.MAX_SAFE_INTEGER,1000);
   if(!current())return;
   const paths=[...new Set(page.flatMap(event=>[event.path,event.oldPath]).filter((name):name is string=>
-   !!name&&/\.(ts|tsx|js|jsx|py)$/i.test(name)&&visible(name)))];
-  const selected=await vscode.window.showQuickPick(paths.map(name=>({label:name,name})),{title:'Choose a historical source file'});
+   !!name&&visible(name)))];
+  const choices:{label:string;name?:string;enterPath?:boolean}[]=paths.map(name=>({label:name,name}));
+  choices.push({label:'Enter a recorded path for text search…',enterPath:true});
+  const selected=await vscode.window.showQuickPick(choices,{title:'Choose a historical source file'});
   if(!selected||!current())return;
+  if(selected.enterPath){
+   const name=await vscode.window.showInputBox({title:'Recorded path for text search',prompt:'Enter the exact workspace-relative history path.',validateInput:value=>{
+    try{assertSafeRestorePath(value);return visible(value)?undefined:'This path is excluded or unavailable';}catch{return'Enter a safe workspace-relative path';}
+   }});
+   if(name&&current())await searchHistoricalContentCommand({sessionId,path:name});return;
+  }
+  if(!selected.name)return;
+  if(!/\.(ts|tsx|js|jsx|py)$/i.test(selected.name)){
+   await searchHistoricalContentCommand({sessionId,path:selected.name});return;
+  }
+  const selectedPath=selected.name;
   const result=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Comparing structural symbol history',cancellable:true},
-   async(_progress,token)=>compareHistoricalSymbols(history,sessionId,selected.name,{excludePatterns:policy.patterns,
+   async(_progress,token)=>compareHistoricalSymbols(history,sessionId,selectedPath,{excludePatterns:policy.patterns,
     multiRootPrefixes:policy.rootPrefixes,includeStructure:true,isCancelled:()=>token.isCancellationRequested||!current()}));
   if(!current())return;
-  if(!result.changes.length){void vscode.window.showInformationMessage(`No supported declaration changes found. Coverage is ${result.coverage}.`);return;}
+  if(!result.changes.length){
+   const action=await vscode.window.showInformationMessage(`No supported declaration changes found. Coverage is ${result.coverage}.`,'Search file text');
+   if(action&&current())await searchHistoricalContentCommand({sessionId,path:selectedPath});return;
+  }
   const picked=await vscode.window.showQuickPick(result.changes.map(change=>({
    label:`${change.change} · ${change.name} · ${change.kind}`,
    description:`${change.container.length?change.container.join('.')+'.':''}#${change.sequence}`,
-   detail:`${change.after?.path??change.before?.path??selected.name} · ${change.changeDetail?.replace(/-/g,' ')??'syntactic declaration evidence'}`,change,
+   detail:`${change.after?.path??change.before?.path??selectedPath} · ${change.changeDetail?.replace(/-/g,' ')??'syntactic declaration evidence'}`,change,
   })),{title:'Structural symbol changes',placeHolder:`${result.coverage} coverage · ${result.versionsScanned} versions · ${result.limits.join(', ')}`,
    matchOnDescription:true,matchOnDetail:true});
   if(!picked||!current())return;
@@ -1353,7 +1375,7 @@ async function manageExperimentWorkspaces(context:vscode.ExtensionContext,prefer
    {title:'Manage experiment workspaces'});
   if(!selected||shuttingDown||deactivated)return;
   const history=store;
-  const actions=selected.copy.status==='ready'?['Open copy',...(history?.workspaceId===selected.copy.workspaceId?['Compare and review merge','Compare with another experiment','Launch Codex in copy']:[]),'Archive experiment','Review deletion']:
+  const actions=selected.copy.status==='ready'?['Open copy',...(history?.workspaceId===selected.copy.workspaceId?['Compare and review merge','Compare with another experiment','Launch Codex in copy','Launch Claude Code in copy']:[]),'Archive experiment','Review deletion']:
    selected.copy.status==='archived'?['Restore archive','Review deletion']:['Review deletion'];
   const action=await vscode.window.showQuickPick(actions,{title:'Choose workspace action'});
   if(!action||shuttingDown||deactivated)return;
@@ -1361,31 +1383,34 @@ async function manageExperimentWorkspaces(context:vscode.ExtensionContext,prefer
    const copy=await manager.open(selected.copy.id);
    await vscode.commands.executeCommand('vscode.openFolder',vscode.Uri.file(copy.root),true);return;
   }
-  if(action==='Launch Codex in copy'){
-   const current=()=>!shuttingDown&&!deactivated&&vscode.workspace.isTrusted&&!vscode.env.remoteName&&
+  if(action==='Launch Codex in copy'||action==='Launch Claude Code in copy'){
+   const provider=action==='Launch Codex in copy'?'Codex':'Claude Code';
+   const prepare=provider==='Codex'?prepareCodexExperimentLaunch:prepareClaudeExperimentLaunch;
+   const current=()=>!shuttingDown&&!deactivated&&!workspaceTransitioning&&!isolatedPreviewWorkspace&&vscode.workspace.isTrusted&&!vscode.env.remoteName&&
     !!history&&store===history&&history.workspaceId===selected.copy.workspaceId;
-   if(!current()){void vscode.window.showWarningMessage('Open the trusted local source workspace to launch Codex.');return;}
-   const executable=await vscode.window.showOpenDialog({title:'Select the native Codex executable you trust',
+   if(!current()){void vscode.window.showWarningMessage('Open the trusted local source workspace to launch '+provider+'.');return;}
+   const executable=await vscode.window.showOpenDialog({title:'Select the native '+provider+' executable you trust',
     canSelectFiles:true,canSelectFolders:false,canSelectMany:false});
    if(!executable?.[0]||executable[0].scheme!=='file'||!current())return;
-   const prompt=await vscode.window.showInputBox({title:'Codex task for this experiment',
-    prompt:'This prompt and relevant copy content may be sent to the Codex model provider.',
+   const prompt=await vscode.window.showInputBox({title:provider+' task for this experiment',
+    prompt:'This prompt and relevant copy content may be sent to the '+provider+' model provider.',
     validateInput:value=>!value.trim()?'Enter a task':value.length>2000||/[\0\r\n]/.test(value)?'Use one line of at most 2,000 characters':undefined});
    if(prompt===undefined||!current())return;
    const copy=await manager.open(selected.copy.id);
-   const launch=await prepareCodexExperimentLaunch(executable[0].fsPath,copy.root,prompt);
+   const launch=await prepare(executable[0].fsPath,copy.root,prompt);
    if(!current())return;
-   const confirmed=await vscode.window.showWarningMessage('Launch Codex in this experiment copy?',{modal:true,
+   const behavior=provider==='Codex'?'Workspace-write is requested; enforcement depends on the installed Codex sandbox.':'Interactive default permission mode is requested. Claude Code may save its own session history.';
+   const confirmed=await vscode.window.showWarningMessage('Launch '+provider+' in this experiment copy?',{modal:true,
     detail:'Executable: '+launch.executable+'\nCopy: '+copy.root+'\nTask: '+prompt+
-     '\nCodex may send source and the task to its model provider. Configured hooks and tools may run, and your Codex policies may apply. Workspace-write is requested; enforcement depends on the installed Codex sandbox. The copy is not an isolation boundary. Terminal output is visible and the task may appear in process arguments.'},'Launch Codex');
-   if(confirmed!=='Launch Codex'||!current())return;
+     '\nThe agent may send source and the task to its model provider. Configured hooks and tools may run, and your provider policies may apply. '+behavior+' The copy is not an isolation boundary. Terminal output is visible and the task may appear in process arguments.'},'Launch '+provider);
+   if(confirmed!=='Launch '+provider||!current())return;
    const latest=await manager.open(copy.id);
    if(latest.root!==copy.root||latest.fingerprint!==copy.fingerprint||!current())return;
-   const verified=await prepareCodexExperimentLaunch(launch.executable,latest.root,prompt);
-   if(verified.identity!==launch.identity||!current()){
+   const verified=await prepare(executable[0].fsPath,latest.root,prompt);
+   if(verified.executable!==launch.executable||verified.identity!==launch.identity||!current()){
     void vscode.window.showWarningMessage('The executable or experiment changed. Review the launch again.');return;
    }
-   const terminal=vscode.window.createTerminal({name:'Parallax Codex experiment',cwd:latest.root,
+   const terminal=vscode.window.createTerminal({name:'Parallax '+provider+' experiment',cwd:latest.root,
     shellPath:verified.executable,shellArgs:verified.args});
    terminal.show();return;
   }
@@ -2438,7 +2463,12 @@ async function reviewSessionRiskSignals():Promise<void>{
   if(!selectedSession||selectedSession.workspaceId!==currentStore.workspaceId){void vscode.window.showInformationMessage('The selected Parallax history session is unavailable in this workspace.');return;}
   const policy=riskAnalysisPolicy(),settings=vscode.workspace.getConfiguration('parallax');
   const prohibited=validateProhibitedDependencies(settings.get<unknown>('riskSignals.prohibitedNpmPackages',[]));
-  const dependencyPolicyCurrent=()=>JSON.stringify(vscode.workspace.getConfiguration('parallax').get<unknown>('riskSignals.prohibitedNpmPackages',[]))===JSON.stringify(prohibited);
+  const prohibitedPython=validateProhibitedPythonDependencies(settings.get<unknown>('riskSignals.prohibitedPythonPackages',[]));
+  const dependencyPolicyCurrent=()=>{
+   const current=vscode.workspace.getConfiguration('parallax');
+   return JSON.stringify(current.get<unknown>('riskSignals.prohibitedNpmPackages',[]))===JSON.stringify(prohibited)&&
+    JSON.stringify(current.get<unknown>('riskSignals.prohibitedPythonPackages',[]))===JSON.stringify(prohibitedPython);
+  };
   const agentPolicy={expectedPathGlobs:settings.get<string[]>('riskSignals.expectedPathGlobs',[]),
    testProfileIds:settings.get<string[]>('riskSignals.testProfileIds',[]),
    repairProfileIds:settings.get<string[]>('riskSignals.repairProfileIds',[]),
@@ -2496,16 +2526,16 @@ async function reviewSessionRiskSignals():Promise<void>{
    }
   }
   let dependencyIds:ReadonlySet<string>=new Set<string>(),dependencyIncomplete=false;
-  if(prohibited.length&&policy.severities['dependency-policy']!=='off'){
-   const candidates=window.events.filter(event=>event.path?.split('/').at(-1)==='package.json'&&
+  if((prohibited.length||prohibitedPython.length)&&policy.severities['dependency-policy']!=='off'){
+   const candidates=window.events.filter(event=>!!event.path&&(prohibited.length&&event.path.split('/').at(-1)==='package.json'||prohibitedPython.length&&isPythonRequirementsPath(event.path))&&
     ['create','modify','save'].includes(event.kind)&&isVisible(event.path)&&(!event.oldPath||isVisible(event.oldPath)));
-   const scan=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing recorded npm dependency declarations',cancellable:true},async(_progress,token)=>{
+   const scan=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Reviewing recorded dependency declarations',cancellable:true},async(_progress,token)=>{
     const cancelled=()=>token.isCancellationRequested||!reviewCurrent()||!dependencyPolicyCurrent();
     let permitted:Set<string>;const verifiedPrevious=new Map<string,string>(),verifiedCreates=new Set<string>(),observedCreates=new Set<string>();
     try{permitted=await visibleHistoricalEventIds(currentStore,selectedSessionId,candidates,access.patterns,access.rootPrefixes,cancelled,undefined,verifiedPrevious,verifiedCreates,observedCreates);}
     catch{return undefined;}
     const result=await reviewProhibitedDependencies(candidates.filter(event=>permitted.has(event.id)),{
-     prohibited,visible:isVisible,verifiedPrevious,verifiedCreates,observedCreates,read:(hash,maxBytes)=>currentStore.getContentBounded(hash,maxBytes),cancelled});
+     prohibited,prohibitedPython,visible:isVisible,verifiedPrevious,verifiedCreates,observedCreates,read:(hash,maxBytes)=>currentStore.getContentBounded(hash,maxBytes),cancelled});
     return {...result,incomplete:result.incomplete||permitted.size!==candidates.length};
    });
    if(!reviewCurrent()||!dependencyPolicyCurrent())return;
@@ -2680,10 +2710,10 @@ function historicalContentStatus(page:HistoricalContentSearchPage):string{
  const descriptions:Record<HistoricalContentLimit,string>={catalog:'incomplete session catalog coverage',baseline:'unavailable or incomplete baseline manifests',provenance:'unavailable or excluded path provenance','sessions':'the 100-session search limit', 'sequence-slots':'the 25,000-event-position scan limit','unique-blobs':'the 500-unique-blob limit','blob-bytes':'the 2 MiB per-blob limit','total-bytes':'the 32 MiB total-read limit',results:'the 200-result limit'};
  const notes:string[]=[];if(page.limitReached.length)notes.push(`Reached ${page.limitReached.map(limit=>descriptions[limit]).join(' and ')}`);else if(page.truncated&&!page.skippedBlobs)notes.push('The search ended before all eligible history could be checked');if(page.skippedBlobs)notes.push(`${page.skippedBlobs} missing, unreadable, corrupt, invalid-UTF-8, or size-limited content blob(s) were skipped`);return notes.join(' · ');
 }
-async function searchHistoricalContentCommand():Promise<void>{
+async function searchHistoricalContentCommand(scope?:{sessionId:string;path:string}):Promise<void>{
  if(shuttingDown||deactivated)return;
- await sessionReady;const currentStore=store;if(!currentStore){void vscode.window.showInformationMessage('Open a workspace before searching historical file content.');return;}const sameWorkspace=():boolean=>store===currentStore&&workspaceIdentity(vscode.workspace.workspaceFolders??[])===currentStore.workspaceId;
- const input=await vscode.window.showInputBox({title:'Search Historical Content',prompt:'Search text in recorded file versions. All text terms must match the same version. Current exclusions apply.',placeHolder:'"old error message" path:src/ kind:modify after:2026-12-01',validateInput:value=>{try{const query=parseHistorySearchQuery(value);if(!query.clauses.some(clause=>clause.field==='text'))return'Enter at least one text term to search historical content';if(query.clauses.some(clause=>clause.field==='checkpoint'))return'Checkpoint filters are not supported for historical content search';return undefined;}catch(error){return error instanceof Error?error.message:'Invalid search query';}}});
+ await sessionReady;const currentStore=store;if(!currentStore){void vscode.window.showInformationMessage('Open a workspace before searching historical file content.');return;}const sameWorkspace=():boolean=>!workspaceTransitioning&&store===currentStore&&workspaceIdentity(vscode.workspace.workspaceFolders??[])===currentStore.workspaceId&&(!scope||viewedSessionId===scope.sessionId);
+ const input=await vscode.window.showInputBox({title:'Search Historical Content',prompt:scope?`Search recorded text in ${scope.path}. All text terms must match the same version.`:'Search text in recorded file versions. All text terms must match the same version. Current exclusions apply.',placeHolder:'"old error message" path:src/ kind:modify after:2026-12-01',validateInput:value=>{try{const query=parseHistorySearchQuery(value);if(!query.clauses.some(clause=>clause.field==='text'))return'Enter at least one text term to search historical content';if(query.clauses.some(clause=>clause.field==='checkpoint'))return'Checkpoint filters are not supported for historical content search';return undefined;}catch(error){return error instanceof Error?error.message:'Invalid search query';}}});
  if(input===undefined||shuttingDown||deactivated||!sameWorkspace())return;
  try{
   const access=historicalAccessPolicy();
@@ -2691,7 +2721,7 @@ async function searchHistoricalContentCommand():Promise<void>{
   let cursor:ContentSearchCursor|undefined,selected:HistoricalContentSearchResult|undefined;
   while(!selected){
    const page=await vscode.window.withProgress({location:vscode.ProgressLocation.Window,title:'Searching Historical Content',cancellable:true},
-    async(progress,token)=>searchHistoricalContentPage(currentStore,input,{excludePatterns:access.patterns,multiRootPrefixes:access.rootPrefixes,
+    async(progress,token)=>searchHistoricalContentPage(currentStore,input,{excludePatterns:access.patterns,multiRootPrefixes:access.rootPrefixes,scope,
      isCancelled:()=>token.isCancellationRequested||!searchCurrent(),onProgress:state=>progress.report({message:`${state.scannedSequenceSlots.toLocaleString()} positions scanned · ${state.blobsRead.toLocaleString()} blobs verified`})},cursor));
    if(!searchCurrent())return;
    const status=historicalContentStatus(page),items:HistoricalContentQuickPickItem[]=page.results.map(result=>({label:result.path,description:`${new Date(result.timestamp).toLocaleString()} · ${result.sessionId.slice(0,8)} · #${result.sequence}`,detail:result.snippet,result}));
@@ -3292,7 +3322,77 @@ class TimelineProvider implements vscode.WebviewViewProvider {
  private view?:vscode.WebviewView;
  private viewSubscription?:vscode.Disposable;
   private visibilitySubscription?:vscode.Disposable;
+ private testCausalWorkflowActive=false;
  constructor(private readonly context:vscode.ExtensionContext){if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(
+  vscode.commands.registerCommand('_parallax.testWslCausalWorkflow',async(action:unknown,apply:unknown=false)=>{
+   const roots=vscode.workspace.workspaceFolders??[],root=roots[0];
+   if(process.platform!=='linux'||vscode.env.remoteName!=='wsl'||roots.length!==1||root?.uri.scheme!=='file'||
+    !/^\/var\/tmp\/parallax-wsl-causal-[a-f0-9]{32}\/workspace$/.test(root.uri.fsPath)||
+    !vscode.workspace.isTrusted||typeof apply!=='boolean'||!['ready','inspect','verify','investigate','experiment','recover'].includes(String(action)))throw new Error('Invalid isolated WSL workflow fixture');
+   if(await fs.realpath(root.uri.fsPath)!==root.uri.fsPath||vscode.workspace.workspaceFolders?.[0]?.uri.toString()!==root.uri.toString())
+    throw new Error('Isolated workflow fixture root changed');
+   await sessionReady;await flushPending();
+   if(action==='ready')return {recording,sessionId:session?.id,workspaceId:store?.workspaceId,
+    storageRoot:store?path.join(this.context.globalStorageUri.fsPath,store.workspaceId):undefined};
+   if(this.testCausalWorkflowActive)throw new Error('Isolated workflow fixture is already active');
+   const warnings:string[]=[],errors:string[]=[],information:string[]=[],previews:string[]=[],confirmations:string[]=[];
+   const keys=['showQuickPick','showWarningMessage','showErrorMessage','showInformationMessage','showTextDocument','withProgress'] as const;
+   const descriptors=keys.map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+   const replace=(key:typeof keys[number],value:unknown)=>Object.defineProperty(vscode.window,key,{configurable:true,value});
+   this.testCausalWorkflowActive=true;
+   try{
+   replace('showQuickPick',async(items:unknown,options?:{canPickMany?:boolean;title?:string})=>{
+    if(!Array.isArray(items))throw new Error('Invalid fixture selection');
+    if(options?.canPickMany){
+     if(items.length!==2||items.some(item=>!item||!['a.txt (whole file)','b.txt (whole file)'].includes(item.label)))
+      throw new Error('Unexpected recovery path');
+     return items;
+    }
+    if(options?.title==='Select the observed Python test failure category')return items.find(item=>item==='assertion');
+    if(options?.title==='Choose experiment granularity')return items.find(item=>item.mode==='file');
+    if(action==='verify')return items.find(item=>item?.profile?.id==='wsl-causal-fixture');
+    if(action==='investigate'&&options?.title==='Investigate a failed verification')return items[0];
+    throw new Error('Unexpected fixture selection');
+   });
+   replace('showWarningMessage',async(message:unknown,...args:unknown[])=>{
+    warnings.push(String(message));
+    if(!args.some(arg=>!!arg&&typeof arg==='object'&&'modal' in arg))return undefined;
+    confirmations.push(String(message));
+    if(action==='verify'&&args.includes('Run verification'))return 'Run verification';
+    if(action==='experiment'&&args.includes('Run experiment'))return 'Run experiment';
+    if(action==='recover'&&args.includes('Apply recovery'))return apply?'Apply recovery':undefined;
+    throw new Error('Unexpected fixture confirmation');
+   });
+   replace('showErrorMessage',async(message:unknown)=>{errors.push(String(message));});
+   replace('showInformationMessage',async(message:unknown)=>{information.push(String(message));});
+   replace('showTextDocument',async(document:vscode.TextDocument)=>{previews.push(document.getText());});
+   replace('withProgress',async(_options:unknown,task:(progress:vscode.Progress<{message?:string;increment?:number}>,token:vscode.CancellationToken)=>Thenable<unknown>)=>{
+    const cancellation=new vscode.CancellationTokenSource();
+    try{return await task({report:()=>undefined},cancellation.token);}finally{cancellation.dispose();}
+   });
+    if(action==='verify'){
+     const profiles=parseVerificationProfiles(vscode.workspace.getConfiguration('parallax').get<unknown>('verificationProfiles',[]));
+     const profile=profiles.find(item=>item.id==='wsl-causal-fixture');
+     if(!profile||profile.program!=='/usr/bin/python3'||profile.cwd!=='.'||JSON.stringify(profile.args)!==
+      JSON.stringify(['-m','unittest','test_interaction.Interaction.test_combination']))throw new Error('Unexpected fixture verification profile');
+     await vscode.commands.executeCommand('parallax.runVerification');
+    }else if(action==='investigate')await vscode.commands.executeCommand('parallax.investigateRegression');
+    else if(action==='experiment'||action==='recover'){
+     const selected=this.investigation;
+     if(!selected||selected.history!==store||selected.data.sessionId!==viewedSessionId)throw new Error('No current investigation');
+     await this.message({type:action==='experiment'?'run-regression-experiment':'review-experimental-recovery',
+      sessionId:selected.data.sessionId,fingerprint:selected.data.fingerprint});
+    }
+   }finally{
+    try{for(const [key,descriptor] of descriptors){
+     if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);
+    }}finally{this.testCausalWorkflowActive=false;}
+   }
+   const selected=this.investigation;
+   return {sessionId:selected?.data.sessionId,changes:selected?.data.changes.map(change=>change.path)??[],profileMatch:selected?.data.profileMatch,
+    units:this.experimentSelection?.plan.units.filter(unit=>this.experimentSelection?.units.includes(unit.id)).map(unit=>unit.path)??[],
+    warnings,errors,information,previews,confirmations};
+  }),
   vscode.commands.registerCommand('_parallax.testRestoreWorkspaceAt',(events:unknown,sequence:unknown,targetSession:unknown)=>{if(!Array.isArray(events)||typeof sequence!=='number'||!Number.isSafeInteger(sequence)||sequence<0||typeof targetSession!=='string'||!/^[\w-]{1,128}$/.test(targetSession))throw new Error('Invalid test restore target');return this.restoreWorkspaceAt(events as HistoryEvent[],sequence,targetSession);}),
   vscode.commands.registerCommand('_parallax.testRestoreFile',(historyPath:unknown,historical:unknown,events:unknown,sequence:unknown)=>{if(typeof historyPath!=='string'||historyPath.length>4096||!(historical===undefined||typeof historical==='string')||!Array.isArray(events)||typeof sequence!=='number'||!Number.isSafeInteger(sequence)||sequence<0)throw new Error('Invalid single-file restore test target');return this.restore(historyPath,historical as string|undefined,events as HistoryEvent[],sequence);}),
   vscode.commands.registerCommand('_parallax.testRestoreSelectedHunks',(historyPath:unknown,historical:unknown,events:unknown,sequence:unknown)=>{if(typeof historyPath!=='string'||historyPath.length>4096||typeof historical!=='string'||!Array.isArray(events)||typeof sequence!=='number'||!Number.isSafeInteger(sequence)||sequence<0)throw new Error('Invalid selective recovery test target');return this.restoreSelectedHunks(historyPath,historical,events as HistoryEvent[],sequence);}),

@@ -32,11 +32,16 @@ describe('historical semantic binding evidence',()=>{
   const result=historicalSemanticBindings(before,after,'lib/src/core.ts');
   assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/src/use.ts');
   assert.equal(result.entries[0]?.relation,'rename-candidate');
+  const rootBefore={'tsconfig.json':'{"references":[{"path":"lib"}],"include":["app/src/**/*.ts"]}',
+   'lib/tsconfig.json':'{"compilerOptions":{"composite":true},"include":["src/**/*.ts"]}','lib/src/core.ts':before['lib/src/core.ts'],
+   'app/src/use.ts':before['app/src/use.ts']};
+  const rootAfter={...rootBefore,'lib/src/core.ts':after['lib/src/core.ts'],'app/src/use.ts':after['app/src/use.ts']};
+  assert.equal(historicalSemanticBindings(rootBefore,rootAfter,'lib/src/core.ts').entries[0]?.relation,'rename-candidate');
   const excluded={'app/tsconfig.json':'{"files":["src/other.ts"]}','app/src/other.ts':''};
   const excludedResult=historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts');
   assert.equal(excludedResult.status,'bounded');assert.deepEqual(excludedResult.entries,[]);
  });
- it('withholds cross-project evidence for references and dependent targets',()=>{
+ it('withholds cross-project evidence for unsupported references and dependent targets',()=>{
   const files={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
    'lib/core.ts':'export function value() { return 1; }',
    'lib/dependency.ts':'export const n = 1;',
@@ -50,6 +55,33 @@ describe('historical semantic binding evidence',()=>{
   for(const extra of cases){
    const input={...files,...extra};
    assert.deepEqual(historicalSemanticBindings(input,input,'lib/core.ts').entries,[]);
+  }
+ });
+ it('checks direct recorded composite project references without reading build outputs',()=>{
+  const before={'lib/tsconfig.json':'{"compilerOptions":{"composite":true},"include":["src/**/*.ts"]}',
+   'app/tsconfig.json':'{"references":[{"path":"../lib"}],"include":["src/**/*.ts"]}',
+   'lib/src/core.ts':'export function oldName() { return 1; }',
+   'app/src/use.ts':"import { oldName as run } from '../../lib/src/core'; run();"};
+  const after={...before,'lib/src/core.ts':'export function newName() { return 1; }',
+   'app/src/use.ts':"import { newName as run } from '../../lib/src/core'; run();"};
+  const result=historicalSemanticBindings(before,after,'lib/src/core.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/src/use.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+  for(const config of ['{"references":[{"path":"../../outside"}]}',
+   '{"references":[{"path":"../missing"}]}','{"references":[{"path":"../lib"},{"path":"../lib"}]}']){
+   const invalid={...before,'app/tsconfig.json':config};
+   assert.deepEqual(historicalSemanticBindings(invalid,invalid,'lib/src/core.ts').entries,[]);
+  }
+  const cyclic={...before,'lib/tsconfig.json':'{"compilerOptions":{"composite":true},"references":[{"path":"../app"}]}',
+   'app/tsconfig.json':'{"compilerOptions":{"composite":true},"references":[{"path":"../lib"}]}'};
+  assert.deepEqual(historicalSemanticBindings(cyclic,cyclic,'lib/src/core.ts').entries,[]);
+  const excluded={...before,'lib/tsconfig.json':'{"compilerOptions":{"composite":true},"files":["src/other.ts"]}',
+   'lib/src/other.ts':'export const other=1;'};
+  assert.deepEqual(historicalSemanticBindings(excluded,excluded,'lib/src/core.ts').entries,[]);
+  for(const options of ['{"composite":true,"declaration":false}','{"composite":true,"noEmit":true}',
+   '{"composite":true,"rootDir":"./src"}','{"composite":true,"outDir":"./dist"}']){
+   const invalid={...before,'lib/tsconfig.json':'{"compilerOptions":'+options+'}'};
+   assert.deepEqual(historicalSemanticBindings(invalid,invalid,'lib/src/core.ts').entries,[]);
   }
  });
  it('follows explicit re-exports inside an independently configured consumer project',()=>{

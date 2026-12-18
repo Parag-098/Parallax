@@ -425,6 +425,32 @@ def check():
             return answer
         check_socket_boundary(module, root)
         assert run(mode='probe')['kind'] == 'probe'
+        # Exercise package imports through the production supervisor, including
+        # manifest validation and the existing sandbox boundary.
+        package_files = {
+            'pkg/__init__.py': 'base = 2\n',
+            'pkg/sub/__init__.py': '"""\n>>> base\n2\n"""\nfrom .. import base\n',
+            'pkg/sub/helper.py': 'value = 3\n',
+            'pkg/sub/example.py': ('"""\n>>> value + base\n5\n"""\n'
+                                   'from .helper import value\nfrom .. import base\n'),
+            'pkg/sub/failure.py': ('"""\n>>> value + base\n6\n"""\n'
+                                   'from .helper import value\nfrom .. import base\n'),
+        }
+        manifest = []
+        for name, content in package_files.items():
+            filename = os.path.join(root, *name.split('/'))
+            os.makedirs(os.path.dirname(filename), exist_ok=True)
+            data_bytes = content.encode()
+            with open(filename, 'wb') as stream:
+                stream.write(data_bytes)
+            manifest.append(dict(path=name, hash=hashlib.sha256(data_bytes).hexdigest()))
+        assert run(framework='doctest', testId='pkg/sub/example.py', files=manifest)['outcome'] == 'pass'
+        assert run(framework='doctest', testId='pkg/sub/__init__.py', files=manifest)['outcome'] == 'pass'
+        failed = run(framework='doctest', testId='pkg/sub/failure.py', files=manifest)
+        assert failed['outcome'] == 'target-failure' and re.fullmatch(r'[a-f0-9]{64}', failed['signature'])
+        assert run(framework='doctest', testId='pkg/sub/failure.py', files=manifest)['signature'] == failed['signature']
+        missing_init = [entry for entry in manifest if entry['path'] != 'pkg/sub/__init__.py']
+        assert run(framework='doctest', testId='pkg/sub/example.py', files=missing_init)['kind'] == 'error'
         assert run()['outcome'] == 'pass'
         failure = run(testId='test_example.Example.test_failure')
         assert failure['outcome'] == 'target-failure'

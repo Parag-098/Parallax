@@ -65,7 +65,7 @@ export function createLinuxTerminationGuard(child:Pick<ChildProcess,'kill'>,onSt
 const HASH=/^[a-f0-9]{64}$/;
 const TEST=/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}$/;
 const PYTEST=/^(?:[A-Za-z_][A-Za-z0-9_-]*\/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}(?:\[[A-Za-z0-9_.-]{1,32}\])?$/;
-const DOCTEST=/^[A-Za-z_][A-Za-z0-9_]*\.py$/;
+const DOCTEST=/^(?:[A-Za-z_][A-Za-z0-9_]*\/){0,8}[A-Za-z_][A-Za-z0-9_]*\.py$/;
 const digest=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function checkLimits(l:LinuxExperimentLimits):void {
   for(const [value,min,max] of [[l.diskBytes,16*1024*1024,512*1024*1024],
@@ -83,6 +83,14 @@ export function validateExperimentTarget(target:LinuxExperimentTarget):void {
   if(typeof target.testId!=='string'||target.testId.length>256||
     !(framework==='unittest'?TEST.test(target.testId):framework==='pytest'?PYTEST.test(target.testId):framework==='doctest'&&DOCTEST.test(target.testId))||
     !['assertion','error'].includes(target.category)||framework==='pytest'&&containsLikelySecret(target.testId))throw new Error('Invalid Python test target');
+}
+
+/** Nested doctests require explicit, verified packages in the candidate manifest. */
+export function hasDoctestManifestTarget(files:Readonly<Record<string,string>>,target:string):boolean{
+ if(!DOCTEST.test(target)||target.length>256||!Object.hasOwn(files,target))return false;
+ const parts=target.split('/');
+ for(let i=1;i<parts.length;i++)if(!Object.hasOwn(files,parts.slice(0,i).join('/')+'/__init__.py'))return false;
+ return true;
 }
 
 /**
@@ -109,7 +117,7 @@ export class LinuxExperimentProvider {
     const files=Object.entries(input.files).sort(([a],[b])=>a<b?-1:a>b?1:0);
     if(files.some(([name,hash])=>!safeFile(name)||!HASH.test(hash)))throw new Error('Invalid experiment manifest');
     if(input.framework==='pytest'&&!Object.hasOwn(input.files,input.testId.split('::')[0]!))throw new Error('Pytest target is not in the experiment manifest');
-    if(input.framework==='doctest'&&!Object.hasOwn(input.files,input.testId))throw new Error('Doctest target is not in the experiment manifest');
+    if(input.framework==='doctest'&&!hasDoctestManifestTarget(input.files,input.testId))throw new Error('Doctest target or package initializer is not in the experiment manifest');
     return digest({version:1,provider:this.config,sourceRoot:input.sourceRoot,files,
       testId:input.testId,category:input.category,...(input.framework==='pytest'||input.framework==='doctest'?{framework:input.framework}:{})});
   }

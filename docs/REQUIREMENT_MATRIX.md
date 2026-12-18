@@ -335,9 +335,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/verificationManifest.ts](../src/core/verificationManifest.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/verificationExecution.ts](../src/core/verificationExecution.ts), [src/core/windowsJobRunner.ts](../src/core/windowsJobRunner.ts), [src/extension.ts](../src/extension.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/verificationMutationWatch.ts](../src/verificationMutationWatch.ts), [src/core/junitEvidence.ts](../src/core/junitEvidence.ts)
 - **Entry points** Parallax: Run Verification Profile
 - **Tests** [test/verificationManifest.test.ts](../test/verificationManifest.test.ts), [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/verificationEvidence.test.ts](../test/verificationEvidence.test.ts), [test/junitEvidence.test.ts](../test/junitEvidence.test.ts)
-- **Recorded evidence** Configured profiles link bounded endpoint manifests and optional environment, test and delivered mutation evidence. Opt-in hashed per-path counts use manifest namespaces and report incomplete coverage.
+- **Recorded evidence** Configured profiles link bounded endpoint manifests to results. Optional environment fingerprints, Jest/JUnit IDs and statuses, and delivered mutation counts and hashed per-path IDs are stored separately. Multi-root namespaces and exclusions are covered. Arbitrary test runners and complete mutation attribution remain unsupported. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-001
-- **Remaining work** Arbitrary test runners and authoritative mutation authorship remain unsupported.
+- **Remaining work** Arbitrary test observation and mutation attribution remain limited
 - **Release blocking** Yes
 
 <a id="task-ver-003"></a>
@@ -347,9 +347,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/lastKnownWorkingState.ts](../src/core/lastKnownWorkingState.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Parallax: Locate Last Known Working State
 - **Tests** [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts)
-- **Recorded evidence** Complete linked passing endpoints support bounded path comparisons across local roots. Missing links, invalid lineage and changed exclusions suppress path detail.
+- **Recorded evidence** Locate the newest complete passing state per profile and compare eligible fingerprints and bounded path changes across local roots using linked, replay-verified history. Missing links or changed exclusions fail closed. See verification-recorder and verified workspace locator tests. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-002
-- **Remaining work** Broader platform acceptance remains pending.
+- **Remaining work** Expand linked endpoint support and platform checks
 - **Release blocking** Yes
 
 <a id="task-ver-004"></a>
@@ -359,9 +359,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/lastKnownWorkingStatePreview.ts](../src/core/lastKnownWorkingStatePreview.ts), [src/core/causalRewind.ts](../src/core/causalRewind.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Locate Last Known Working State, cleanup command
 - **Tests** [test/causalRewind.test.ts](../test/causalRewind.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts)
-- **Recorded evidence** Verified local single-root and multi-root states support marked temporary previews and guarded recovery. Real Windows isolated VS Code windows validated recording suppression, cleanup and unchanged originals.
+- **Recorded evidence** Linked complete passing states support bounded single-root and multi-root temporary previews, explicit guarded recovery and tracked cleanup. Real Windows VS Code windows verified preview recording suppression, unchanged originals and cleanup for both layouts. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-003, TIME-001, REC-001
-- **Remaining work** Workspace trust and third-party extension behavior remain controlled by VS Code and the user.
+- **Remaining work** Verify actual second-window lifecycle and multi-root support
 - **Release blocking** Yes
 
 <a id="task-causal-001"></a>
@@ -371,7 +371,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/causalRewind.ts](../src/core/causalRewind.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/wslExperiment.ts](../src/core/wslExperiment.ts), [resources/wsl-experiment-bridge.py](../resources/wsl-experiment-bridge.py), [src/core/linuxExperiment.ts](../src/core/linuxExperiment.ts), [src/core/nativeWorkspaceUri.ts](../src/core/nativeWorkspaceUri.ts), [resources/linux-experiment.py](../resources/linux-experiment.py), [scripts/remote-wsl-causal-acceptance.cjs](../scripts/remote-wsl-causal-acceptance.cjs)
 - **Entry points** Parallax: Investigate Failed Verification
 - **Tests** [test/causalRewind.test.ts](../test/causalRewind.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/wslExperiment.test.ts](../test/wslExperiment.test.ts), [test/linuxExperiment.test.ts](../test/linuxExperiment.test.ts), [test/nativeWorkspaceUri.test.ts](../test/nativeWorkspaceUri.test.ts)
-- **Recorded evidence** Verified endpoint materialization, opt-in Linux x86-64 isolation and an explicitly configured Windows-to-WSL bridge are implemented. Real delegated-cgroup tests passed locally and in a Remote WSL extension host launched inside a delegated service. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Verified endpoint materialization, opt-in Linux x86-64 isolation and a Windows-to-WSL bridge support Python unittest, pytest and doctest. Real delegated-cgroup tests passed locally and in Remote WSL. The Windows bridge passed with a delegated systemd user scope. Ordinary WSL hosts may lack delegation. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** VER-002, TIME-001
 - **Remaining work** Native Windows isolation and WSL hosts without delegation
 - **Release blocking** Yes
@@ -383,7 +383,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/causalMinimizer.ts](../src/core/causalMinimizer.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/wslExperiment.ts](../src/core/wslExperiment.ts), [src/core/linuxExperiment.ts](../src/core/linuxExperiment.ts), [src/core/causalDependencyGroups.ts](../src/core/causalDependencyGroups.ts)
 - **Entry points** Run isolated experiment
 - **Tests** [test/causalMinimizer.test.ts](../test/causalMinimizer.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/wslExperiment.test.ts](../test/wslExperiment.test.ts), [test/linuxExperiment.test.ts](../test/linuxExperiment.test.ts), [test/causalDependencyGroups.test.ts](../test/causalDependencyGroups.test.ts)
-- **Recorded evidence** Bounded subset/complement minimization supports whole files and text hunks, repeated observations, cached outcomes, failure signatures and Python dependency hints. Hints do not constrain individual removal. Other platforms and additional test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Bounded subset/complement minimization supports whole files and text hunks, repeated observations, cached outcomes, failure signatures and Python dependency hints. Unittest, pytest and doctest use the restricted provider. Native Windows isolation and other runtimes remain open. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CAUSAL-001
 - **Remaining work** Native providers and additional test frameworks
 - **Release blocking** Yes
@@ -392,10 +392,10 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### CAUSAL-003
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/regressionInvestigation.ts](../src/core/regressionInvestigation.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/causalMinimizer.ts](../src/core/causalMinimizer.ts), [src/core/causalChangePlan.ts](../src/core/causalChangePlan.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx)
+- **Source** [src/core/regressionInvestigation.ts](../src/core/regressionInvestigation.ts), [src/core/causalExperiment.ts](../src/core/causalExperiment.ts), [src/core/causalMinimizer.ts](../src/core/causalMinimizer.ts), [src/core/causalChangePlan.ts](../src/core/causalChangePlan.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx), [scripts/remote-wsl-causal-acceptance.cjs](../scripts/remote-wsl-causal-acceptance.cjs)
 - **Entry points** Investigate Failed Verification
 - **Tests** [test/regressionInvestigation.test.ts](../test/regressionInvestigation.test.ts), [test/causalExperiment.test.ts](../test/causalExperiment.test.ts), [test/causalResults.test.ts](../test/causalResults.test.ts), [test/causalChangePlan.test.ts](../test/causalChangePlan.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts)
-- **Recorded evidence** The sidebar connects bounded file or text-hunk experiments to manual, previewed recovery. Reports retain the unit plan and read older records. Test code can falsify its own outcomes, so results are advisory. Other platforms and additional test frameworks remain open. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** The sidebar connects bounded file or text-hunk experiments to manual, previewed recovery. A delegated Remote WSL host passed the complete investigation, minimization, cancelled and confirmed recovery, and post-recovery verification workflow. The fixture stubs UI selections and confirmations. Results remain advisory. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CAUSAL-002, REC-003
 - **Remaining work** Broader platform providers and test frameworks
 - **Release blocking** Yes
@@ -419,7 +419,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/unifiedBlackBox.ts](../src/core/unifiedBlackBox.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/diagnosticActivity.ts](../src/core/diagnosticActivity.ts), [src/core/terminalActivity.ts](../src/core/terminalActivity.ts), [src/core/debugActivity.ts](../src/core/debugActivity.ts), [src/core/codexToolActivity.ts](../src/core/codexToolActivity.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx), [src/core/mutationAttribution.ts](../src/core/mutationAttribution.ts), [src/core/mutationAttributionSources.ts](../src/core/mutationAttributionSources.ts), [src/core/mutationAttributionView.ts](../src/core/mutationAttributionView.ts)
 - **Entry points** Development activity timeline
 - **Tests** [test/unifiedBlackBox.test.ts](../test/unifiedBlackBox.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts), [test/mutationAttribution.test.ts](../test/mutationAttribution.test.ts)
-- **Recorded evidence** The unified session timeline combines history, verification, tasks, terminals, debug boundaries, diagnostics and workspace agent/tool observations. Mutation evidence distinguishes recorded operations, unverified reports, temporal overlaps, ambiguity and unknown sources. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** The unified timeline combines history, verification, task, terminal, debug, diagnostic and agent observations. Mutation evidence separates recorded recovery, unverified reports, temporal overlaps, ambiguity and unknown sources. Regression endpoints use the latest matching visible operation. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** BLACKBOX-001
 - **Remaining work** Broader capture sources and interactive acceptance
 - **Release blocking** Yes
@@ -452,36 +452,36 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### AGENT-002
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/agentActivity.ts](../src/core/agentActivity.ts), [src/core/codexToolActivity.ts](../src/core/codexToolActivity.ts), [src/core/manualAgentTasks.ts](../src/core/manualAgentTasks.ts), [src/core/codexHookSetup.ts](../src/core/codexHookSetup.ts), [src/core/claudeHookSetup.ts](../src/core/claudeHookSetup.ts), [src/core/claudeSessionBoundaries.ts](../src/core/claudeSessionBoundaries.ts), [src/core/copilotHookSetup.ts](../src/core/copilotHookSetup.ts), [src/core/copilotSessionBoundaries.ts](../src/core/copilotSessionBoundaries.ts), [src/core/clineHookSetup.ts](../src/core/clineHookSetup.ts), [src/core/clineTaskBoundaries.ts](../src/core/clineTaskBoundaries.ts), [src/core/cursorHookSetup.ts](../src/core/cursorHookSetup.ts), [src/core/cursorSessionBoundaries.ts](../src/core/cursorSessionBoundaries.ts), [src/agentHook.ts](../src/agentHook.ts), [scripts/codex-hook-offline.cjs](../scripts/codex-hook-offline.cjs), [src/core/genericAgentReports.ts](../src/core/genericAgentReports.ts), [src/manage.ts](../src/manage.ts)
+- **Source** [src/core/agentActivity.ts](../src/core/agentActivity.ts), [src/core/codexToolActivity.ts](../src/core/codexToolActivity.ts), [src/core/manualAgentTasks.ts](../src/core/manualAgentTasks.ts), [src/core/codexHookSetup.ts](../src/core/codexHookSetup.ts), [src/core/claudeHookSetup.ts](../src/core/claudeHookSetup.ts), [src/core/claudeSessionBoundaries.ts](../src/core/claudeSessionBoundaries.ts), [src/core/copilotHookSetup.ts](../src/core/copilotHookSetup.ts), [src/core/copilotSessionBoundaries.ts](../src/core/copilotSessionBoundaries.ts), [src/core/clineHookSetup.ts](../src/core/clineHookSetup.ts), [src/core/clineTaskBoundaries.ts](../src/core/clineTaskBoundaries.ts), [src/core/cursorHookSetup.ts](../src/core/cursorHookSetup.ts), [src/core/cursorSessionBoundaries.ts](../src/core/cursorSessionBoundaries.ts), [src/agentHook.ts](../src/agentHook.ts), [scripts/codex-hook-offline.cjs](../scripts/codex-hook-offline.cjs), [src/core/genericAgentReports.ts](../src/core/genericAgentReports.ts), [src/manage.ts](../src/manage.ts), [src/core/grokTerminalHookSetup.ts](../src/core/grokTerminalHookSetup.ts), [src/grokTerminalHook.ts](../src/grokTerminalHook.ts), [scripts/cline-boundary-acceptance.cjs](../scripts/cline-boundary-acceptance.cjs)
 - **Entry points** Parallax: Copy Codex Hook Setup; Copy Claude Hook Setup; Manual Agent Tasks
-- **Tests** [test/agentActivity.test.ts](../test/agentActivity.test.ts), [test/codexToolActivity.test.ts](../test/codexToolActivity.test.ts), [test/manualAgentTasks.test.ts](../test/manualAgentTasks.test.ts), [test/claudeHook.test.ts](../test/claudeHook.test.ts), [test/copilotHook.test.ts](../test/copilotHook.test.ts), [test/clineHook.test.ts](../test/clineHook.test.ts), [test/cursorHook.test.ts](../test/cursorHook.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/genericAgentReports.test.ts](../test/genericAgentReports.test.ts)
-- **Recorded evidence** Manual boundaries, verified Codex, Claude and Copilot CLI boundary hooks, optional Codex tool categories with unverified delivery, and preview-confirmed generic reports are available. Cline and Cursor adapters have fixture coverage and unverified provider delivery. Reports remain unverified statements. See [task inventory](../TASKS.md) for the full record.
+- **Tests** [test/agentActivity.test.ts](../test/agentActivity.test.ts), [test/codexToolActivity.test.ts](../test/codexToolActivity.test.ts), [test/manualAgentTasks.test.ts](../test/manualAgentTasks.test.ts), [test/claudeHook.test.ts](../test/claudeHook.test.ts), [test/copilotHook.test.ts](../test/copilotHook.test.ts), [test/clineHook.test.ts](../test/clineHook.test.ts), [test/cursorHook.test.ts](../test/cursorHook.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/genericAgentReports.test.ts](../test/genericAgentReports.test.ts), [test/grokTerminalHook.test.ts](../test/grokTerminalHook.test.ts)
+- **Recorded evidence** Codex, Claude and Copilot CLI boundaries passed local checks. Cline 4.1.30 passed isolated Windows start, completion and cancellation delivery using a local mock. Cursor Agents Window, Grok Terminal and Cline resume delivery remain unverified. Generic reports are unverified statements. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** AGENT-001
-- **Remaining work** Provider delivery for Copilot, Cline and Cursor and successful Codex approval persistence
+- **Remaining work** Cursor Agents Window and Grok Terminal delivery and Cline resume remain unverified
 - **Release blocking** Yes
 
 <a id="task-risk-001"></a>
 ### RISK-001
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/riskAnalysis.ts](../src/core/riskAnalysis.ts), [src/core/riskContent.ts](../src/core/riskContent.ts), [src/core/agentRiskSignals.ts](../src/core/agentRiskSignals.ts), [src/core/migrationRisk.ts](../src/core/migrationRisk.ts), [src/core/secretDetection.ts](../src/core/secretDetection.ts), [src/extension.ts](../src/extension.ts)
+- **Source** [src/core/riskAnalysis.ts](../src/core/riskAnalysis.ts), [src/core/riskContent.ts](../src/core/riskContent.ts), [src/core/agentRiskSignals.ts](../src/core/agentRiskSignals.ts), [src/core/migrationRisk.ts](../src/core/migrationRisk.ts), [src/core/secretDetection.ts](../src/core/secretDetection.ts), [src/extension.ts](../src/extension.ts), [src/core/dependencyRisk.ts](../src/core/dependencyRisk.ts)
 - **Entry points** Parallax: Review Session Risk Signals
-- **Tests** [test/riskAnalysis.test.ts](../test/riskAnalysis.test.ts), [test/riskContent.test.ts](../test/riskContent.test.ts), [test/agentRiskSignals.test.ts](../test/agentRiskSignals.test.ts), [test/migrationRisk.test.ts](../test/migrationRisk.test.ts)
-- **Recorded evidence** Bounded review covers task scope, tests, repeated failures, SQL batches, prohibited npm declarations and introduced credential-like values using verified predecessors.
+- **Tests** [test/riskAnalysis.test.ts](../test/riskAnalysis.test.ts), [test/riskContent.test.ts](../test/riskContent.test.ts), [test/agentRiskSignals.test.ts](../test/agentRiskSignals.test.ts), [test/migrationRisk.test.ts](../test/migrationRisk.test.ts), [test/dependencyRisk.test.ts](../test/dependencyRisk.test.ts)
+- **Recorded evidence** Bounded review covers task scope, tests, repeated failures, SQL batches, prohibited npm and Python requirements and credential-like values against verified predecessors. Unsupported requirements, missing lineage and read limits are reported as incomplete. Broader language and policy coverage remains limited. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** AGENT-002
-- **Remaining work** Additional language-specific policies and heuristic coverage remain limited.
+- **Remaining work** Broader migration semantics and policy coverage
 - **Release blocking** Yes
 
 <a id="task-exp-001"></a>
 ### EXP-001
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/experimentWorkspaces.ts](../src/core/experimentWorkspaces.ts), [src/core/experimentMetrics.ts](../src/core/experimentMetrics.ts), [src/core/experimentPerformance.ts](../src/core/experimentPerformance.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts)
+- **Source** [src/core/experimentWorkspaces.ts](../src/core/experimentWorkspaces.ts), [src/core/experimentMetrics.ts](../src/core/experimentMetrics.ts), [src/core/experimentPerformance.ts](../src/core/experimentPerformance.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts), [src/core/codexExperimentLaunch.ts](../src/core/codexExperimentLaunch.ts), [src/core/claudeExperimentLaunch.ts](../src/core/claudeExperimentLaunch.ts)
 - **Entry points** Experiment Lab
-- **Tests** [test/experimentWorkspaces.test.ts](../test/experimentWorkspaces.test.ts), [test/experimentMetrics.test.ts](../test/experimentMetrics.test.ts), [test/experimentPerformance.test.ts](../test/experimentPerformance.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts)
-- **Recorded evidence** The Experiment Lab manages copies, comparisons and selective merges. Reports include bounded text, dependency, diagnostic and configured verification-duration measurements. Copy budgets are configurable within safety caps. Official agent adapters and broader manual validation remain. See [task inventory](../TASKS.md) for the full record.
+- **Tests** [test/experimentWorkspaces.test.ts](../test/experimentWorkspaces.test.ts), [test/experimentMetrics.test.ts](../test/experimentMetrics.test.ts), [test/experimentPerformance.test.ts](../test/experimentPerformance.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts), [test/codexExperimentLaunch.test.ts](../test/codexExperimentLaunch.test.ts), [test/claudeExperimentLaunch.test.ts](../test/claudeExperimentLaunch.test.ts)
+- **Recorded evidence** Experiment Lab manages copies, comparisons and selective merges. Confirmed Codex and Claude Code launchers use trusted native executables in managed copies with explicit provider and permission disclosures. They do not merge automatically or provide isolation. Actual model delivery requires an authenticated provider. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CORE-003, REC-002
-- **Remaining work** Official agent adapters and interactive acceptance
+- **Remaining work** Authenticated model delivery and broader provider validation require owner access
 - **Release blocking** Yes
 
 <a id="task-temp-001"></a>
@@ -500,19 +500,19 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### TEMP-002
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/temporalSymbolParser.ts](../src/core/temporalSymbolParser.ts), [src/core/pythonStructure.ts](../src/core/pythonStructure.ts), [src/core/changeImpact.ts](../src/core/changeImpact.ts), [src/core/historicalTsResolution.ts](../src/core/historicalTsResolution.ts), [src/core/dependencyGraphIndex.ts](../src/core/dependencyGraphIndex.ts), [src/core/crossFileDeclarationCandidates.ts](../src/core/crossFileDeclarationCandidates.ts), [src/extension.ts](../src/extension.ts), [src/core/semanticBindingHistory.ts](../src/core/semanticBindingHistory.ts), [src/core/semanticLineageWorker.ts](../src/core/semanticLineageWorker.ts), [src/core/semanticRenameRecovery.ts](../src/core/semanticRenameRecovery.ts), [src/core/semanticRecoveryInventory.ts](../src/core/semanticRecoveryInventory.ts)
+- **Source** [src/core/temporalSymbolParser.ts](../src/core/temporalSymbolParser.ts), [src/core/pythonStructure.ts](../src/core/pythonStructure.ts), [src/core/changeImpact.ts](../src/core/changeImpact.ts), [src/core/historicalTsResolution.ts](../src/core/historicalTsResolution.ts), [src/core/dependencyGraphIndex.ts](../src/core/dependencyGraphIndex.ts), [src/core/crossFileDeclarationCandidates.ts](../src/core/crossFileDeclarationCandidates.ts), [src/extension.ts](../src/extension.ts), [src/core/semanticBindingHistory.ts](../src/core/semanticBindingHistory.ts), [src/core/semanticLineageWorker.ts](../src/core/semanticLineageWorker.ts), [src/core/semanticRenameRecovery.ts](../src/core/semanticRenameRecovery.ts), [src/core/semanticRecoveryInventory.ts](../src/core/semanticRecoveryInventory.ts), [src/core/historicalTsProject.ts](../src/core/historicalTsProject.ts), [src/core/historicalContentSearch.ts](../src/core/historicalContentSearch.ts)
 - **Entry points** Historical symbols, impact, dependency graph and semantic history
-- **Tests** [test/pythonStructure.test.ts](../test/pythonStructure.test.ts), [test/dependencyGraphIndex.test.ts](../test/dependencyGraphIndex.test.ts), [test/historicalSymbolHistory.test.ts](../test/historicalSymbolHistory.test.ts), [test/changeImpact.test.ts](../test/changeImpact.test.ts), [test/historicalTsResolution.test.ts](../test/historicalTsResolution.test.ts), [test/crossFileDeclarationCandidates.test.ts](../test/crossFileDeclarationCandidates.test.ts), [test/semanticBindingHistory.test.ts](../test/semanticBindingHistory.test.ts), [test/semanticRenameRecovery.test.ts](../test/semanticRenameRecovery.test.ts), [test/semanticSymbolLineage.test.ts](../test/semanticSymbolLineage.test.ts)
-- **Recorded evidence** Bounded syntax search, import impact and TypeScript checker lineage are available. Separately configured nested projects, selectors, named defaults, unique local alias transitions, identical unique moved consumers and up to four explicit re-export edges have tested witnesses. See [task inventory](../TASKS.md) for the full record.
+- **Tests** [test/pythonStructure.test.ts](../test/pythonStructure.test.ts), [test/dependencyGraphIndex.test.ts](../test/dependencyGraphIndex.test.ts), [test/historicalSymbolHistory.test.ts](../test/historicalSymbolHistory.test.ts), [test/changeImpact.test.ts](../test/changeImpact.test.ts), [test/historicalTsResolution.test.ts](../test/historicalTsResolution.test.ts), [test/crossFileDeclarationCandidates.test.ts](../test/crossFileDeclarationCandidates.test.ts), [test/semanticBindingHistory.test.ts](../test/semanticBindingHistory.test.ts), [test/semanticRenameRecovery.test.ts](../test/semanticRenameRecovery.test.ts), [test/semanticSymbolLineage.test.ts](../test/semanticSymbolLineage.test.ts), [test/resumableSearch.test.ts](../test/resumableSearch.test.ts)
+- **Recorded evidence** Bounded TypeScript checker witnesses cover nested projects, direct composite references, named and unique wildcard re-exports, aliases and unique moved consumers. A changed moved consumer may use a unique two-declaration outline as advisory evidence. Package inheritance, output redirects and transitive references remain unsupported. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** TEMP-001
-- **Remaining work** Broader project membership and module resolution
+- **Remaining work** Package-based inheritance, emitted-output redirects and transitive project-reference resolution remain unsupported
 - **Release blocking** Yes
 
 <a id="task-mem-001"></a>
 ### MEM-001
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/manage.ts](../src/manage.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/developmentMemory.ts](../src/core/developmentMemory.ts), [src/core/developmentMemoryEvidence.ts](../src/core/developmentMemoryEvidence.ts), [src/core/checkpointEvidence.ts](../src/core/checkpointEvidence.ts), [src/core/developmentKnowledge.ts](../src/core/developmentKnowledge.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/core/historySidecarArchive.ts](../src/core/historySidecarArchive.ts)
+- **Source** [src/manage.ts](../src/manage.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/developmentMemory.ts](../src/core/developmentMemory.ts), [src/core/developmentMemoryEvidence.ts](../src/core/developmentMemoryEvidence.ts), [src/core/checkpointEvidence.ts](../src/core/checkpointEvidence.ts), [src/core/developmentKnowledge.ts](../src/core/developmentKnowledge.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/webview/WorkspaceTools.tsx](../src/webview/WorkspaceTools.tsx), [src/extension.ts](../src/extension.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/core/causalResults.ts](../src/core/causalResults.ts), [src/core/historySidecarArchive.ts](../src/core/historySidecarArchive.ts), [src/core/historyArchiveActivity.ts](../src/core/historyArchiveActivity.ts)
 - **Entry points** Development Memory, CLI and MCP
 - **Tests** [test/developmentMemory.test.ts](../test/developmentMemory.test.ts), [test/developmentKnowledge.test.ts](../test/developmentKnowledge.test.ts), [test/managedMemory.test.ts](../test/managedMemory.test.ts), [test/localInspection.test.ts](../test/localInspection.test.ts), [test/memoryTaskEvidence.test.ts](../test/memoryTaskEvidence.test.ts), [test/memoryCausalEvidence.test.ts](../test/memoryCausalEvidence.test.ts), [test/historySidecarArchive.test.ts](../test/historySidecarArchive.test.ts)
 - **Recorded evidence** Categorized notes, structured decisions, evidence-aware search, export, pruning and preview-confirmed CLI management are available. References can resolve events, files, checkpoints, verification runs, completed task observations and validated causal reports with visible path plans. See [task inventory](../TASKS.md) for the full record.
@@ -527,9 +527,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/manage.ts](../src/manage.ts), [src/core/historySessionDeletion.ts](../src/core/historySessionDeletion.ts), [src/core/historyDeletionVerification.ts](../src/core/historyDeletionVerification.ts), [src/core/historyDeletionDiagnostics.ts](../src/core/historyDeletionDiagnostics.ts), [src/core/diagnosticActivity.ts](../src/core/diagnosticActivity.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/historyDeletionUiPolicy.ts](../src/core/historyDeletionUiPolicy.ts), [src/historyArchive.ts](../src/historyArchive.ts), [src/mergeHistory.ts](../src/mergeHistory.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/core/managedCheckpoint.ts](../src/core/managedCheckpoint.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/managedExperimentArchive.ts](../src/core/managedExperimentArchive.ts), [src/core/historyArchive.ts](../src/core/historyArchive.ts), [src/core/historyArchiveMerge.ts](../src/core/historyArchiveMerge.ts), [src/core/activeHistoryMerge.ts](../src/core/activeHistoryMerge.ts), [src/core/historyMaintenanceLease.ts](../src/core/historyMaintenanceLease.ts), [src/core/storageCompaction.ts](../src/core/storageCompaction.ts), [src/core/storageGarbageCollection.ts](../src/core/storageGarbageCollection.ts), [src/core/sidecarMaintenanceLease.ts](../src/core/sidecarMaintenanceLease.ts), [src/core/storageIdentity.ts](../src/core/storageIdentity.ts), [src/core/content.ts](../src/core/content.ts), [src/core/genericAgentReports.ts](../src/core/genericAgentReports.ts), [src/core/reclaimWriterLock.ts](../src/core/reclaimWriterLock.ts), [src/core/durableSidecar.ts](../src/core/durableSidecar.ts)
 - **Entry points** Local CLI and VS Code history maintenance
 - **Tests** [test/historySessionDeletion.test.ts](../test/historySessionDeletion.test.ts), [test/memoryPendingMaintenance.test.ts](../test/memoryPendingMaintenance.test.ts), [test/historyDeletionUiPolicy.test.ts](../test/historyDeletionUiPolicy.test.ts), [test/localInspection.test.ts](../test/localInspection.test.ts), [test/managedCheckpoint.test.ts](../test/managedCheckpoint.test.ts), [test/historyArchive.test.ts](../test/historyArchive.test.ts), [test/historyArchiveMerge.test.ts](../test/historyArchiveMerge.test.ts), [test/activeHistoryMerge.test.ts](../test/activeHistoryMerge.test.ts), [test/historyMaintenanceLease.test.ts](../test/historyMaintenanceLease.test.ts), [test/historySidecarArchive.test.ts](../test/historySidecarArchive.test.ts), [test/storageCompaction.test.ts](../test/storageCompaction.test.ts), [test/storageGarbageCollection.test.ts](../test/storageGarbageCollection.test.ts), [test/contentPublication.test.ts](../test/contentPublication.test.ts), [test/genericAgentMaintenance.test.ts](../test/genericAgentMaintenance.test.ts), [test/reclaimWriterLock.test.ts](../test/reclaimWriterLock.test.ts), [test/durableSidecar.test.ts](../test/durableSidecar.test.ts)
-- **Recorded evidence** Guarded deletion and restoration support linked verification, diagnostics, tasks, terminals, debug activity, causal reports and direct memory notes. Pending maintenance fences protect writers and referenced causal reports.
+- **Recorded evidence** Guarded deletion and restoration cover explicitly linked file history, verification, diagnostics, tasks, terminals, debug activity, causal reports and direct memory references. Writer fences protect pending maintenance. Unsupported or unlinked sidecars remain outside the protocol. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CORE-003
-- **Remaining work** Unlinked or unsupported sidecars remain outside the protocol.
+- **Remaining work** Deletion with unsupported sidecars and noncooperating writers
 - **Release blocking** Yes
 
 <a id="task-interop-002"></a>
@@ -539,7 +539,7 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/mcp.ts](../src/mcp.ts), [src/core/localInspectionProtocol.ts](../src/core/localInspectionProtocol.ts)
 - **Entry points** node out/mcp.js
 - **Tests** [test/localInspection.test.ts](../test/localInspection.test.ts), [test/mcpClient.test.ts](../test/mcpClient.test.ts), [scripts/mcp-sdk-acceptance.cjs](../scripts/mcp-sdk-acceptance.cjs)
-- **Recorded evidence** The read-only stdio MCP server exposes bounded inspection and recovery previews. An independently installed official MCP SDK client negotiated with 18 tools and checked populated sessions, events, search, exclusions, invalid input and unchanged storage. Additional clients and cross-platform acceptance remain open. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Independent official MCP Python SDK 1.26.0 clients passed on Windows and WSL2 against populated local stores, checking 18 read-only tools, exclusions, invalid input and unchanged history. Additional client environments remain open. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** INTEROP-001
 - **Remaining work** Verify additional clients and platforms
 - **Release blocking** Yes
@@ -548,12 +548,12 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### EXPORT-001
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/bundle.ts](../src/bundle.ts), [src/historyArchive.ts](../src/historyArchive.ts), [src/mergeHistory.ts](../src/mergeHistory.ts), [src/core/historyArchive.ts](../src/core/historyArchive.ts), [src/core/historySidecarArchive.ts](../src/core/historySidecarArchive.ts), [src/core/historyArchiveMerge.ts](../src/core/historyArchiveMerge.ts), [src/core/reproductionBundle.ts](../src/core/reproductionBundle.ts), [src/core/bundleWorkspace.ts](../src/core/bundleWorkspace.ts), [src/core/reproductionReport.ts](../src/core/reproductionReport.ts)
+- **Source** [src/bundle.ts](../src/bundle.ts), [src/historyArchive.ts](../src/historyArchive.ts), [src/mergeHistory.ts](../src/mergeHistory.ts), [src/core/historyArchive.ts](../src/core/historyArchive.ts), [src/core/historySidecarArchive.ts](../src/core/historySidecarArchive.ts), [src/core/historyArchiveMerge.ts](../src/core/historyArchiveMerge.ts), [src/core/reproductionBundle.ts](../src/core/reproductionBundle.ts), [src/core/bundleWorkspace.ts](../src/core/bundleWorkspace.ts), [src/core/reproductionReport.ts](../src/core/reproductionReport.ts), [src/core/activeHistoryMerge.ts](../src/core/activeHistoryMerge.ts), [scripts/sidecar-cross-platform-acceptance.cjs](../scripts/sidecar-cross-platform-acceptance.cjs)
 - **Entry points** Parallax archive and reproduction commands, node out/historyArchive.js, node out/mergeHistory.js
 - **Tests** [test/historyArchive.test.ts](../test/historyArchive.test.ts), [test/historyArchiveMerge.test.ts](../test/historyArchiveMerge.test.ts), [test/historySidecarArchive.test.ts](../test/historySidecarArchive.test.ts), [test/reproductionBundle.test.ts](../test/reproductionBundle.test.ts), [test/bundleWorkspace.test.ts](../test/bundleWorkspace.test.ts), [test/reproductionReport.test.ts](../test/reproductionReport.test.ts)
-- **Recorded evidence** Selected files, verification summaries and reviewed instructions support reproduction bundles and editable issue drafts. File-history archives and opt-in sidecars stage into new stores. Version-four archives include verified file and bounded hunk causal plans. Offline compaction creates a new store. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Selected files, verification summaries and reviewed instructions support reproduction bundles and editable issue drafts. File-history and opt-in sidecar archives stage into new stores. Confirmed additive merge supports stopped stores with shared writer locks. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** CORE-003
-- **Remaining work** Active-store merging and cross-platform acceptance
+- **Remaining work** Broader filesystem configurations and unsupported sidecars remain outside verified scope
 - **Release blocking** Yes
 
 <a id="task-ai-001"></a>
@@ -711,13 +711,3 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Dependencies** each substantial change
 - **Remaining work** Full release approval awaits remaining product and external gates
 - **Release blocking** Yes
-
-## Closure evidence — 2026-12-19
-
-The 40 criteria retain their existing status until integrated acceptance.
-[The closure queue](REQUIREMENT_CLOSURE.md) records current slices and remaining
-gaps, including streamed workspace reconstruction, batched catalog migration,
-bounded semantic witnesses, historical privacy review, and independent Python
-MCP client validation. Focused Windows and WSL checks cover the new supported
-paths. Cold disk behavior, human accessibility review and external provider
-delivery remain separately scoped.

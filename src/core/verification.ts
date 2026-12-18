@@ -7,6 +7,7 @@ import { constants as fsConstants } from 'fs';
 import * as os from 'os';
 import { hashContent } from './content';
 import { VerificationEvidence, validateVerificationEvidence, sameVerificationFileIdentity } from './verificationEvidence';
+import { assertHistoryImportComplete } from './store';
 
 export type VerificationProcessResult='passed'|'failed'|'cancelled'|'timed-out'|'error';
 export type VerificationStateRelation='exact'|'spanned'|'incomplete';
@@ -201,8 +202,8 @@ export class VerificationStore {
   }
   if(!acquired)throw new Error('Verification history is being updated by another Parallax window');
   try{
-   // A deletion can be interrupted after publishing its marker and releasing
-   // the writer lock. Check while holding that same lock before changing rows.
+   // Maintenance can be interrupted after publishing a marker and releasing
+   // the writer lock. Check every fence while holding the lock before changing rows.
    const directory=path.resolve(this.root),name=path.basename(directory);
    const history=this.historyRoot??((process.platform==='win32'?name.toLowerCase()==='verification':name==='verification')?path.dirname(directory):undefined);
    if(history){
@@ -210,6 +211,7 @@ export class VerificationStore {
      await fs.lstat(path.join(history,'.parallax-history-deletion-pending'));
      throw new Error('History deletion is pending; restore the retained history backup before updating verification');
     }catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    await assertHistoryImportComplete(history);
    }
    return await task();
   }

@@ -216,8 +216,11 @@ describe('explicit historical re-exports',()=>{
    'barrel.ts':"export { value } from './middle';",'use.ts':"import { value } from './barrel';"};
   assert.equal(historicalSemanticBindings(files,files,'core.ts').entries[0]?.consumer,'use.ts');
  });
- it('withholds wildcard and conflicting barrel exports',()=>{
-  for(const barrel of ["export * from './core';",
+ it('resolves a unique wildcard and withholds conflicting barrel exports',()=>{
+  const unique={'core.ts':'export const value=1;','barrel.ts':"export * from './core';",
+   'use.ts':"import { value } from './barrel';"};
+  assert.equal(historicalSemanticBindings(unique,unique,'core.ts').entries[0]?.consumer,'use.ts');
+  for(const barrel of ["export * from './core'; export * from './other';",
    "export { value } from './core'; export { value } from './other';"]){
    const files={'core.ts':'export const value=1;','other.ts':'export const value=2;',
     'middle.ts':"export { value } from './core';",'barrel.ts':barrel,'use.ts':"import { value } from './barrel';"};

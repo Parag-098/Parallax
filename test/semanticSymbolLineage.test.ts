@@ -138,6 +138,19 @@ describe('bounded semantic symbol lineage',()=>{
   const copied={...b,files:{...b.files,'src/c/use.ts':consumer}};
   assert.deepEqual(historicalSemanticLineages([a,copied]).lineages,[]);
  });
+ it('reports a moved edited consumer only with a unique declaration outline',()=>{
+  const source='export function value() { return 1; }';
+  const old="import { value as run } from '../core'; export function first(){return run();} export function second(){return 2;}";
+  const edited="import { value as run } from '../core'; export function first(){return run()+1;} export function second(){return 3;}";
+  const a={sequence:1,target:'src/core.ts',files:{'src/core.ts':source,'src/a/use.ts':old}};
+  const b={sequence:2,target:'src/core.ts',files:{'src/core.ts':source,'src/b/use.ts':edited}};
+  const result=historicalSemanticLineages([a,b]);
+  assert.deepEqual(result.lineages[0]?.witnesses[0]?.consumerBasis,['same-declarations']);
+  const copied={...b,files:{...b.files,'src/c/use.ts':edited}};
+  assert.deepEqual(historicalSemanticLineages([a,copied]).lineages,[]);
+  const changedOutline={...b,files:{...b.files,'src/b/use.ts':edited.replace('second','different')}};
+  assert.deepEqual(historicalSemanticLineages([a,changedOutline]).lineages,[]);
+ });
  it('withholds stable anchors when a moved consumer competes with a reused path',()=>{
   const consumer="import { foo as run } from './core'; run();";
   const a={sequence:1,target:'core.ts',files:{'core.ts':'export function foo(){return 1;}','use.ts':consumer}};

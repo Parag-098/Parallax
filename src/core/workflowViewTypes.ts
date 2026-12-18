@@ -13,7 +13,7 @@ export interface RegressionInvestigation {
 export interface UnifiedBlackBoxCursor { fingerprint:string; offset:number; }
 export type UnifiedBlackBoxSource = 'history'|'verification'|'tasks'|'terminals'|'debug'|'codex-tools'|'diagnostics'|'agents'|'agent-boundaries';
 export interface AgentBoundaryObservation {
-  observationId:string; provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor'; kind:string; observedAt:number;
+  observationId:string; provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor'|'Grok Build Terminal'; kind:string; observedAt:number;
 }
 interface RowBase { id:string; timestamp:number; scope:'session'|'workspace'; }
 export type UnifiedBlackBoxRow =

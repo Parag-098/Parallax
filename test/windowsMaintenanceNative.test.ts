@@ -7,6 +7,9 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { WindowsMaintenanceSession } from '../src/core/windowsMaintenanceNative';
 const run=promisify(execFile);
+async function fileIdentity(file:string){
+ const info=await fs.lstat(file,{bigint:true});return {dev:String(info.dev),ino:String(info.ino)};
+}
 
 describe('Windows native maintenance primitives',()=>{
  it('uses pinned NTFS directories and no-clobber, verified file operations',async function(){
@@ -25,7 +28,8 @@ describe('Windows native maintenance primitives',()=>{
     const pinnedBytes=Buffer.from('pinned');
     await session.publish(dir,child,'.pending-pinned','pinned-target',pinnedBytes);
     assert.deepEqual(await fs.readFile(path.join(dir,'pinned-target')),pinnedBytes);
-    await session.deleteVerified(dir,child,'pinned-target',createHash('sha256').update(pinnedBytes).digest('hex'),pinnedBytes.length);
+    await session.deleteVerified(dir,child,'pinned-target',createHash('sha256').update(pinnedBytes).digest('hex'),pinnedBytes.length,
+     await fileIdentity(path.join(dir,'pinned-target')));
     await fs.mkdir(path.join(dir,'child'));
     await fs.rmdir(path.join(dir,'child'));
     const nativeChild=await session.mkdir(dir,child,'native-child');
@@ -42,7 +46,8 @@ describe('Windows native maintenance primitives',()=>{
    await assert.rejects(session.pin(path.join(root,'unsafe','protected-child'),protectedChild),/refused/);
    await assert.rejects(session.mkdir(path.join(root,'unsafe'),unsafe,'refused'),/refused/);
    await assert.rejects(session.publish(path.join(root,'unsafe'),unsafe,'.pending','refused',Buffer.from('x')),/refused/);
-   await assert.rejects(session.deleteVerified(path.join(root,'unsafe','protected-child'),protectedChild,'retained',createHash('sha256').update('keep').digest('hex'),4),/refused/);
+   await assert.rejects(session.deleteVerified(path.join(root,'unsafe','protected-child'),protectedChild,'retained',createHash('sha256').update('keep').digest('hex'),4,
+    await fileIdentity(path.join(root,'unsafe','protected-child','retained'))),/refused/);
    assert.equal(await fs.readFile(path.join(root,'unsafe','protected-child','retained'),'utf8'),'keep');
    await assert.rejects(session.mkdir(root,identity,'private folder é'),/refused/);
    await assert.rejects(session.mkdir(root,identity,'../escape'),/Invalid/);
@@ -55,8 +60,13 @@ describe('Windows native maintenance primitives',()=>{
    await fs.writeFile(path.join(dir,'.pending-existing'),'keep');
    await assert.rejects(session.publish(dir,child,'.pending-existing','another',bytes),/refused/);
    assert.equal(await fs.readFile(path.join(dir,'.pending-existing'),'utf8'),'keep');
-   await assert.rejects(session.deleteVerified(dir,child,'target','0'.repeat(64),bytes.length),/refused/);
-   await session.deleteVerified(dir,child,'target',hash,bytes.length);
+   const targetIdentity=await fileIdentity(path.join(dir,'target'));
+   await assert.rejects(session.deleteVerified(dir,child,'target','0'.repeat(64),bytes.length,targetIdentity),/refused/);
+   await fs.rename(path.join(dir,'target'),path.join(dir,'original-target'));
+   await session.publish(dir,child,'.pending-replacement','target',bytes);
+   await assert.rejects(session.deleteVerified(dir,child,'target',hash,bytes.length,targetIdentity),/refused/);
+   assert.deepEqual(await fs.readFile(path.join(dir,'target')),bytes);
+   await session.deleteVerified(dir,child,'target',hash,bytes.length,await fileIdentity(path.join(dir,'target')));
    await assert.rejects(fs.stat(path.join(dir,'target')),{code:'ENOENT'});
    const outside=path.join(root,'outside'),junction=path.join(root,'junction');await fs.mkdir(outside);
    await fs.symlink(outside,junction,'junction');

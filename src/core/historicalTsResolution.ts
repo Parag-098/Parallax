@@ -8,7 +8,7 @@ const ROOT = '/parallax-history';
 const MAX_CONFIGS = 64;
 const MAX_CONFIG_BYTES = 128 * 1024;
 const allowedOptions = new Set(['baseUrl','paths','moduleResolution','module','target','jsx','strict','noEmit','allowJs',
- 'checkJs','skipLibCheck','esModuleInterop','allowSyntheticDefaultImports','isolatedModules','resolveJsonModule',
+ 'checkJs','skipLibCheck','esModuleInterop','allowSyntheticDefaultImports','isolatedModules','resolveJsonModule','composite',
  'forceConsistentCasingInFileNames','declaration','declarationMap','sourceMap','outDir','rootDir','lib','types',
  'noUnusedLocals','noUnusedParameters','noImplicitAny','strictNullChecks','verbatimModuleSyntax','useDefineForClassFields',
  'experimentalDecorators','emitDecoratorMetadata','noFallthroughCasesInSwitch','noUncheckedIndexedAccess']);

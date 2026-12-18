@@ -1,7 +1,7 @@
 import { AgentActivityStore } from './agentActivity';
 import { ClaudeSessionBoundaryStore } from './claudeSessionBoundaries';
 import { CopilotSessionBoundaryStore } from './copilotSessionBoundaries';
-import { CursorSessionBoundaryStore } from './cursorSessionBoundaries';
+import { CursorSessionBoundaryStore, GrokTerminalBoundaryStore } from './cursorSessionBoundaries';
 import { ClineTaskBoundaryStore } from './clineTaskBoundaries';
 import { GenericAgentReportStore } from './genericAgentReports';
 import { ManualAgentTaskStore } from './manualAgentTasks';
@@ -13,24 +13,25 @@ import type { RegressionChange } from './workflowViewTypes';
 /** Each optional source can fail independently. Missing evidence never becomes an author claim. */
 export async function readMutationAttribution(history: HistoryStore, blackBoxDirectory: string): Promise<AttributionEvidence> {
   const id = history.workspaceId, root = history.storageDirectory;
-  const [reports, codex, claude, copilot, cursor, cline, manual] = await Promise.allSettled([
+  const [reports, codex, claude, copilot, cursor, cline, manual, grok] = await Promise.allSettled([
     new GenericAgentReportStore(root,id).entries(),
     new AgentActivityStore(blackBoxDirectory,id).turns(),
     new ClaudeSessionBoundaryStore(blackBoxDirectory,id).entries(),
     new CopilotSessionBoundaryStore(root,id).entries(),
     new CursorSessionBoundaryStore(root,id).entries(),
     new ClineTaskBoundaryStore(root,id).entries(),
-    new ManualAgentTaskStore(root,id).list()
+    new ManualAgentTaskStore(root,id).list(),
+    new GrokTerminalBoundaryStore(root,id).entries()
   ]);
   return prepareMutationAttribution({
     reports:reports.status==='fulfilled'?reports.value:[],
     codex:codex.status==='fulfilled'?codex.value:[],
     claude:claude.status==='fulfilled'?claude.value:[],
     copilot:copilot.status==='fulfilled'?copilot.value:[],
-    cursor:cursor.status==='fulfilled'?cursor.value:[],
+    cursor:[...(cursor.status==='fulfilled'?cursor.value:[]),...(grok.status==='fulfilled'?grok.value:[])],
     cline:cline.status==='fulfilled'?cline.value:[],
     manual:manual.status==='fulfilled'?manual.value:[],
-    incomplete:[reports,codex,claude,copilot,cursor,cline,manual].some(result=>result.status==='rejected')
+    incomplete:[reports,codex,claude,copilot,cursor,cline,manual,grok].some(result=>result.status==='rejected')
   });
 }
 

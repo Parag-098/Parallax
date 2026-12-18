@@ -10,7 +10,9 @@ describe('Python experiment targets',()=>{
     validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value',category:'error',framework:'pytest'});
     validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value[case-1]',category:'assertion',framework:'pytest'});
     validateExperimentTarget({testId:'example.py',category:'assertion',framework:'doctest'});
-    for(const testId of ['../example.py','tests/example.py','-v','example.py::test_value','example'])
+    validateExperimentTarget({testId:'pkg/sub/example.py',category:'assertion',framework:'doctest'});
+    for(const testId of ['../example.py','pkg/../example.py','pkg//example.py','/example.py','pkg-name/example.py',
+      'a/'.repeat(9)+'example.py','-v','example.py::test_value','example'])
       assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'doctest'}));
     for(const testId of ['../test_example.py::test_value','/test_example.py::test_value',
       'tests//test_example.py::test_value','test_example.py::test_value[../one]','test_example.py::test_value[]',
@@ -26,6 +28,10 @@ describe('Python experiment targets',()=>{
       testId:'example.py',category:'assertion' as const,framework:'doctest' as const};
     assert.match(provider.describe(input),/^[a-f0-9]{64}$/);
     assert.throws(()=>provider.describe({...input,files:{}}),/manifest/);
+    const nested={...input,testId:'pkg/sub/example.py',files:{'pkg/__init__.py':'a'.repeat(64),
+      'pkg/sub/__init__.py':'b'.repeat(64),'pkg/sub/example.py':'c'.repeat(64)}};
+    assert.match(provider.describe(nested),/^[a-f0-9]{64}$/);
+    assert.throws(()=>provider.describe({...nested,files:{'pkg/sub/example.py':'c'.repeat(64)}}),/manifest/);
   });
   it('requires the selected pytest file in the verified manifest',()=>{
     const provider=new LinuxExperimentProvider({helperPath:path.join(os.tmpdir(),'helper.py'),

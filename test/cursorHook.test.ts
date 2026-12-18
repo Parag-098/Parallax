@@ -50,6 +50,21 @@ describe('Cursor session boundary hooks',()=>{
   await store.append(row,async()=>++checks<3);
   assert.equal(checks,3);assert.deepEqual(await store.entries(),[]);
  });
+ it('fences pending history operations before staging and before publication',async()=>{
+  const store=new CursorSessionBoundaryStore(storeRoot,workspaceId);
+  const row=parseCursorSessionBoundary({hook_event_name:'sessionStart',session_id:'private'},workspaceId);
+  for(const marker of ['.parallax-history-import-incomplete','.parallax-history-merge-pending','.parallax-history-deletion-pending']){
+   const file=path.join(storeRoot,marker);await fs.writeFile(file,'pending');
+   await assert.rejects(store.append(row,async()=>true),/History/);await fs.unlink(file);
+  }
+  let checks=0;const marker=path.join(storeRoot,'.parallax-history-merge-pending');
+  await assert.rejects(store.append(row,async()=>{if(++checks===3)await fs.writeFile(marker,'pending');return true;}),/merge is pending/);
+  await fs.unlink(marker);assert.deepEqual(await store.entries(),[]);
+  await store.append(row,async()=>true);
+  const dir=path.join(storeRoot,'cursor-session-boundaries-v1'),names=await fs.readdir(dir);
+  assert.equal(names.length,1);assert.equal((await fs.stat(path.join(dir,names[0]!))).nlink,1);
+  assert.deepEqual((await fs.readdir(storeRoot)).filter(name=>name.endsWith('.tmp')),[]);
+ });
  it('rolls bounded slots safely across concurrent writers',async()=>{
   const stores=Array.from({length:4},()=>new CursorSessionBoundaryStore(storeRoot,workspaceId,3));
   const rows=Array.from({length:9},(_,i)=>parseCursorSessionBoundary({hook_event_name:'sessionStart',session_id:'session-'+i},workspaceId,1000+i));

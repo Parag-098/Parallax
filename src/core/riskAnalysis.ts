@@ -1,4 +1,5 @@
 import { HistoryEvent } from './model';
+import { isPythonRequirementsPath } from './dependencyRisk';
 
 export type RiskSeverity = 'info' | 'warning' | 'high';
 export type ConfiguredRiskSeverity = RiskSeverity | 'off';
@@ -179,7 +180,7 @@ export function analyzeSessionRiskSignals(
     ));
   }
 
-  const prohibitedChanges=fileEvents.filter(event=>event.path?.split('/').at(-1)==='package.json'&&
+  const prohibitedChanges=fileEvents.filter(event=>!!event.path&&(event.path.split('/').at(-1)==='package.json'||isPythonRequirementsPath(event.path))&&
     !!event.contentHash&&prohibitedDependencyEventIds.has(event.id));
   if(policy.severities['dependency-policy']!=='off'&&prohibitedChanges.length){
     signals.push(makeSignal('dependency-policy',policy.severities['dependency-policy'],
@@ -275,7 +276,7 @@ const dependencyManifestNames = new Set([
 
 function isDependencyManifest(value: string): boolean {
   if (!validPath(value)) return false;
-  return dependencyManifestNames.has(value.split('/').at(-1)!.toLowerCase());
+  return dependencyManifestNames.has(value.split('/').at(-1)!.toLowerCase())||isPythonRequirementsPath(value);
 }
 
 function isSecuritySensitivePath(value: string): boolean {

@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import { createHash } from 'crypto';
-import { npmDeclarations, reviewProhibitedDependencies, validateProhibitedDependencies } from '../src/core/dependencyRisk';
+import { npmDeclarations, pythonRequirements, reviewProhibitedDependencies, validateProhibitedDependencies, validateProhibitedPythonDependencies } from '../src/core/dependencyRisk';
 import { analyzeSessionRiskSignals, normalizeRiskAnalysisPolicy } from '../src/core/riskAnalysis';
 import type { HistoryEvent } from '../src/core/model';
 
@@ -22,6 +22,25 @@ function fixture() {
   return { save, event, read, blobs };
 }
 describe('prohibited npm dependency review', () => {
+  it('reviews normalized direct Python requirements and marks unsupported lines incomplete',async()=>{
+    const {event,blobs,read}=fixture();
+    const save=(text:string)=>{const hash=digest(text);blobs.set(hash,text);return hash;};
+    const old=save('Safe_Pkg==1.0\nBlocked.Pkg>=1\n'),changed=save('safe-pkg==1.0\nblocked_pkg[extra]>=2,<3 # reviewed\n-r other.txt\n');
+    const unchanged=save('safe-pkg==1.0\nblocked-pkg>=1\n');
+    const events=[{...event('1',changed,old),path:'py/requirements-dev.txt'},{...event('2',unchanged,old),path:'requirements.txt'}];
+    const result=await reviewProhibitedDependencies(events,{prohibited:[],prohibitedPython:['blocked-pkg'],visible:()=>true,read,
+      verifiedPrevious:new Map([['1',old],['2',old]])});
+    assert.deepEqual([...result.eventIds],['1']);assert.equal(result.incomplete,true);
+    const signals=analyzeSessionRiskSignals(events,workspaceId,sessionId,normalizeRiskAnalysisPolicy({}),new Set(),()=>true,new Set(),result.eventIds);
+    assert.ok(signals.some(signal=>signal.ruleId==='dependency-policy'));assert.ok(!JSON.stringify(signals).includes('blocked-pkg'));
+    assert.equal(pythonRequirements('pkg @ https://example.invalid/pkg\n').complete,false);
+    assert.equal(pythonRequirements('pkg==1\nPkg==2\n').complete,false);
+    for(const value of ['blocked==garbage','blocked>=*','blocked[,,]','blocked~=1']){
+      const parsed=pythonRequirements(value);assert.equal(parsed.complete,false);assert.equal(parsed.declarations.size,0);
+    }
+    assert.equal(pythonRequirements('valid[one,two]~=1.4\nother==2.*').complete,true);
+    assert.throws(()=>validateProhibitedPythonDependencies(['Bad_Name']));
+  });
   it('checks additions and changed direct declarations without reporting removals or unchanged values', async () => {
     const { save, event, read } = fixture();
     const old = save({ dependencies: { '@scope/pkg': '1', blocked: '1' } });

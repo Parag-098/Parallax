@@ -37,7 +37,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
  const genericLock=path.join(root,'generic-agent-reports-v1','.write-lock');
  const clineLock=path.join(root,'cline-task-boundaries-v1','.write-lock');
  return runWithCleanup(async()=>{
-  for(const name of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1','black-box']){
+  for(const name of ['verification','memory-v1','generic-agent-reports-v1','cline-task-boundaries-v1','copilot-session-boundaries-v1','cursor-session-boundaries-v1','grok-terminal-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1','black-box']){
    await checkRoot();const directory=path.join(root,name);let created=false;
    let createdIdentity:DirectoryIdentity|undefined;
    try{await fs.lstat(directory,{bigint:true});}
@@ -69,7 +69,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
   try{await fs.mkdir(clineLock,{mode:0o700});}
   catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('Cline boundary writer is active or its lock is abandoned');throw error;}
   clineIdentity=await fs.lstat(clineLock,{bigint:true});assertStableStorageIdentity(clineIdentity);
-  for(const name of ['copilot-session-boundaries-v1','cursor-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1']){
+  for(const name of ['copilot-session-boundaries-v1','cursor-session-boundaries-v1','grok-terminal-session-boundaries-v1','causal-results-v1','manual-agent-tasks-v1']){
    const file=path.join(root,name,'.write-lock');
    try{await fs.mkdir(file,{mode:0o700});}
    catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')throw new Error('Agent boundary writer is active or its lock is abandoned');throw error;}

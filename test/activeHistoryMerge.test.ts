@@ -1,6 +1,6 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
-import * as os from 'os';
+import * as fsSync from 'fs';
 import * as path from 'path';
 import { createHash, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
@@ -8,13 +8,17 @@ import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
 import { prepareHistoryArchive } from '../src/core/historyArchive';
 import { mergeActiveHistory, recoverActiveHistory } from '../src/core/activeHistoryMerge';
+import { createVerificationState, VerificationStore } from '../src/core/verification';
+import { DiagnosticActivityStore } from '../src/core/diagnosticActivity';
+import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
 
-describe('additive active history merge',()=>{
+describe('additive active history merge',function(){
+ this.timeout(120000);
  const workspaceId='a'.repeat(64);
  let root:string,first:ReturnType<typeof config>,second:ReturnType<typeof config>;
  function config(directory:string){return {directory,workspaceId,patterns:[],rootPrefixes:[]};}
  async function create(name:string,text:string){
-  const directory=path.join(root,name);await fs.mkdir(directory);
+  const directory=path.join(root,name);await createMaintenanceFixtureDirectory(directory);
   const store=new HistoryStore(directory,workspaceId);await store.acquireWriterLease();
   try{
    const session=await store.startSession(),hash=await store.storeContent(text);
@@ -29,7 +33,7 @@ describe('additive active history merge',()=>{
  }
  let firstId:string,secondId:string;
  beforeEach(async()=>{
-  root=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'parallax-active-merge-')));
+  root=await fs.realpath(await fs.mkdtemp(path.join(maintenanceFixtureParent(),'parallax-active-merge-')));
   firstId=await create('first','first');secondId=await create('second','second');
   first=config(path.join(root,'first'));second=config(path.join(root,'second'));
  });
@@ -59,6 +63,104 @@ describe('additive active history merge',()=>{
   await recoverActiveHistory(first,recovery.confirmation);
   assert.ok(await store.getSession(secondId));
   await assert.rejects(recoverActiveHistory(first));
+ });
+ it('removes owned private stage files on cancellation before publication',async()=>{
+  const incoming=await prepareHistoryArchive(second),preview=await mergeActiveHistory(first,incoming.bytes);
+  let stage:string|undefined;
+  const cancel=()=>{
+   const name=fsSync.readdirSync(first.directory).find(item=>item.startsWith('.parallax-history-merge-stage-'));
+   if(!name)return false;
+   const candidate=path.join(first.directory,name);
+   if(!fsSync.existsSync(path.join(candidate,'incoming.json')))return false;
+   stage=candidate;return true;
+  };
+  await assert.rejects(mergeActiveHistory(first,incoming.bytes,preview.confirmation,cancel),/cancelled/);
+  assert.ok(stage);await assert.rejects(fs.lstat(stage),{code:'ENOENT'});
+  await assert.rejects(fs.lstat(path.join(first.directory,'.parallax-history-merge-pending')),{code:'ENOENT'});
+  assert.ok(await new HistoryStore(first.directory,workspaceId,true).getSession(firstId));
+ });
+ it('rechecks cancellation immediately before publishing the pending journal',async()=>{
+  const incoming=await prepareHistoryArchive(second),preview=await mergeActiveHistory(first,incoming.bytes);
+  let checks=0;
+  const cancel=()=>{
+   const name=fsSync.readdirSync(first.directory).find(item=>item.startsWith('.parallax-history-merge-stage-'));
+   if(!name||!fsSync.existsSync(path.join(first.directory,name,'journal.json')))return false;
+   // Cancellation arrives while the final asynchronous lease check is running.
+   return ++checks>=3;
+  };
+  await assert.rejects(mergeActiveHistory(first,incoming.bytes,preview.confirmation,cancel),/cancelled/);
+  assert.ok(checks>=3);
+  assert.equal(fsSync.readdirSync(first.directory).some(name=>name.startsWith('.parallax-history-merge-stage-')),false);
+  await assert.rejects(fs.lstat(path.join(first.directory,'.parallax-history-merge-pending')),{code:'ENOENT'});
+ });
+ it('retains changed or unknown stage entries for inspection without publishing',async()=>{
+  const incoming=await prepareHistoryArchive(second),preview=await mergeActiveHistory(first,incoming.bytes);
+  let stage:string|undefined;
+  const cancel=()=>{
+   const name=fsSync.readdirSync(first.directory).find(item=>item.startsWith('.parallax-history-merge-stage-'));
+   if(!name)return false;
+   const candidate=path.join(first.directory,name),file=path.join(candidate,'incoming.json');
+   if(!fsSync.existsSync(file))return false;
+   stage=candidate;fsSync.writeFileSync(file,'changed by another writer');
+   fsSync.writeFileSync(path.join(candidate,'unknown.txt'),'preserve');return true;
+  };
+  await assert.rejects(mergeActiveHistory(first,incoming.bytes,preview.confirmation,cancel),/retained private stage/);
+  assert.ok(stage);
+  assert.equal(await fs.readFile(path.join(stage,'incoming.json'),'utf8'),'changed by another writer');
+  assert.equal(await fs.readFile(path.join(stage,'unknown.txt'),'utf8'),'preserve');
+  await assert.rejects(fs.lstat(path.join(stage,'original.json')),{code:'ENOENT'});
+  await assert.rejects(fs.lstat(path.join(first.directory,'.parallax-history-merge-pending')),{code:'ENOENT'});
+ });
+ it('orders sidecar writers before the pending marker and refuses recovery with an active writer',async()=>{
+  const incoming=await prepareHistoryArchive(second),preview=await mergeActiveHistory(first,incoming.bytes);
+  const verificationDir=path.join(first.directory,'verification'),lock=path.join(verificationDir,'verification-v1.jsonl.lock');
+  await createMaintenanceFixtureDirectory(verificationDir);await fs.writeFile(lock,'active writer');
+  await assert.rejects(mergeActiveHistory(first,incoming.bytes,preview.confirmation),/Verification writer/);
+  assert.equal(await fs.readFile(lock,'utf8'),'active writer');
+  await assert.rejects(fs.lstat(path.join(first.directory,'.parallax-history-merge-pending')),{code:'ENOENT'});
+  await fs.unlink(lock);
+  const verification=VerificationStore.forHistory(first.directory,workspaceId);
+  let queued:Promise<unknown>|undefined;
+  await assert.rejects(mergeActiveHistory(first,incoming.bytes,preview.confirmation,()=>false,async()=>{
+   await fs.access(lock);
+   await fs.access(path.join(first.directory,'memory-v1','.write-lock'));
+   // A writer arriving after the maintenance locks must recheck the pending
+   // marker when it eventually acquires its own lock.
+   queued=verification.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,
+    profileId:'unit',startedAt:Date.now(),before:createVerificationState({},true,0)}).then(()=>undefined,error=>error);
+   throw new Error('interrupted');
+  }),/interrupted/);
+  assert.match(String(await queued),/History merge is pending/);
+  await fs.writeFile(lock,'active writer');
+  await assert.rejects(recoverActiveHistory(first,preview.confirmation),/Verification writer/);
+  assert.equal(await fs.readFile(lock,'utf8'),'active writer');
+  await fs.unlink(lock);
+  await recoverActiveHistory(first,preview.confirmation);
+  assert.deepEqual(await verification.runs(),[]);
+  assert.ok(await new HistoryStore(first.directory,workspaceId,true).getSession(secondId));
+ });
+ it('fences verification and diagnostic writes for every pending history operation',async()=>{
+  const verification=VerificationStore.forHistory(first.directory,workspaceId);
+  const diagnostics=DiagnosticActivityStore.forHistory(first.directory,workspaceId);
+  const entry={schemaVersion:1 as const,kind:'started' as const,runId:randomUUID(),workspaceId,
+   profileId:'unit',startedAt:Date.now(),before:createVerificationState({},true,0)};
+  const observation={schemaVersion:1 as const,kind:'observation' as const,observationId:randomUUID(),workspaceId,
+   sessionId:firstId,observedAt:Date.now(),sampledUris:1,
+   diagnostics:{error:1,warning:0,information:0,hint:0},truncated:false};
+  for(const [marker,reason] of [
+   ['.parallax-history-merge-pending',/History merge is pending/],
+   ['.parallax-history-import-incomplete',/History import is incomplete/],
+   ['.parallax-history-deletion-pending',/History deletion is pending/],
+  ] as const){
+   const file=path.join(first.directory,marker);await fs.writeFile(file,'pending');
+   try{await assert.rejects(verification.append(entry),reason);await assert.rejects(diagnostics.append(observation),reason);}
+   finally{await fs.unlink(file);}
+  }
+  assert.deepEqual(await verification.runs(),[]);
+  await verification.append(entry);
+  assert.equal((await verification.runs()).length,1);
+  await diagnostics.append(observation);
+  assert.equal((await diagnostics.observations()).length,1);
  });
  it('stores exact filesystem identities and rejects unsafe legacy journal identities',async()=>{
   const incoming=await prepareHistoryArchive(second),preview=await mergeActiveHistory(first,incoming.bytes);

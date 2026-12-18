@@ -35,11 +35,11 @@ async function main():Promise<void>{
  let result:unknown;
  if(operation==='sidecar-export-preview'||operation==='sidecar-export'){
   const include=flags.get('include')!.split(',');
-  if(include.some(item=>!['verification','verification-evidence','memory','causal','task-evidence'].includes(item))||new Set(include).size!==include.length||
+  if(include.some(item=>!['verification','verification-evidence','memory','causal','task-evidence','activity-evidence'].includes(item))||new Set(include).size!==include.length||
    (include.includes('verification-evidence')||include.includes('causal'))&&!include.includes('verification')||
-   include.includes('task-evidence')&&!include.includes('memory'))throw new Error('Invalid sidecar selection');
+   (include.includes('task-evidence')||include.includes('activity-evidence'))&&!include.includes('memory'))throw new Error('Invalid sidecar selection');
   const prepared=await prepareHistorySidecarArchive(config,{verification:include.includes('verification'),memory:include.includes('memory'),
-   verificationEvidence:include.includes('verification-evidence'),causal:include.includes('causal'),taskEvidence:include.includes('task-evidence')});
+   verificationEvidence:include.includes('verification-evidence'),causal:include.includes('causal'),taskEvidence:include.includes('task-evidence'),activityEvidence:include.includes('activity-evidence')});
   result=prepared.summary;
   if(operation==='sidecar-export'){await unchanged();await writeNewBundle(flags.get('output')!,prepared.bytes,flags.get('confirm')!,config.directory);}
  }else if(operation.startsWith('sidecar-')){

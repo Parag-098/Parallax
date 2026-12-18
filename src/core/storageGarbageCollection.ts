@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'crypto';
 import type { InspectionConfig } from './localInspection';
 import { withExclusiveHistoryMaintenance } from './historyMaintenanceLease';
 import { inspectClosedStorage, readCompactionFile } from './storageCompaction';
-import { assertStableStorageIdentity } from './storageIdentity';
+import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 import { SidecarDirectoryGuard, withExclusiveSidecarMaintenance } from './sidecarMaintenanceLease';
 import { WindowsMaintenanceSession } from './windowsMaintenanceNative';
 
@@ -144,16 +144,21 @@ export async function writeNew(directory:string,identity:DirectoryIdentity,name:
  await unlinkVerified(directory,identity,PENDING+name,digest(bytes),bytes.length,name);
 }
 export async function unlinkVerified(directory:string,identity:DirectoryIdentity,name:string,expectedHash:string,size?:number,
- linkedName?:string,native?:WindowsMaintenanceSession):Promise<void>{
+ linkedName?:string,native?:WindowsMaintenanceSession,expectedFile?:{dev:bigint;ino:bigint}):Promise<void>{
  if(native){
   if(linkedName)throw new Error('Unexpected linked maintenance publication');
+  const located=await fs.lstat(path.join(directory,name),{bigint:true});assertStableStorageIdentity(located);
+  if(!located.isFile()||located.isSymbolicLink()||located.nlink!==1n||
+   expectedFile&&!sameStableStorageIdentity(located,expectedFile))throw new Error('Maintenance file identity changed');
+  const fileIdentity=expectedFile??located;
   if(size===undefined){
    const bytes=await readCompactionFile(directory,name);
    if(digest(bytes)!==expectedHash)throw new Error('Maintenance content changed');
    size=bytes.length;
   }
   const verifiedSize=size;
-  await withNativeMaintenanceDirectory(native,directory,identity,()=>native.deleteVerified(directory,identity,name,expectedHash,verifiedSize));
+  await withNativeMaintenanceDirectory(native,directory,identity,()=>native.deleteVerified(directory,identity,name,expectedHash,verifiedSize,
+   {dev:fileIdentity.dev.toString(),ino:fileIdentity.ino.toString()}));
   return;
  }
  await withVerifiedMaintenanceDirectory(directory,identity,async base=>{
@@ -163,6 +168,8 @@ export async function unlinkVerified(directory:string,identity:DirectoryIdentity
   let stage:Awaited<ReturnType<typeof fs.open>>|undefined;
   try{
    const before=await handle.stat({bigint:true});
+   assertStableStorageIdentity(before);
+   if(expectedFile&&!sameStableStorageIdentity(before,expectedFile))throw new Error('Maintenance file identity changed');
    const expectedLinks=linkedName?2n:1n;
    if(linkedName){
     const linked=await fs.lstat(path.join(base,linkedName),{bigint:true});

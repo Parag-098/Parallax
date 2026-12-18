@@ -160,8 +160,12 @@
         "title": "Parallax: Copy Cursor Hook Setup"
       },
       {
+        "command": "parallax.copyGrokTerminalHookSetup",
+        "title": "Parallax: Copy Grok Build Terminal Hook Setup"
+      },
+      {
         "command": "parallax.showAdditionalAgentBoundaries",
-        "title": "Parallax: Show Copilot, Cline and Cursor Boundaries"
+        "title": "Parallax: Show Additional Agent Boundaries"
       },
       {
         "command": "parallax.recoverInterruptedRestore",
@@ -537,7 +541,7 @@
           "type": "boolean",
           "scope": "machine",
           "default": false,
-          "description": "Allow user-installed local Codex, Claude Code, Copilot CLI, Cline and Cursor boundary hooks. Prompt/response text, tool payloads, transcript paths, workspace paths, commands, and process IDs are omitted."
+          "description": "Allow user-installed local Codex, Claude Code, Copilot CLI, Cline, Cursor and Grok Build Terminal boundary hooks. Prompt/response text, tool payloads, transcript paths, workspace paths, commands, and process IDs are omitted."
         },
         "parallax.blackBoxCodexToolCaptureEnabled": {
           "type": "boolean",
@@ -622,12 +626,19 @@
           "default": [],
           "description": "Exact npm package names prohibited in new or changed direct dependency declarations. Empty disables this check."
         },
+        "parallax.riskSignals.prohibitedPythonPackages": {
+          "type": "array",
+          "scope": "machine",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Canonical lowercase Python package names prohibited in new or changed direct requirements.txt declarations. Empty disables this check."
+        },
         "parallax.riskSignals.dependencyPolicySeverity": {
           "type": "string",
           "scope": "machine",
           "enum": ["off", "info", "warning", "high"],
           "default": "warning",
-          "description": "Severity for changes to explicitly prohibited direct npm dependencies."
+          "description": "Severity for changes to explicitly prohibited direct npm and Python dependencies."
         },
         "parallax.riskSignals.dependencyChangeSeverity": {
           "type": "string",

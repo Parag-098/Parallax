@@ -33,6 +33,27 @@ Executable publisher identity and actual provider delivery require user
 verification. The focused tests check argument construction and rejection
 behavior without invoking a model.
 
+## Explicit Claude Code launch
+
+From the trusted local source workspace, select an active copy in **Manage
+Experiment Workspaces** and choose **Launch Claude Code in copy**. Select the
+native Claude Code executable, enter a single-line task and review the copy
+path, executable and task before confirming. The terminal starts the
+[documented Claude Code CLI](https://code.claude.com/docs/en/cli-reference) in
+the copy with `--permission-mode default` and `--no-chrome`. The task is passed
+as a literal argument. Native Unix installations may link to a version-named
+executable. Shell wrappers and `.cmd` launchers are unsupported.
+
+Claude Code may send the task and source to its provider, save its own session
+history, and run configured hooks and tools under applicable permissions and
+policies. The task may be visible in process arguments. The copy has the
+current user's filesystem permissions and provides no security isolation.
+Close the terminal to stop the session. Parallax does not capture output or
+merge changes automatically. The executable and copy are rechecked after
+confirmation. The focused tests verify argument construction and rejection
+without invoking a provider. A Claude Code installation was unavailable in the
+validation environment, so actual provider delivery remains unverified.
+
 ## Lifecycle
 
 The extension stores up to eight copies under its global storage directory. Each copy has a versioned ownership marker and a separate record with the source workspace, verification run, endpoint fingerprint, creation time, and original file references. Source materialization requires a complete single-root endpoint, verified content, visible provenance, and current exclusion and credential checks. The initial copy is verified against the endpoint manifest. A marker reserves its own filename.

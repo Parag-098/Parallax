@@ -48,6 +48,9 @@ describe('causal experiment controls',()=>{
       profile:{id:'unit',label:'Doctest',program:'/usr/bin/python3',args:['-m','doctest','example.py'],cwd:'.',timeoutMs:10000}};
     const inv=investigation('a'.repeat(64),'b'.repeat(64)),options={maxCalls:20,maxDurationMs:60000};
     assert.match(describeRegressionExperiment(inv,provider,target,options),/^[a-f0-9]{64}$/);
+    const nestedId='pkg/sub/example.py';
+    assert.match(describeRegressionExperiment(inv,provider,{...target,testId:nestedId,
+      profile:{...target.profile,args:['-m','doctest',nestedId]}},options),/^[a-f0-9]{64}$/);
     assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,profile:{...target.profile,args:['-m','doctest','-v','example.py']}},options));
     assert.throws(()=>describeRegressionExperiment(inv,provider,{...target,testId:'../example.py',
       profile:{...target.profile,args:['-m','doctest','../example.py']}},options));

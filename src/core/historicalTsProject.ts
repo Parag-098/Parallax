@@ -15,6 +15,39 @@ export interface HistoricalTsProject {
  rootFiles:string[];
  sourceFiles:string[];
  resolutionFiles:Record<string,string>;
+ references:string[];
+}
+
+/** Validate a small graph of recorded project references without consulting disk. */
+function historicalReferences(files:Record<string,string>,configName:string):string[]|undefined {
+ const visiting=new Set<string>(),visited=new Set<string>();
+ const direct=new Map<string,string[]>();
+ const visit=(name:string):boolean=>{
+  if(visiting.has(name))return false;
+  if(visited.has(name))return true;
+  if(visited.size+visiting.size>=8)return false;
+  const chain=historicalConfigChain(files,name);if(!chain)return false;
+  const raw=chain[chain.length-1]!,refs=raw.references;
+  if(refs!==undefined&&(!Array.isArray(refs)||refs.length>8))return false;
+  const targets:string[]=[];
+  for(const ref of (refs??[]) as unknown[]){
+   if(!ref||typeof ref!=='object'||Array.isArray(ref)||Object.keys(ref).some(key=>key!=='path'))return false;
+   const value=(ref as Record<string,unknown>).path;
+   if(typeof value!=='string'||!value||value.length>512||/[\\:\u0000-\u001f*?]/.test(value)||path.posix.isAbsolute(value))return false;
+   let target=path.posix.normalize(path.posix.join(path.posix.dirname(name),value));
+   if(target==='..'||target.startsWith('../'))return false;
+   if(!target.endsWith('.json'))target=path.posix.join(target,'tsconfig.json');
+   if(path.posix.basename(target)!=='tsconfig.json'||!Object.hasOwn(files,target)||targets.includes(target))return false;
+   const targetChain=historicalConfigChain(files,target);
+   const options=targetChain?Object.assign({},...targetChain.map(part=>part.compilerOptions??{})) as Record<string,unknown>:undefined;
+   if(!options||options.composite!==true||options.declaration===false||options.noEmit===true)return false;
+   targets.push(target);
+  }
+  direct.set(name,targets);visiting.add(name);
+  for(const target of targets)if(!visit(target))return false;
+  visiting.delete(name);visited.add(name);return true;
+ };
+ return visit(configName)?direct.get(configName):undefined;
 }
 
 /** Use inherited options only when a single recorded project accounts for every source. */
@@ -42,7 +75,7 @@ function historicalConfigChain(files:Record<string,string>,name:string):Record<s
   seen.add(name);const text=files[name]!;if(Buffer.byteLength(text)>128*1024)return undefined;
   const parsed=ts.parseConfigFileTextToJson(name,text),raw=parsed.config as Record<string,unknown>|undefined;
   if(parsed.error||!raw||typeof raw!=='object'||Array.isArray(raw)||
-   Object.keys(raw).some(key=>!['compilerOptions','compileOnSave','extends',...SELECTORS].includes(key)))return undefined;
+   Object.keys(raw).some(key=>!['compilerOptions','compileOnSave','extends','references',...SELECTORS].includes(key)))return undefined;
   for(const key of SELECTORS){
    const value=raw[key];if(value===undefined)continue;
    if(!Array.isArray(value)||value.length>128||value.some(item=>typeof item!=='string'||!item||item.length>512||
@@ -67,16 +100,17 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
  if(configFiles.length>64||configFiles.some(name=>path.posix.basename(name)!==path.posix.basename(name).toLowerCase()||
   path.posix.normalize(name)!==name||name.startsWith('../')||name.includes('\\')||path.posix.isAbsolute(name)))return undefined;
  if(!configs.length){if(configFiles.length)return undefined;const sourceFiles=Object.keys(files).filter(name=>/\.(?:ts|tsx)$/i.test(name));
-  return {rootFiles:sourceFiles,sourceFiles,resolutionFiles:files};}
+  return {rootFiles:sourceFiles,sourceFiles,resolutionFiles:files,references:[]};}
  const contains=(config:string,name:string)=>{const dir=path.posix.dirname(config);return dir==='.'||name.startsWith(dir+'/');};
  const candidates=configs.filter(name=>target?contains(name,target):name==='tsconfig.json')
   .sort((a,b)=>b.length-a.length);
  const configName=candidates[0];if(!configName)return undefined;
  const chain=historicalConfigChain(files,configName);if(!chain)return undefined;
+ const references=historicalReferences(files,configName);if(!references)return undefined;
  const config=files[configName]!;
  const projectDirectory=path.posix.dirname(ROOT+'/'+configName);
- // A nested configuration owns its subtree. Imports crossing this boundary are
- // deliberately unavailable until project-reference semantics are supported.
+ // A nested configuration owns its subtree. Cross-project source imports are
+ // checked separately against the bounded reference and target rules.
  const belongs=(name:string)=>contains(configName,name)&&!configs.some(other=>other!==configName&&
   contains(configName,other)&&contains(other,name));
  const projectFiles=Object.fromEntries(Object.entries(files).filter(([name])=>belongs(name)&&/\.(?:ts|tsx)$/i.test(name)));
@@ -134,6 +168,6 @@ export function historicalTsProject(files:Record<string,string>,target?:string):
   const resolutionFiles=Object.fromEntries(Object.entries(files).filter(([name])=>/\.(?:ts|tsx)$/i.test(name)));
   resolutionFiles[configName]=JSON.stringify(resolutionConfig);
   return {rootFiles:result.fileNames.map(name=>name.slice(ROOT.length+1)),
-   sourceFiles:Object.keys(projectFiles).filter(name=>/\.(?:ts|tsx)$/i.test(name)),resolutionFiles};
+   sourceFiles:Object.keys(projectFiles).filter(name=>/\.(?:ts|tsx)$/i.test(name)),resolutionFiles,references};
  }catch{return undefined;}
 }

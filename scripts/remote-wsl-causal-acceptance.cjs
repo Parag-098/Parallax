@@ -57,6 +57,7 @@ async function until(work, label, seconds = 120) {
       'shutil.copy2(src/"package.json",dst/"package.json")',
       'for f in compiled.glob("*.js"): shutil.copy2(f,dst/"out"/f.name)',
       'shutil.copytree(compiled/"core",dst/"out/core",dirs_exist_ok=True)',
+      'for name in ("saxes","xmlchars"): shutil.copytree(src/"node_modules"/name,dst/"node_modules"/name,dirs_exist_ok=True)',
       'shutil.copy2(src/"resources/linux-experiment.py",dst/"resources/linux-experiment.py")'
     ].join('\n');
     await fs.writeFile(path.join(unc, 'overlay.py'), overlay);
@@ -75,17 +76,22 @@ async function until(work, label, seconds = 120) {
     ].join('\n') + '\n');
     const start = spawnSync('wsl.exe', ['-d', distro, '-u', 'root', '--exec', 'systemd-run', '--unit=' + unit,
       '--collect', '--property=Delegate=yes', '--property=RuntimeMaxSec=300', '--uid=' + uid,
-      '--setenv=WSL_DISTRO_NAME=' + distro, '/bin/sh', base + '/delegate.sh', base, serverSource.split('/').pop()],
+      '--setenv=WSL_DISTRO_NAME=' + distro, '--setenv=PARALLAX_TEST_HOOKS=true', '/bin/sh', base + '/delegate.sh', base, serverSource.split('/').pop()],
       { encoding: 'utf8', windowsHide: true, timeout: 60000 });
     if (start.status !== 0) throw Error('Could not create temporary delegated service: ' + start.stderr);
     service = true;
     const cgroup = await until(async () => (await fs.readFile(path.join(unc, 'probe-cgroup'), 'utf8')).trim(), 'delegated cgroup', 20);
     await until(() => fs.access(path.join(unc, 'broker.sock')).then(() => true, () => false), 'delegated launcher', 20);
     if (!cgroup.startsWith('/sys/fs/cgroup/') || !cgroup.endsWith('/' + unit + '.service')) throw Error('Unexpected delegated cgroup');
-    await fs.writeFile(path.join(unc, 'workspace/probe-config.json'), JSON.stringify({ cgroup, extensionPath: target }));
+    await fs.writeFile(path.join(unc, 'probe-config.json'), JSON.stringify({ cgroup, extensionPath: target }));
     await fs.writeFile(path.join(unc, 'workspace/test_example.py'),
       'import unittest\nfrom pathlib import Path\nclass Example(unittest.TestCase):\n def test_value(self):\n  self.assertEqual(Path("value.txt").read_text(), "good")\n');
     await fs.writeFile(path.join(unc, 'workspace/value.txt'), 'good');
+    await fs.writeFile(path.join(unc, 'workspace/test_interaction.py'),
+      'import unittest\nfrom pathlib import Path\nclass Interaction(unittest.TestCase):\n def test_combination(self):\n  a = Path("a.txt").read_text()\n  b = Path("b.txt").read_text()\n  self.assertFalse(a == "bad" and b == "bad")\n');
+    await fs.writeFile(path.join(unc, 'workspace/a.txt'), 'good');
+    await fs.writeFile(path.join(unc, 'workspace/b.txt'), 'good');
+    await fs.writeFile(path.join(unc, 'workspace/decoy.txt'), 'original');
     await fs.writeFile(path.join(unc, 'workspace/.vscode/settings.json'), JSON.stringify({ 'parallax.recordingEnabled': false }));
     await fs.mkdir(path.join(profile, 'User'), { recursive: true });
     await fs.writeFile(path.join(profile, 'User/settings.json'), JSON.stringify({ 'parallax.recordingEnabled': false,
@@ -109,8 +115,8 @@ async function until(work, label, seconds = 120) {
       '--skip-welcome', '--skip-release-notes', '--disable-gpu'], { stdio: 'ignore', windowsHide: true,
       env: { ...process.env, VSCODE_AGENT_FOLDER: base + '/server', WSLENV: 'VSCODE_AGENT_FOLDER' } });
     browser = await until(() => chromium.connectOverCDP('http://127.0.0.1:' + port, { timeout: 1000 }), 'VS Code CDP');
-    const result = await until(async () => JSON.parse(await fs.readFile(path.join(unc, 'workspace/probe-result.json'), 'utf8')),
-      'remote extension probe', 180);
+    const result = await until(async () => JSON.parse(await fs.readFile(path.join(unc, 'probe-result.json'), 'utf8')),
+      'remote extension probe', 300);
     if (!result.ok) throw Error('Remote probe failed: ' + JSON.stringify(result));
     console.log(JSON.stringify(result, null, 2));
   } finally {

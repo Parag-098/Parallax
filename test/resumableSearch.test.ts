@@ -7,6 +7,42 @@ import { HistorySearchCancelledError, HistorySearchCursor, searchHistoryPage } f
 import { searchHistoricalContentPage } from '../src/core/historicalContentSearch';
 
 describe('resumable historical search',()=>{
+ it('restricts textual fallback to an exact visible path and session without reading other content',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-scoped-content-'));
+  try{
+   const store=new HistoryStore(root,'workspace'),session=await store.startSession();
+   const base={schemaVersion:1 as const,workspaceId:'workspace',sessionId:session.id};
+   const hashes=await Promise.all(['first needle','second needle','other needle','hidden needle'].map(value=>store.storeContent(value)));
+   await store.append({...base,id:'start',sequence:1,timestamp:1,kind:'session-start'},100);
+   await store.append({...base,id:'baseline',sequence:2,timestamp:2,kind:'workspace-baseline'},100);
+   await store.snapshot(session.id,2,{'src/example.rb':hashes[0]!,'src/example.rb.bak':hashes[2]!,'private/hidden.rb':hashes[3]!},true);
+   await store.append({...base,id:'modify',sequence:3,timestamp:3,kind:'modify',path:'src/example.rb',contentHash:hashes[1]!},100);
+   await store.append({...base,id:'hidden-rename',sequence:4,timestamp:4,kind:'rename',oldPath:'private/hidden.rb',path:'src/hidden.rb',contentHash:hashes[3]!},100);
+   await store.append({...base,id:'hidden-save',sequence:5,timestamp:5,kind:'modify',path:'src/hidden.rb',contentHash:hashes[3]!},100);
+   await store.append({...base,id:'delayed-create',sequence:6,timestamp:6,kind:'create',path:'src/hidden.rb',contentHash:hashes[3]!},100);
+   await store.append({...base,id:'visible-rename',sequence:7,timestamp:7,kind:'rename',oldPath:'src/example.rb',path:'src/moved.rb'},100);
+   const other=await store.startSession();
+   await store.append({...base,sessionId:other.id,id:'other',sequence:1,timestamp:1,kind:'create',path:'src/example.rb',contentHash:hashes[2]!},100);
+   const reads:string[]=[],read=store.getContentBounded.bind(store);store.getContentBounded=async(...args)=>{reads.push(args[0]);return read(...args);};
+   const options={scope:{sessionId:session.id,path:'src/example.rb'},excludePatterns:['private/**'],maxSequenceSlots:1};
+   const first=await searchHistoricalContentPage(store,'needle',options);assert.ok(first.nextCursor);
+   await assert.rejects(searchHistoricalContentPage(store,'needle',{...options,scope:{...options.scope,path:'src/example.rb.bak'}},first.nextCursor),/continuation/);
+   const results=[...first.results];let cursor:Awaited<ReturnType<typeof searchHistoricalContentPage>>['nextCursor']=first.nextCursor;
+   for(let i=0;cursor&&i<12;i++){const page=await searchHistoricalContentPage(store,'needle',options,cursor);results.push(...page.results);cursor=page.nextCursor;}
+   assert.equal(cursor,undefined);assert.deepEqual(results.sort((a,b)=>a.sequence-b.sequence).map(r=>[r.sessionId,r.path,r.sequence]),[[session.id,'src/example.rb',2],[session.id,'src/example.rb',3]]);
+   assert.deepEqual(new Set(reads),new Set(hashes.slice(0,2)));
+   const moved=await searchHistoricalContentPage(store,'needle',{...options,maxSequenceSlots:20,scope:{sessionId:session.id,path:'src/moved.rb'}});
+   assert.deepEqual(moved.results.map(r=>[r.path,r.sequence,r.contentHash]),[['src/moved.rb',7,hashes[1]]]);
+   const all=await searchHistoricalContentPage(store,'needle',{excludePatterns:['private/**'],maxSequenceSlots:20});
+   assert.ok(!all.results.some(r=>r.path==='src/hidden.rb'));assert.ok(!reads.includes(hashes[3]!));
+   const hidden=await searchHistoricalContentPage(store,'needle',{...options,scope:{sessionId:session.id,path:'src/hidden.rb'}});
+   assert.equal(hidden.results.length,0);assert.ok(hidden.truncated);
+   await assert.rejects(searchHistoricalContentPage(store,'needle',{...options,scope:{sessionId:session.id,path:'private/hidden.rb'}}),/excluded/);
+   await assert.rejects(searchHistoricalContentPage(store,'needle',{...options,scope:{sessionId:session.id,path:'../outside'}}),/Unsafe/);
+   await assert.rejects(searchHistoricalContentPage(store,'needle',{...options,scope:{sessionId:'../other',path:'src/example.rb'}}),/session/);
+   await assert.rejects(searchHistoricalContentPage(store,'needle',{...options,isCancelled:()=>true}),HistorySearchCancelledError);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
  it('marks retained prefixes and missing sequence slots incomplete',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-search-gaps-'));
   try{

@@ -5,6 +5,10 @@ import { createHash, randomUUID } from 'crypto';
 import { combineHistoryArchives } from './historyArchiveMerge';
 import { inspectHistoryArchive, prepareHistoryArchive, previewHistoryArchiveSource } from './historyArchive';
 import { withExclusiveHistoryMaintenance } from './historyMaintenanceLease';
+import { withExclusiveSidecarMaintenance } from './sidecarMaintenanceLease';
+import { createMaintenanceDirectoryGuard, createVerifiedDirectory, directoryIdentity, unlinkVerified, withVerifiedMaintenanceDirectory } from './storageGarbageCollection';
+import { WindowsMaintenanceSession } from './windowsMaintenanceNative';
+import { runWithCleanup } from './runWithCleanup';
 import { assertStableStorageIdentity } from './storageIdentity';
 import type { HistoryStore } from './store';
 import type { InspectionConfig } from './localInspection';
@@ -17,6 +21,26 @@ type NamedBytes={name:string;bytes:Buffer};
 type SourceFile={name:string;digest:string};
 type Journal={version:1|2;workspaceId:string;patterns:string[];rootPrefixes:string[];rootDev:number|string;rootIno:number|string;
  originalDigest:string;incomingDigest:string;sourceFiles:SourceFile[];confirmation:string};
+
+/** Keep the same lock order as deletion and compaction. Sidecar writers check
+ * the pending marker under their own locks, so acquire every lock before
+ * publishing that marker and retain them until publication or failure ends. */
+async function withMergeMaintenance<T>(config:InspectionConfig,recover:boolean,
+ action:(check:()=>Promise<void>,store:HistoryStore,native?:WindowsMaintenanceSession)=>Promise<T>,cancelled:()=>boolean):Promise<T>{
+ const native=process.platform==='win32'?new WindowsMaintenanceSession():undefined;
+ const guard=createMaintenanceDirectoryGuard(native);
+ let pin:Awaited<ReturnType<typeof guard.pin>>|undefined;
+ try{
+  const identity=await directoryIdentity(config.directory);
+  pin=await guard.pin(config.directory,identity);
+  return await runWithCleanup(
+   ()=>withExclusiveHistoryMaintenance(config.directory,config.workspaceId,(historyCheck,store)=>
+    withExclusiveSidecarMaintenance(config.directory,historyCheck,check=>action(check,store,native),guard,true),
+    cancelled,recover,false,true),
+   async()=>{await pin?.dispose();pin=undefined;}
+  );
+ }finally{native?.dispose();}
+}
 
 /** Read a bounded regular file without following a final symlink. */
 async function read(root:string,name:string):Promise<Buffer|undefined>{
@@ -41,6 +65,102 @@ async function writeNew(dir:string,name:string,bytes:Buffer):Promise<void>{
  if(!same(await fs.realpath(dir),dir))throw new Error('Unsafe merge directory');
  const handle=await fs.open(path.join(dir,name),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|(constants.O_NOFOLLOW??0),0o600);
  try{await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}
+}
+type FileIdentity={dev:bigint;ino:bigint};
+type OwnedStageFile=FileIdentity&{expected:Buffer};
+const sameFile=(a:FileIdentity,b:FileIdentity)=>a.dev===b.dev&&a.ino===b.ino;
+
+/** Remove only files whose creation was observed in this private stage. */
+async function cleanMergeStage(root:string,name:string,identity:{dev:string;ino:string},
+ files:Map<string,OwnedStageFile>,native?:WindowsMaintenanceSession):Promise<void>{
+ const stage=path.join(root,name),guard=createMaintenanceDirectoryGuard(native);
+ const current=await directoryIdentity(stage);
+ if(current.dev!==identity.dev||current.ino!==identity.ino)throw new Error('Merge stage changed');
+ const pin=await guard.pin(stage,identity);
+ try{
+  const failures:unknown[]=[];
+  for(const [file,owned] of files){
+   try{
+   const located=await fs.lstat(path.join(stage,file),{bigint:true});
+   if(!located.isFile()||located.isSymbolicLink()||located.nlink!==1n||!sameFile(located,owned))
+    throw new Error('Merge stage entry changed');
+   const bytes=await read(stage,file);
+   if(!bytes||bytes.length>owned.expected.length||!bytes.equals(owned.expected.subarray(0,bytes.length)))
+    throw new Error('Merge stage entry content changed');
+   const after=await fs.lstat(path.join(stage,file),{bigint:true});
+   if(!after.isFile()||after.isSymbolicLink()||after.nlink!==1n||!sameFile(after,owned))
+    throw new Error('Merge stage entry changed');
+   await unlinkVerified(stage,identity,file,hash(bytes),bytes.length,undefined,native,owned);
+   }catch(error){failures.push(error);}
+  }
+  if(failures.length)throw new AggregateError(failures,'Merge stage entries could not be safely removed');
+ }finally{await pin.dispose();}
+ const final=await directoryIdentity(stage);
+ if(final.dev!==identity.dev||final.ino!==identity.ino)throw new Error('Merge stage changed');
+ // Unknown entries are never removed. rmdir fails if any remain.
+ await fs.rmdir(stage);await syncDirectory(root);
+}
+
+/** Publish the complete journal only after all private stage files are durable. */
+async function stageMerge(root:string,entries:NamedBytes[],check:()=>Promise<void>,cancelled:()=>boolean,native?:WindowsMaintenanceSession):Promise<void>{
+ const rootId=await directoryIdentity(root),name='.parallax-history-merge-stage-'+randomUUID(),stage=path.join(root,name);
+ const identity=await createVerifiedDirectory(root,rootId,name,native);
+ const files=new Map<string,OwnedStageFile>(),guard=createMaintenanceDirectoryGuard(native);
+ let pin:Awaited<ReturnType<typeof guard.pin>>|undefined,published=false;
+ try{
+  await runWithCleanup(async()=>{
+   pin=await guard.pin(stage,identity);
+   for(const entry of entries){
+    await check();
+    const current=await directoryIdentity(stage);
+    if(current.dev!==identity.dev||current.ino!==identity.ino)throw new Error('Merge stage changed');
+    if(native){
+     // The native publisher creates a private file with an explicit DACL.
+     // A failed publication may retain its private temporary file for inspection.
+     await native.publish(stage,identity,'tmp-'+randomUUID(),entry.name,entry.bytes);
+     const info=await fs.lstat(path.join(stage,entry.name),{bigint:true});assertStableStorageIdentity(info);
+     if(!info.isFile()||info.isSymbolicLink()||info.nlink!==1n)throw new Error('Unsafe merge stage entry');
+     files.set(entry.name,{dev:info.dev,ino:info.ino,expected:entry.bytes});
+     continue;
+    }
+    await withVerifiedMaintenanceDirectory(stage,identity,async base=>{
+     const handle=await fs.open(path.join(base,entry.name),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|
+      (constants.O_NOFOLLOW??0),0o600);
+     try{
+      const info=await handle.stat({bigint:true});assertStableStorageIdentity(info);
+      if(!info.isFile()||info.nlink!==1n)throw new Error('Unsafe merge stage entry');
+      files.set(entry.name,{dev:info.dev,ino:info.ino,expected:entry.bytes});
+      await handle.writeFile(entry.bytes);await handle.sync();
+     }finally{await handle.close();}
+    });
+   }
+   await syncDirectory(stage);await check();
+   await pin.dispose();pin=undefined;
+   const current=await directoryIdentity(stage);
+   if(current.dev!==identity.dev||current.ino!==identity.ino)throw new Error('Merge stage changed');
+   await check();
+   const publishStage=async(base:string)=>{
+    const info=await fs.lstat(path.join(base,name),{bigint:true});
+    if(!info.isDirectory()||info.isSymbolicLink()||info.dev.toString()!==identity.dev||info.ino.toString()!==identity.ino)
+     throw new Error('Merge stage changed');
+    if(cancelled())throw new Error('History maintenance cancelled');
+    await fs.rename(path.join(base,name),path.join(base,PENDING));published=true;
+    const destination=await fs.lstat(path.join(base,PENDING),{bigint:true});
+    if(!destination.isDirectory()||destination.isSymbolicLink()||destination.dev!==info.dev||destination.ino!==info.ino)
+     throw new Error('Published merge stage changed; inspect the pending journal');
+    await syncDirectory(base);
+   };
+   if(native)await publishStage(root);
+   else await withVerifiedMaintenanceDirectory(root,rootId,publishStage);
+  },async()=>{await pin?.dispose();pin=undefined;});
+ }catch(error){
+  if(!published){
+   try{await cleanMergeStage(root,name,identity,files,native);}
+   catch(cleanup){throw new AggregateError([error,cleanup],
+    'Merge staging cleanup failed; inspect the retained private stage '+stage+'. Original error: '+String(error));}
+  }
+  throw error;
+ }
 }
 function archiveFiles(archive:ReturnType<typeof inspectHistoryArchive>['archive'],selected?:Set<string>):NamedBytes[]{
  const files:NamedBytes[]=[],hashes=new Set<string>();
@@ -159,7 +279,7 @@ async function publish(config:InspectionConfig,check:()=>Promise<void>,confirmat
 /** Preview or apply an additive merge into a stopped store. A pending journal gates normal history access. */
 export async function mergeActiveHistory(config:InspectionConfig,incoming:Buffer,confirmation?:string,
  cancelled:()=>boolean=()=>false,afterPublish?:(name:string)=>Promise<void>){
- const run=async(check:()=>Promise<void>,writer?:HistoryStore)=>{
+ const run=async(check:()=>Promise<void>,writer?:HistoryStore,native?:WindowsMaintenanceSession)=>{
   const original=writer?await prepareHistoryArchive(config,cancelled,writer):await previewHistoryArchiveSource(config,cancelled);await check();
   const combined=combineHistoryArchives(config,original.bytes,incoming);
   const info=await fs.lstat(config.directory,{bigint:true});assertStableStorageIdentity(info);
@@ -176,24 +296,22 @@ export async function mergeActiveHistory(config:InspectionConfig,incoming:Buffer
   if(confirmation===undefined)return result;
   if(!/^[a-f0-9]{64}$/.test(confirmation)||confirmation!==expected)throw new Error('History merge changed since preview');
   if(!selected.size)return {...result,created:false};
-  const stage=path.join(config.directory,'.parallax-history-merge-stage-'+randomUUID());
-  await fs.mkdir(stage,{mode:0o700});
-  await writeNew(stage,'original.json',original.bytes);await writeNew(stage,'incoming.json',incoming);
-  await writeNew(stage,'journal.json',Buffer.from(JSON.stringify({...body,confirmation:expected})));
-  await syncDirectory(stage);await check();
-  await fs.rename(stage,path.join(config.directory,PENDING));await syncDirectory(config.directory);
+  await stageMerge(config.directory,[
+   {name:'original.json',bytes:original.bytes},{name:'incoming.json',bytes:incoming},
+   {name:'journal.json',bytes:Buffer.from(JSON.stringify({...body,confirmation:expected}))}
+  ],check,cancelled,native);
   return {...result,...await publish(config,check,expected,afterPublish)};
  };
  if(confirmation===undefined)return run(async()=>{if(cancelled())throw new Error('History merge cancelled');});
- return withExclusiveHistoryMaintenance(config.directory,config.workspaceId,run,cancelled);
+ return withMergeMaintenance(config,false,run,cancelled);
 }
 
 /** Preview or resume a pending journal after interruption. No existing history file is replaced. */
 export async function recoverActiveHistory(config:InspectionConfig,confirmation?:string,cancelled:()=>boolean=()=>false){
- return withExclusiveHistoryMaintenance(config.directory,config.workspaceId,async(check)=>{
+ return withMergeMaintenance(config,true,async(check)=>{
   const {j,original,targets,selected}=await loadJournal(config);await validateSource(config.directory,j,original,targets);await check();
   if(confirmation===undefined)return {confirmation:j.confirmation,addedSessions:selected.size};
   if(confirmation!==j.confirmation)throw new Error('History merge changed since preview');
   return publish(config,check,confirmation);
- },cancelled,true);
+ },cancelled);
 }

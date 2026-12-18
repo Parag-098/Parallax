@@ -110,6 +110,21 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
  const project=historicalTsProject(files,anchor);if(!project)return undefined;
  const externalTarget=!project.sourceFiles.includes(target);
  if(externalTarget){
+  // Reference-bearing projects may use this source-only bridge only for a
+  // directly referenced composite project and an explicitly selected root.
+  // We never synthesize declaration outputs or follow transitive references.
+  if(project.references.length){
+   const owner=Object.keys(files).filter(name=>HISTORICAL_TS_CONFIG.test(name)&&
+    (path.posix.dirname(name)==='.'||target.startsWith(path.posix.dirname(name)+'/')))
+    .sort((a,b)=>b.length-a.length)[0];
+   if(!owner||!project.references.includes(owner))return undefined;
+   const referenced=historicalTsProject(files,target);
+   if(!referenced||!referenced.rootFiles.includes(target))return undefined;
+   for(const [name,text] of Object.entries(referenced.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
+    const options=(ts.parseConfigFileTextToJson(name,text).config as {compilerOptions?:{rootDir?:unknown;outDir?:unknown}}|undefined)?.compilerOptions;
+    if(options?.rootDir!==undefined||options?.outDir!==undefined)return undefined;
+   }
+  }
   // An explicit rootDir may make an out-of-project source illegal to
   // compile. Its emit boundaries are outside this source-only bridge.
   for(const [name,text] of Object.entries(project.resolutionFiles))if(HISTORICAL_TS_CONFIG.test(name)){
@@ -502,7 +517,38 @@ export interface SemanticHistoryLineage {
  basis:SemanticContinuityBasis[];
  versions:{sequence:number;path:string;name:string;line:number;column:number;contentHash:string}[];
  /** Paths and aliases identify the observed consumer at each endpoint. */
- witnesses:{consumer:string;consumerPaths:string[];localName:string;localNames:string[];typeOnly:boolean;contentHashes:string[];lines:number[]}[];
+ witnesses:{consumer:string;consumerPaths:string[];localName:string;localNames:string[];typeOnly:boolean;contentHashes:string[];lines:number[];
+  consumerBasis:('same-path'|'same-content'|'same-declarations')[]}[];
+}
+
+/** Find unique top-level declaration outlines for moved-consumer candidates.
+ * Bodies may change. The outline is advisory and never establishes identity.
+ */
+function uniqueConsumerOutlines(files:Record<string,string>):Map<string,string>{
+ const hashes=new Map<string,string>(),counts=new Map<string,number>();
+ for(const [name,text] of Object.entries(files)){
+  if(!/\.(?:ts|tsx)$/i.test(name)||/\.d\.ts$/i.test(name))continue;
+  const source=ts.createSourceFile(name,text,ts.ScriptTarget.Latest,true,/\.tsx$/i.test(name)?ts.ScriptKind.TSX:ts.ScriptKind.TS);
+  const names:string[]=[];
+  const add=(kind:string,node:ts.Identifier,modifiers:readonly ts.Modifier[]|undefined)=>{
+   const exported=modifiers?.some(m=>m.kind===ts.SyntaxKind.ExportKeyword)??false;
+   const defaulted=modifiers?.some(m=>m.kind===ts.SyntaxKind.DefaultKeyword)??false;
+   names.push(JSON.stringify([kind,node.text,exported,defaulted]));
+  };
+  for(const statement of source.statements){
+   if((ts.isFunctionDeclaration(statement)||ts.isClassDeclaration(statement)||ts.isInterfaceDeclaration(statement)||
+    ts.isTypeAliasDeclaration(statement)||ts.isEnumDeclaration(statement))&&statement.name){
+    add(ts.SyntaxKind[statement.kind],statement.name,ts.getModifiers(statement));
+   }else if(ts.isVariableStatement(statement)){
+    for(const declaration of statement.declarationList.declarations)if(ts.isIdentifier(declaration.name))
+     add('variable',declaration.name,ts.getModifiers(statement));
+   }
+   if(names.length>128)break;
+  }
+  if(names.length<2||names.length>128||new Set(names).size!==names.length)continue;
+  const hash=digest(JSON.stringify(names.sort()));hashes.set(name,hash);counts.set(hash,(counts.get(hash)??0)+1);
+ }
+ return new Map([...hashes].filter(([,hash])=>counts.get(hash)===1));
 }
 export interface SemanticHistoryResult {
  status:'bounded'|'incomplete'|'unavailable';
@@ -524,6 +570,11 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
  for(const endpoint of endpoints){if(isCancelled())return none();analyses.push(bindings(endpoint.files,endpoint.target));}
  if(analyses.some(a=>!a))return none();
  const maps=analyses.map(a=>a!.items);
+ const outlines=new Map<number,Map<string,string>>();
+ const outline=(index:number,path:string):string|undefined=>{
+  if(!outlines.has(index))outlines.set(index,uniqueConsumerOutlines(endpoints[index]!.files));
+  return outlines.get(index)!.get(path);
+ };
  let incomplete=analyses.some(a=>a!.incomplete);
  const declarationId=(b:Binding)=>JSON.stringify([b.declaration.kind,b.declaration.name]);
  // A changed body cannot establish declaration identity. Two independently
@@ -570,9 +621,12 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   const record=(a:Binding,b:Binding)=>{
    edge(a,b);if(evidenceBasis(a,b,i))matches.set(a,b);else incomplete=true;
   };
-  const movedConsumer=(a:Binding,b:Binding)=>a.consumer!==b.consumer&&a.consumerHash===b.consumerHash&&
-   a.localName===b.localName&&a.typeOnly===b.typeOnly&&
-   analyses[i-1]!.uniqueConsumers.has(a.consumerHash)&&analyses[i]!.uniqueConsumers.has(b.consumerHash);
+  const movedConsumer=(a:Binding,b:Binding)=>{
+   if(a.consumer===b.consumer||a.localName!==b.localName||a.typeOnly!==b.typeOnly)return false;
+   if(a.consumerHash===b.consumerHash)return analyses[i-1]!.uniqueConsumers.has(a.consumerHash)&&analyses[i]!.uniqueConsumers.has(b.consumerHash);
+   const previous=outline(i-1,a.consumer),next=outline(i,b.consumer);
+   return !!previous&&previous===next;
+  };
   for(const [anchor,a] of left){const b=right.get(anchor);if(b)record(a,b);}
   // A moved copy may compete with an apparently stable anchor whose old
   // path was reused. Include both edges before checking mapping uniqueness.
@@ -609,7 +663,9 @@ export function historicalSemanticLineages(endpoints:readonly SemanticHistoryEnd
   if(!accepted)continue;
   const id=declarationId(first);
   const witness={consumer:first.consumer,consumerPaths:chain.map(b=>b.consumer),localName:first.localName,typeOnly:first.typeOnly,
-   localNames:chain.map(b=>b.localName),contentHashes:chain.map(b=>b.consumerHash),lines:chain.map(b=>b.line)};
+   localNames:chain.map(b=>b.localName),contentHashes:chain.map(b=>b.consumerHash),lines:chain.map(b=>b.line),
+   consumerBasis:chain.slice(1).map((b,i)=>chain[i]!.consumer===b.consumer?'same-path':
+    chain[i]!.consumerHash===b.consumerHash?'same-content':'same-declarations')};
   const existing=groups.get(id);
   if(existing){existing.witnesses.push(witness);continue;}
   groups.set(id,{kind:first.declaration.kind,basis:chain.slice(1).map((b,i)=>evidenceBasis(chain[i]!,b,i+1)!),versions:chain.map((b,i)=>({sequence:endpoints[i]!.sequence,

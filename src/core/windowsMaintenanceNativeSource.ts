@@ -149,11 +149,17 @@ public sealed class ParallaxWindowsMaintenance : IDisposable {
             } catch {try {DeleteHandle(file);} catch {/* Retain the temporary file for recovery. */}throw;}
         }
     }
-    public void DeleteVerified(string name,string hash,int size) {
-        Name(name);if(!Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z")||size<0||size>32*1024*1024)throw new InvalidDataException("Invalid deletion request");
+    public void DeleteVerified(string name,string hash,int size,string expectedIdentity) {
+        Name(name);if(!Regex.IsMatch(hash,@"\A[a-f0-9]{64}\z")||size<0||size>32*1024*1024||
+          !Regex.IsMatch(expectedIdentity,@"\A[0-9]{1,20},[0-9]{1,20}\z"))throw new InvalidDataException("Invalid deletion request");
+        string[] identity=expectedIdentity.Split(',');ulong volume,index;
+        if(!UInt64.TryParse(identity[0],out volume)||!UInt64.TryParse(identity[1],out index)||index==0)
+          throw new InvalidDataException("Invalid deletion identity");
         using(SafeFileHandle file=Relative(DirectoryHandle,name,GenericRead|DeleteAccess|Synchronize,1,1,NonDirectoryFile,IntPtr.Zero)) {
             FileInfo info=Info(file);ulong length=((ulong)info.SizeHigh<<32)|info.SizeLow;
-            if((info.Attributes&(0x400|0x10))!=0||info.Links!=1||length!=(ulong)size)throw new InvalidDataException("Unsafe deletion target");
+            ulong fileIndex=((ulong)info.IndexHigh<<32)|info.IndexLow;
+            if(info.Volume!=volume||fileIndex!=index||(info.Attributes&(0x400|0x10))!=0||info.Links!=1||length!=(ulong)size)
+              throw new InvalidDataException("Unsafe deletion target or changed identity");
             using(var borrowed=new SafeFileHandle(file.DangerousGetHandle(),false))using(var stream=new FileStream(borrowed,FileAccess.Read))using(var sha=SHA256.Create()) {
                 string actual=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();if(actual!=hash)throw new InvalidDataException("Content hash changed");
             }

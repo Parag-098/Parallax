@@ -21,13 +21,13 @@ type DiagnosticCounts = Record<DiagnosticSeverity,number>;
 type DiagnosticObservationRow = {observationId:string;sessionId:string;observedAt:number;sampledUris:number;diagnostics:DiagnosticCounts;truncated:boolean};
 type AgentTurnState = 'open'|'stopped'|'interrupted'|'incomplete';
 type AgentTurnRow = {startedAt:number;endedAt?:number;durationMs?:number;state:AgentTurnState};
-type AgentBoundaryRow = {provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor';kind:string;observedAt:number};
+type AgentBoundaryRow = {provider:'Claude Code'|'Copilot CLI'|'Cline'|'Cursor'|'Grok Build Terminal';kind:string;observedAt:number};
 function agentBoundaryRows(value:unknown):AgentBoundaryRow[]{
  if(!Array.isArray(value))return [];
  return value.slice(0,100).filter((item):item is AgentBoundaryRow=>{
   if(!item||typeof item!=='object'||Array.isArray(item))return false;
   const r=item as Record<string,unknown>;
-  return Object.keys(r).length===3&&['Claude Code','Copilot CLI','Cline','Cursor'].includes(String(r.provider))&&
+  return Object.keys(r).length===3&&['Claude Code','Copilot CLI','Cline','Cursor','Grok Build Terminal'].includes(String(r.provider))&&
    ['session-started','session-ended','task-started','task-resumed','task-cancelled','task-completed'].includes(String(r.kind))&&
    Number.isSafeInteger(r.observedAt)&&Number(r.observedAt)>=0&&Number(r.observedAt)<=8_640_000_000_000_000;
  });

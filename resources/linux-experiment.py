@@ -153,13 +153,36 @@ try:
         os.chdir('/work')
         if request.get('framework', 'unittest') == 'doctest':
             # Match the supported `python -m doctest module.py` invocation.
-            import doctest, importlib.util, hashlib
+            import doctest, importlib, importlib.util, importlib.machinery, hashlib
             target = request['testId']
             sys.path.insert(0, '/work')
-            spec = importlib.util.spec_from_file_location(target[:-3], '/work/' + target)
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[target[:-3]] = module
-            spec.loader.exec_module(module)
+            if '/' not in target:
+                spec = importlib.util.spec_from_file_location(target[:-3], '/work/' + target)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[target[:-3]] = module
+                spec.loader.exec_module(module)
+            else:
+                # Import each verified regular package in order so relative
+                # imports use its package context. Never fall back to a module
+                # already loaded from the interpreter's standard library.
+                parts = target[:-3].split('/')
+                if parts[-1] == '__init__':
+                    parts.pop()
+                module = None
+                for index in range(len(parts)):
+                    fullname = '.'.join(parts[:index + 1])
+                    parent = '/work/' + '/'.join(parts[:index]) if index else '/work'
+                    is_package = index < len(parts) - 1 or target.endswith('/__init__.py')
+                    expected = (parent + '/' + parts[index] + '/__init__.py' if is_package
+                                else parent + '/' + parts[index] + '.py')
+                    spec = importlib.machinery.PathFinder.find_spec(fullname, [parent])
+                    loaded = sys.modules.get(fullname)
+                    if (spec is None or spec.origin != expected or os.path.realpath(expected) != expected
+                        or loaded is not None and getattr(loaded, '__file__', None) != expected):
+                        raise ImportError('unsupported doctest package')
+                    module = importlib.import_module(fullname)
+                    if getattr(module, '__file__', None) != expected:
+                        raise ImportError('unexpected doctest module')
             cases = doctest.DocTestFinder().find(module)
             if (len(cases) > 1000 or sum(len(case.examples) for case in cases) > 10000 or not cases
                 or any(example.options.get(doctest.SKIP) for case in cases for example in case.examples)):
@@ -336,7 +359,7 @@ def validate(req):
             raise ValueError('test id')
         patterns = {'unittest': r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}',
                     'pytest': r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}(?:\[[A-Za-z0-9_.-]{1,32}\])?',
-                    'doctest': r'[A-Za-z_][A-Za-z0-9_]*\.py'}
+                    'doctest': r'(?:[A-Za-z_][A-Za-z0-9_]*/){0,8}[A-Za-z_][A-Za-z0-9_]*\.py'}
         pattern = patterns[framework]
         if not re.fullmatch(pattern, target):
             raise ValueError('test id')
@@ -356,6 +379,11 @@ def validate(req):
             or not re.fullmatch('[a-f0-9]{64}', entry.get('hash', '')) or entry['path'] in seen):
             raise ValueError('file')
         seen.add(entry['path'])
+    if req['mode'] == 'test' and req.get('framework') == 'doctest':
+        parts = req['testId'].split('/')
+        if (req['testId'] not in seen or any('/'.join(parts[:i]) + '/__init__.py' not in seen
+                                              for i in range(1, len(parts)))):
+            raise ValueError('doctest package missing from manifest')
 
 def group_create(parent, req):
     group = os.path.join(parent, 'parallax-' + req['nonce'])

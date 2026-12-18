@@ -161,6 +161,24 @@ async function exerciseStructuralHistoryNavigation(root:vscode.Uri,storage:strin
   assert.equal(query.path,file);assert.equal(query.sequence,historicalSequence);
   assert.equal(shown?.selection.active.line,2);assert.equal(await fs.readFile(uri.fsPath,'utf8'),live);
  }finally{for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}}
+ const unsupported='structural-host.rb',ruby='def historic_value\n  "needle from recorded Ruby"\nend\n',rubyUri=vscode.Uri.joinPath(root,unsupported);
+ await vscode.workspace.fs.writeFile(rubyUri,Buffer.from(ruby));
+ await vscode.commands.executeCommand('_parallax.testQueueFileNotification',unsupported,'create');
+ await waitFor(async()=>(await recordedEvents(storage)).some(e=>e.path===unsupported&&e.contentHash===hashContent(ruby)),'unsupported-language capture');
+ const fallbackDescriptors=['showQuickPick','showInputBox','showTextDocument'].map(key=>[key,Object.getOwnPropertyDescriptor(vscode.window,key)] as const);
+ let fallbackDocument:vscode.TextDocument|undefined;
+ Object.defineProperty(vscode.window,'showInputBox',{configurable:true,value:async()=> 'needle from recorded Ruby'});
+ Object.defineProperty(vscode.window,'showQuickPick',{configurable:true,value:async(items:{name?:string;result?:{path:string}}[])=>
+  items.find(item=>item.name===unsupported)??items.find(item=>item.result?.path===unsupported)});
+ Object.defineProperty(vscode.window,'showTextDocument',{configurable:true,value:async(document:vscode.TextDocument,options?:vscode.TextDocumentShowOptions)=>{
+  fallbackDocument=document;return showDocument(document,options);
+ }});
+ try{
+  await vscode.commands.executeCommand('parallax.structuralSymbolHistory');
+  assert.equal(fallbackDocument?.uri.scheme,'parallax-history');assert.equal(fallbackDocument?.getText(),ruby);
+  assert.equal((JSON.parse(fallbackDocument!.uri.query) as {path:string}).path,unsupported);
+  assert.equal(await fs.readFile(rubyUri.fsPath,'utf8'),ruby);
+ }finally{for(const [key,descriptor] of fallbackDescriptors){if(descriptor)Object.defineProperty(vscode.window,key,descriptor);else Reflect.deleteProperty(vscode.window,key);}}
 }
 
 async function exerciseCausalMemoryNavigation(storage:string):Promise<void>{

@@ -1,9 +1,37 @@
 # Continuation checkpoint
 
-Last pushed commits on main are `bc8e4b6` and `b8b857e`. Further implementation
+Latest pushed implementation checkpoint on main is `b209331`. Further implementation
 is local and should be reviewed, committed and pushed. Preserve the unrelated
 untracked `square-image.jpg`. No public release or Marketplace publication is
 authorized. macOS is excluded.
+
+## Implementation closure checkpoint
+
+- Opt-in v6 archives preserve linked terminal and debug evidence alongside
+  memory notes. Import validates linkage, bounds and staged sidecar contents.
+- Merge staging verifies the opened file identity before cleanup and checks
+  cancellation immediately before publication. Focused safety tests cover the
+  affected boundaries.
+- Review and run focused checks after all concurrent changes are integrated.
+  Preserve `square-image.jpg` and verify remote ancestry before pushing.
+
+## Active continuation · 2026-12-19
+
+- File-scoped historical text search covers unsupported structural languages,
+  with exact path/session binding, policy checks, verified reads and pagination.
+  Focused search, semantic, launcher, hook and experiment tests passed.
+- Cursor and Grok boundary writes respect pending history operations and stage
+  inside their writer lock. Focused safety tests passed. Grok setup matches the
+  documented nested hook format. Native Grok Terminal delivery remains unverified.
+- Claude Code managed-copy launch and executable symlink revalidation, moved
+  consumer declaration-outline evidence, and nested Python doctest isolation are
+  local. Independent MCP validation passed on Windows and WSL. Cline start,
+  completion and cancellation passed in an isolated Windows fixture.
+- Active work includes real integrated causal investigation-to-recovery validation,
+  recorded TypeScript project-reference support and Windows/WSL sidecar archive
+  round trips. Check agent results and current Git status before committing.
+  Run focused checks after integration. Keep full acceptance and packaging
+  deferred until actionable implementation is finished.
 
 ## Current work
 

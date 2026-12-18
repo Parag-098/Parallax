@@ -51,7 +51,7 @@ ${windowsMaintenanceNativeSource}
      switch($f[0]) {
       'mkdir' {$result=$session.MakeDirectory($name)}
       'publish' {$bytes=[Convert]::FromBase64String($f[8]);$session.Publish($name,$destination,$bytes)}
-      'delete' {$session.DeleteVerified($name,$f[6],[int]::Parse($f[7]))}
+      'delete' {$session.DeleteVerified($name,$f[6],[int]::Parse($f[7]),$destination)}
       default {throw 'Unknown request'}
      }
     } finally {$session.Dispose()}
@@ -109,7 +109,8 @@ ${windowsMaintenanceNativeSource}
   name:string,destination='',hash='',size=0,bytes:Buffer=Buffer.alloc(0)):Promise<string>{
   if(!path.win32.isAbsolute(directory)||! /^[a-z]:\\/i.test(directory)||directory.length>32767||
    !/^\d{1,20}$/.test(identity.dev)||!/^\d{1,20}$/.test(identity.ino)||
-   !(operation==='mkdir'?safeDirectoryName(name):/^[a-zA-Z0-9._-]{1,255}$/.test(name))||destination&&!/^[a-zA-Z0-9._-]{1,255}$/.test(destination)||
+   !(operation==='mkdir'?safeDirectoryName(name):/^[a-zA-Z0-9._-]{1,255}$/.test(name))||
+   (operation==='delete'?!/^\d{1,20},\d{1,20}$/.test(destination):!!destination&&!/^[a-zA-Z0-9._-]{1,255}$/.test(destination))||
    !Number.isSafeInteger(size)||size<0||size>MAX_BYTES||bytes.length>MAX_BYTES||
    hash&&!/^[a-f0-9]{64}$/.test(hash))throw new Error('Invalid Windows maintenance request');
   if(this.busy)throw new Error('Windows maintenance requests must be sequential');
@@ -132,8 +133,9 @@ ${windowsMaintenanceNativeSource}
  async publish(directory:string,identity:WindowsDirectoryIdentity,temporary:string,name:string,bytes:Buffer):Promise<void>{
   await this.request('publish',directory,identity,temporary,name,'',0,bytes);
  }
- async deleteVerified(directory:string,identity:WindowsDirectoryIdentity,name:string,hash:string,size:number):Promise<void>{
-  await this.request('delete',directory,identity,name,'',hash,size);
+ async deleteVerified(directory:string,identity:WindowsDirectoryIdentity,name:string,hash:string,size:number,
+  fileIdentity:WindowsDirectoryIdentity):Promise<void>{
+  await this.request('delete',directory,identity,name,fileIdentity.dev+','+fileIdentity.ino,hash,size);
  }
  /** Hold no-delete-share handles for this directory and every ancestor.
   * The directory and ancestors must have trusted-writer DACLs. Release after path-based lock operations.

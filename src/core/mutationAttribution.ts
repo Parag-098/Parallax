@@ -71,7 +71,8 @@ export function prepareMutationAttribution(input: {
   }
   for (const [provider, label, boundaries] of [
     ['claude','Claude Code',input.claude], ['copilot','Copilot CLI',input.copilot ?? []],
-    ['cursor','Cursor',input.cursor ?? []]
+    ['cursor','Cursor',(input.cursor ?? []).filter(row=>row.adapter==='cursor')],
+    ['grok-terminal','Grok Build Terminal',(input.cursor ?? []).filter(row=>row.adapter==='grok-terminal')]
   ] as const) {
     const groups = new Map<string, Array<{kind:string;observedAt:number}>>();
     for (const row of boundaries) {

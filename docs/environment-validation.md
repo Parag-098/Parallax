@@ -160,3 +160,5 @@ node scripts/remote-wsl-causal-acceptance.cjs
 ~~~
 
 A normal WSL-launched process could not see the separate systemd service's cgroup in this environment. The production probe failed closed. An independent cgroup check confirmed that a process inside the delegated service could configure the controllers and migrate its child. Operators must arrange suitable delegation and host placement. The acceptance broker is a test fixture and is unavailable in the extension.
+
+The same harness now exercises the integrated Causal Rewind workflow in the delegated Remote WSL host. A synthetic unittest fails only when two files change together. The fixture records passing and failing verification endpoints, opens the investigation, confirms the isolated experiment and checks its persisted one-minimal report and cleanup. It cancels the first recovery preview, confirms the second, verifies that an unrelated file is preserved and runs verification again. Fixed test-only UI selections drive the production command and webview handlers. This check does not cover physical webview interaction or dialog rendering.

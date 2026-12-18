@@ -8,6 +8,10 @@ The adapter accepts one exact authorized local workspace root and stores only a 
 
 At 2,000 slots, a cooperating writer replaces the oldest publication-time slot under the bounded `.write-lock` shared with storage maintenance. The selected record and authorization are rechecked. A busy or abandoned lock fails closed. Close all Parallax hosts and Cursor sessions before inspecting an abandoned empty `cursor-session-boundaries-v1/.write-lock` directory. Back up private records before any manual archive operation.
 
+An interrupted writer may leave an `entry-*.tmp` file inside the abandoned
+lock. After all writers are closed and private records are backed up, inspect
+and remove only that abandoned lock and its staging file. Preserve numbered slots.
+
 ## Integration
 
 Build `src/cursorHook.ts` as `out/cursorHook.js`. The setup helper `cursorHookSetupSnippet(extensionPath, configPath)` returns version 1 Cursor hook JSON. The extension must present the snippet for manual review and use a `cursor-hook-config-v1.json` containing schemaVersion 1, adapter `cursor`, workspaceId and rootPathHash. Use the same trusted local single-root consent and fresh control lifecycle as the existing Claude hook. The helper generates shell-quoted commands for the current platform. Users merge the two hooks into their user-level Cursor configuration. Parallax should never modify that configuration automatically.

@@ -80,6 +80,18 @@ paths and invalid arguments, and verified that the history directory remained
 byte-for-byte unchanged. This is a local interoperability test. The SDK is
 installed only in a temporary environment and is not a production dependency.
 
+The same focused harness passed on Ubuntu under WSL 2 with Linux Node.js
+24.16.0 and Python 3.14.4. The built JavaScript and harness were copied into a
+fresh `/tmp` directory, with runtime dependencies and SDK installed there.
+Node's Linux archive was checked against the published SHA-256 sums. The
+client negotiated protocol 2025-06-18, verified all 18 read-only annotations,
+queried populated sessions, events, search and historical content, rejected
+excluded paths and invalid arguments, and compared the history file hashes
+before and after. The temporary directory was removed and checked absent.
+WSL reported a systemd user-session startup warning without affecting the test.
+This checks Linux stdio interoperability within WSL using the same compiled
+JavaScript; it does not exercise a native Linux VS Code host.
+
 From the repository root, build the extension and run the harness in an
 isolated environment. The following PowerShell commands use a unique temporary
 directory.

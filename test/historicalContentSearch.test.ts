@@ -46,11 +46,38 @@ describe('event-linked historical content search',()=>{
    await f.store.snapshot(session.id,2,{'private/hidden.ts':hidden},true);
    await f.store.append({...base,id:'rename',sequence:3,timestamp:300,kind:'rename',oldPath:'private/hidden.ts',path:'src/visible.ts',contentHash:hidden},1000);
    await f.store.append({...base,id:'save',sequence:4,timestamp:400,kind:'save',path:'src/visible.ts',contentHash:hidden},1000);
+   await f.store.append({...base,id:'delayed-create',sequence:5,timestamp:500,kind:'create',path:'src/visible.ts',contentHash:hidden},1000);
    const reads:string[]=[],original=f.store.getContentBounded.bind(f.store);
    f.store.getContentBounded=async(hash,max)=>{reads.push(hash);return original(hash,max);};
    const page=await searchHistoricalContent(f.store,'needle',{excludePatterns:['private/**']});
    assert.deepStrictEqual(page.results,[]);assert.deepStrictEqual(reads,[]);
    assert.ok(page.limitReached.includes('provenance'));assert.equal(page.truncated,true);
+  }finally{await f.close();}
+ });
+
+ it('does not read a hidden origin when a bounded tail omits its rename',async()=>{
+  const f=await fixture('hidden-tail');
+  try{
+   const session=await f.store.startSession(),hash=await f.store.storeContent('private needle');
+   const base={schemaVersion:1 as const,workspaceId:'workspace',sessionId:session.id};
+   await f.store.append({...base,id:'create',sequence:1,timestamp:1,kind:'create',path:'@abcdef123456/private',contentHash:hash},1000);
+   await f.store.append({...base,id:'rename',sequence:2,timestamp:2,kind:'rename',oldPath:'@abcdef123456/private',path:'src/visible'},1000);
+   await f.store.append({...base,id:'modify',sequence:3,timestamp:3,kind:'modify',path:'src/visible',contentHash:hash},1000);
+   let reads=0;const read=f.store.getContentBounded.bind(f.store);f.store.getContentBounded=async(...args)=>{reads++;return read(...args);};
+   const page=await searchHistoricalContent(f.store,'needle',{maxSequenceSlots:1});
+   assert.deepEqual(page.results,[]);assert.equal(reads,0);assert.equal(page.truncated,true);
+  }finally{await f.close();}
+ });
+
+ it('searches a visible rename at its destination without a new content notification',async()=>{
+  const f=await fixture('visible-rename');
+  try{
+   const session=await f.store.startSession(),hash=await f.store.storeContent('visible needle');
+   const base={schemaVersion:1 as const,workspaceId:'workspace',sessionId:session.id};
+   await f.store.append({...base,id:'create',sequence:1,timestamp:1,kind:'create',path:'src/old',contentHash:hash},1000);
+   await f.store.append({...base,id:'rename',sequence:2,timestamp:2,kind:'rename',oldPath:'src/old',path:'src/new'},1000);
+   const page=await searchHistoricalContent(f.store,'needle kind:rename',{excludePatterns:['private/**']});
+   assert.deepEqual(page.results.map(result=>[result.path,result.sequence,result.contentHash]),[['src/new',2,hash]]);
   }finally{await f.close();}
  });
 

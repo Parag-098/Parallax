@@ -1,11 +1,11 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { HistoryStore } from '../src/core/store';
-import { createMaintenanceDirectoryGuard, manageStorageGarbageCollection as manage, withVerifiedMaintenanceDirectory } from '../src/core/storageGarbageCollection';
+import { createMaintenanceDirectoryGuard, directoryIdentity, manageStorageGarbageCollection as manage, unlinkVerified, withVerifiedMaintenanceDirectory } from '../src/core/storageGarbageCollection';
 import { VerificationStore, createVerificationState } from '../src/core/verification';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { withExclusiveSidecarMaintenance } from '../src/core/sidecarMaintenanceLease';
@@ -40,6 +40,20 @@ describe('closed-store garbage collection',function(){
  const execute=async(operation:'quarantine'|'restore'|'purge')=>{
   const p=await preview(operation);return manage(config,quarantine,operation,p.confirmation);
  };
+ it('refuses to unlink a replacement with identical bytes and a different identity',async()=>{
+  const name='owned-test',file=path.join(root,name),saved=path.join(root,'original-test'),bytes=Buffer.from('same content');
+  await fs.writeFile(file,bytes);
+  const original=await fs.lstat(file,{bigint:true});
+  await fs.rename(file,saved);await fs.writeFile(file,bytes);
+  const replacement=await fs.lstat(file,{bigint:true});
+  assert.notEqual(replacement.ino,original.ino);
+  const native=process.platform==='win32'?new WindowsMaintenanceSession():undefined;
+  try{
+   await assert.rejects(unlinkVerified(root,await directoryIdentity(root),name,createHash('sha256').update(bytes).digest('hex'),
+    bytes.length,undefined,native,original),/identity changed/);
+   assert.deepEqual(await fs.readFile(file),bytes);assert.deepEqual(await fs.readFile(saved),bytes);
+  }finally{native?.dispose();}
+ });
  it('rejects a directory whose identity changed before mutation',async()=>{
   const directory=path.join(temp,'directory');await fs.mkdir(directory);
   const info=await fs.lstat(directory,{bigint:true});

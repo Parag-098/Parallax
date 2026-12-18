@@ -9,7 +9,7 @@ import { materializeVerificationEndpoint } from './causalRewind';
 import { applyCausalHunks, assertCausalPlanInvestigation, buildCausalChangePlan, CausalChangePlan } from './causalChangePlan';
 import { CausalMinimizationResult, minimizeCausalChanges } from './causalMinimizer';
 import { causalDependencyGroups } from './causalDependencyGroups';
-import { CausalTestFramework, LinuxExperimentProvider, LinuxExperimentTarget, validateExperimentTarget } from './linuxExperiment';
+import { CausalTestFramework, hasDoctestManifestTarget, LinuxExperimentProvider, LinuxExperimentTarget, validateExperimentTarget } from './linuxExperiment';
 import { resolveWslCausalProfile, WslExperimentProvider } from './wslExperiment';
 import { assertSafeRestorePath } from './pathSafety';
 import { buildRegressionInvestigation, RegressionInvestigation } from './regressionInvestigation';
@@ -238,7 +238,7 @@ export async function runRegressionExperiment(history:HistoryStore,verification:
         const input={sourceRoot:candidate.root,files:candidate.files,testId:target.testId,category:target.category,
           ...(target.framework==='pytest'||target.framework==='doctest'?{framework:target.framework}:{})};
         if(target.framework==='pytest'&&!Object.hasOwn(candidate.files,target.testId.split('::')[0]!))return 'inconclusive';
-        if(target.framework==='doctest'&&!Object.hasOwn(candidate.files,target.testId))return 'inconclusive';
+        if(target.framework==='doctest'&&!hasDoctestManifestTarget(candidate.files,target.testId))return 'inconclusive';
         const run=await provider.run(input,provider.describe(input),()=>shouldStop()||cleanup!=='complete');
         if(run.cleanup!=='complete'){cleanup=run.cleanup;cleanupPath=run.cleanupPath;return 'inconclusive';}
         if(run.outcome==='target-failure'){
