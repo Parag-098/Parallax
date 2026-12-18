@@ -1,3 +1,7 @@
+# Current candidate · 2026-12-18
+
+Code revision `c54ad4c` passed clean WSL validation. Windows runtime `8e044e1` passed full coverage and the final test adjustment passed on both platforms. The candidate and remaining acceptance gates are recorded in [FINAL_STATUS.md](FINAL_STATUS.md). Hosted validation is tracked in [run 50242910619](https://github.com/Parag-098/Parallax/actions/runs/50242910619).
+
 # Current handover · 2026-12-18
 
 Code revision `bbe8f85` passed [hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50238111748), local Windows validation and exact installed-VSIX acceptance. Clean WSL validation of the preceding runtime revision passed. The candidate and remaining acceptance gates are recorded in [FINAL_STATUS.md](FINAL_STATUS.md).

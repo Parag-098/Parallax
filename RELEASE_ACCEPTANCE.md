@@ -1,3 +1,7 @@
+# Current acceptance · 2026-12-18
+
+The unpublished [local candidate](artifacts/final-acceptance/c54ad4c-final/parallax-chronicle.vsix) has SHA-256 `470624480bf1ace862e7225f2babd2389c392a9833581eb41e8730cb6af39554`. [Hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50242910619) covers `c54ad4c`. Full directive acceptance remains partial. See [FINAL_STATUS.md](FINAL_STATUS.md) and the [requirement matrix](docs/REQUIREMENT_MATRIX.md).
+
 # Current candidate acceptance · 2026-12-18
 
 The unpublished [local candidate](artifacts/final-acceptance/bbe8f85-final/parallax-chronicle.vsix) passed installed-host acceptance. Its SHA-256 is `7233aab141338964b35bd198cd0f0d941db47202570607b886a7da19f94dafee`. [Hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50238111748) passed for `bbe8f85` on Windows and Linux with dependency audit. Full directive acceptance remains partial. See [FINAL_STATUS.md](FINAL_STATUS.md) and the [requirement matrix](docs/REQUIREMENT_MATRIX.md).

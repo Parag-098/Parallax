@@ -1,5 +1,19 @@
 # Workspace benchmark
 
+## Final candidate c54ad4c, 2026-12-18
+
+[Raw measurements](final-windows-c54ad4c.json) use Windows x64, Node 24.16.0, an Intel Core i7-13620H and approximately 16 GiB RAM. Workspace medians use three runs after one warmup.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 93.26 ms | 89.16 ms | 33.99 ms | 244.81 ms |
+| 1,000 | 883.69 ms | 901.37 ms | 352.13 ms | 252.98 ms |
+| 5,000 | 4,860.82 ms | 4,885.71 ms | 1,685.03 ms | 299.05 ms |
+
+Metadata search over 25,000 slots measured 130.46 ms median and 135.05 ms p95. Content search measured 239.34 ms median and 243.97 ms p95 with one repeated verified blob. Snapshot publication took 55.25, 355.72 and 1,747.57 ms. Snapshot growth was 8,615, 85,115 and 429,115 logical bytes. Each 100-event append added 28,993 bytes.
+
+The earlier installed-host sample below remains the latest memory measurement. Its cleanup stalled after measurement. Cold disks, distinct large blobs and extension-exclusive memory remain unmeasured.
+
 ## Verification-aware source bbe8f85, 2026-12-18
 
 [Raw measurements](verification-aware-windows-2026-12-18.json) use Windows x64, Node 24.16.0, an Intel Core i7-13620H and approximately 16 GiB RAM. Workspace medians use three runs after one warmup.

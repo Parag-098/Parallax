@@ -1,6 +1,6 @@
 # Pending test inventory
 
-The `bbe8f85` [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50238111748) reported 21 pending on Windows and 23 on Linux. Local Windows reported 23 because two symlink tests require privileges unavailable on this machine. Pending tests do not count as passes. See the [test matrix](../TEST_MATRIX.md).
+The `c54ad4c` [hosted run](https://github.com/Parag-098/Parallax/actions/runs/50242910619) reported 21 pending on Windows and 23 on Linux. Local Windows reported 23 because two symlink tests require privileges unavailable on this machine. Pending tests do not count as passes. See the [test matrix](../TEST_MATRIX.md).
 
 | Tests | Reason and impact |
 | --- | --- |

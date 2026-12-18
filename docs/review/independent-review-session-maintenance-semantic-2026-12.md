@@ -15,3 +15,7 @@ The reviewers reported no unresolved critical or high findings within these scop
 ## Verification-aware follow-up
 
 The follow-up storage review checked exact single-root replay fingerprints, full original verification backup validation, unrelated-row preservation and interrupted replacement recovery. A queued start against schema-less history was fenced against deletion. The semantic follow-up checked bounded direct cross-project imports and configured path aliases. Invalid configuration and ambiguous resolution fail closed. Focused tests and the full platform suites passed after corrections.
+
+## Diagnostic and attribution follow-up
+
+Independent review verified read-only diagnostic session lookup for schema-less storage and recovery, writer fencing, exact session links and backup disclosure. A preview migration finding was corrected. Attribution now rejects stale endpoint matches and treats overlapping task windows as ambiguous. The reviewer also checked opt-in JUnit file identity and backward-compatible defaults. Node 22 omits file attributes, which the regression covers as incomplete evidence.

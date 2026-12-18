@@ -1,3 +1,13 @@
+# Current verification · 2026-12-18
+
+- [Hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50242910619) validates `c54ad4c` on Windows and Linux, including development and installed VSIX hosts and dependency audit. The completed jobs reported 820 passing and 21 pending on Windows, and 818 passing and 23 pending on Linux. Both installed hosts passed.
+- Windows core coverage on runtime revision `8e044e1` passed 818 tests with 23 pending. Lines 93.35%, functions 94.14%, branches 81.60%.
+- A clean WSL Node 22 archive of `c54ad4c` passed 818 tests with 23 pending. Lines 94.21%, functions 95.19%, branches 81.24%.
+- The exact local VSIX passed Windows installed-host acceptance. The opt-in WSL probe passed five tests, and the delegated non-monotonic demonstration completed 18 experiments.
+- Diagnostic deletion, schema-less preview, endpoint attribution and real Node JUnit reporter cases have focused regression coverage. Node 22 may omit file identifiers.
+
+# Previous verification
+
 # Final verification · 2026-12-18
 
 - Code revision `bbe8f8540afc548f0ae1d535d4177905e0eba787` passed [hosted Windows, Linux and dependency audit](https://github.com/Parag-098/Parallax/actions/runs/50238111748). Windows reported 813 passing and 21 pending. Linux reported 811 passing and 23 pending. Development and installed-VSIX hosts passed on both platforms.

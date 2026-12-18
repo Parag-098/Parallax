@@ -1,3 +1,13 @@
+# Candidate verification · 2026-12-18
+
+- [x] Windows and clean WSL builds, lint, type checking and full suites.
+- [x] Hosted Windows and Linux development and installed-VSIX hosts and dependency audit for [c54ad4c](https://github.com/Parag-098/Parallax/actions/runs/50242910619).
+- [x] Exact local VSIX inspection, checksum, credential scan, SBOM and Windows installed-host verification.
+- [x] Real Windows-to-WSL isolation, delegated non-monotonic recovery and representative benchmarks.
+- [x] Scoped independent review of diagnostic deletion, attribution and JUnit file identity.
+- [ ] Resolve remaining mandatory product criteria and external review gates in [FINAL_STATUS.md](FINAL_STATUS.md).
+- [ ] Obtain separate authorization for public release or Marketplace publication.
+
 # Verified candidate gate · 2026-12-18
 
 - [x] Windows and clean WSL builds, lint, type checking and full suites.
