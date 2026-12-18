@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { AgentActivityStore } from './agentActivity';
 import { DiagnosticActivityStore } from './diagnosticActivity';
+import { DebugActivityStore } from './debugActivity';
 import { HistoryStore } from './store';
 import { TaskActivityStore } from './taskActivity';
 import { TerminalActivityStore } from './terminalActivity';
@@ -17,6 +18,7 @@ export interface UnifiedBlackBoxRequest {
   verification: Pick<VerificationStore, 'workspaceId' | 'runs' | 'historyLinks'>;
   tasks: Pick<TaskActivityStore, 'workspaceId' | 'runs'>;
   terminals?: Pick<TerminalActivityStore, 'workspaceId' | 'runs'>;
+  debug?: Pick<DebugActivityStore, 'workspaceId' | 'observations'>;
   diagnostics: Pick<DiagnosticActivityStore, 'workspaceId' | 'observations'>;
   agents: Pick<AgentActivityStore, 'workspaceId' | 'turns'>;
   sessionId: string;
@@ -28,7 +30,7 @@ export interface UnifiedBlackBoxRequest {
 }
 
 const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
-const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, diagnostic: 4, agent: 5 };
+const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, debug: 4, diagnostic: 5, agent: 6 };
 
 /**
  * Assemble a display-only timeline. A cursor binds the complete bounded result
@@ -36,14 +38,14 @@ const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, veri
  * Agent turns have no Parallax session link and remain workspace observations.
  */
 export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): Promise<UnifiedBlackBoxPage> {
-  const { history, verification, tasks, terminals, diagnostics, agents, sessionId, isPathVisible, cursor } = request;
+  const { history, verification, tasks, terminals, debug, diagnostics, agents, sessionId, isPathVisible, cursor } = request;
   const limit = request.limit ?? 100;
   const check = (): void => { if (request.isCancelled?.()) throw new Error('Timeline request cancelled'); };
   if (!/^[\w-]{1,128}$/.test(sessionId) || !Number.isSafeInteger(limit) || limit < 1 || limit > UNIFIED_BLACK_BOX_MAX_PAGE ||
       cursor && (!/^[a-f0-9]{64}$/.test(cursor.fingerprint) || !Number.isSafeInteger(cursor.offset) || cursor.offset < 1)) {
     throw new Error('Invalid timeline request');
   }
-  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : [])]) {
+  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : []), ...(debug ? [debug] : [])]) {
     if (source.workspaceId !== history.workspaceId) throw new Error('Timeline sources belong to different workspaces');
   }
   check();
@@ -115,6 +117,10 @@ export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): 
     .map(run => ({ kind: 'terminal' as const, scope: 'session' as const, id: `terminal:${run.runId}`,
       timestamp: run.startedAt, runId: run.runId, outcome: run.outcome,
       ...(run.endedAt !== undefined ? { endedAt: run.endedAt } : {}), ...(run.exitCode !== undefined ? { exitCode: run.exitCode } : {}) })));
+  if (debug) await collect('debug', async () => (await debug.observations())
+    .filter(item => item.workspaceId === history.workspaceId && item.sessionId === sessionId)
+    .map(item => ({ kind: 'debug' as const, scope: 'session' as const, id: `debug:${item.observationId}`,
+      timestamp: item.observedAt, runId: item.runId, phase: item.phase })));
   await collect('diagnostics', async () => (await diagnostics.observations())
     .filter(item => item.workspaceId === history.workspaceId && item.sessionId === sessionId)
     .map(item => {

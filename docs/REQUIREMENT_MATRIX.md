@@ -416,10 +416,10 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 ### BLACKBOX-002
 
 - **Status** PARTIALLY IMPLEMENTED
-- **Source** [src/core/unifiedBlackBox.ts](../src/core/unifiedBlackBox.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/diagnosticActivity.ts](../src/core/diagnosticActivity.ts), [src/core/terminalActivity.ts](../src/core/terminalActivity.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx), [src/core/mutationAttribution.ts](../src/core/mutationAttribution.ts), [src/core/mutationAttributionSources.ts](../src/core/mutationAttributionSources.ts), [src/core/mutationAttributionView.ts](../src/core/mutationAttributionView.ts)
+- **Source** [src/core/unifiedBlackBox.ts](../src/core/unifiedBlackBox.ts), [src/core/taskActivity.ts](../src/core/taskActivity.ts), [src/core/diagnosticActivity.ts](../src/core/diagnosticActivity.ts), [src/core/terminalActivity.ts](../src/core/terminalActivity.ts), [src/core/debugActivity.ts](../src/core/debugActivity.ts), [src/webview/UnifiedActivity.tsx](../src/webview/UnifiedActivity.tsx), [src/core/mutationAttribution.ts](../src/core/mutationAttribution.ts), [src/core/mutationAttributionSources.ts](../src/core/mutationAttributionSources.ts), [src/core/mutationAttributionView.ts](../src/core/mutationAttributionView.ts)
 - **Entry points** Development activity timeline
 - **Tests** [test/unifiedBlackBox.test.ts](../test/unifiedBlackBox.test.ts), [test/regressionWebview.test.ts](../test/regressionWebview.test.ts), [test/mutationAttribution.test.ts](../test/mutationAttribution.test.ts)
-- **Recorded evidence** The unified session timeline combines history, verification, tasks, terminals, diagnostics and workspace agent observations. Mutation evidence distinguishes recorded operations, unverified reports, temporal overlaps, ambiguity and unknown sources. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** The unified session timeline combines history, verification, tasks, terminals, debug boundaries, diagnostics and workspace agent observations. Mutation evidence distinguishes recorded operations, unverified reports, temporal overlaps, ambiguity and unknown sources. See [task inventory](../TASKS.md) for the full record.
 - **Dependencies** BLACKBOX-001
 - **Remaining work** Broader capture sources and interactive acceptance
 - **Release blocking** Yes

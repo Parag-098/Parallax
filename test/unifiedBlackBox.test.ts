@@ -6,6 +6,7 @@ import { TaskActivitySummary } from '../src/core/taskActivity';
 import { DiagnosticObservation } from '../src/core/diagnosticActivity';
 import { AgentTurnSummary } from '../src/core/agentActivity';
 import { TerminalActivitySummary } from '../src/core/terminalActivity';
+import { DebugObservation } from '../src/core/debugActivity';
 
 const workspaceId = 'a'.repeat(64), sessionId = 'session-one';
 function event(sequence: number, path = 'src/a.ts'): HistoryEvent {
@@ -35,6 +36,24 @@ function verification(): VerificationRunSummary {
 }
 
 describe('unified development timeline', () => {
+  it('includes only exact-session debug boundaries and isolates unavailable debug history', async () => {
+    const { request } = fixture();
+    const boundary: DebugObservation = { schemaVersion: 1, kind: 'boundary', observationId: 'd1', runId: 'r1',
+      workspaceId, sessionId, phase: 'started', observedAt: 110 };
+    const debug = { workspaceId, observations: async () => [boundary,
+      { ...boundary, observationId: 'd2', phase: 'terminated' as const, observedAt: 120 },
+      { ...boundary, observationId: 'other', sessionId: 'other-session' }] };
+    const page = await readUnifiedBlackBoxPage({ ...request, debug });
+    assert.deepStrictEqual(page.rows.filter(row => row.kind === 'debug').map(row => [row.phase, row.runId, row.scope]),
+      [['terminated', 'r1', 'session'], ['started', 'r1', 'session']]);
+    const first = await readUnifiedBlackBoxPage({ ...request, debug, limit: 1 });
+    assert.ok(first.next);
+    await assert.rejects(readUnifiedBlackBoxPage({ ...request, debug: { ...debug, observations: async () => [boundary] }, cursor: first.next }), /changed/);
+    const unavailable = await readUnifiedBlackBoxPage({ ...request, debug: { workspaceId, observations: async () => { throw new Error('corrupt'); } } });
+    assert.deepStrictEqual(unavailable.unavailable, ['debug']); assert.strictEqual(unavailable.incomplete, true);
+    assert.strictEqual(unavailable.rows.length, 2);
+    await assert.rejects(readUnifiedBlackBoxPage({ ...request, debug: { ...debug, workspaceId: 'b'.repeat(64) } }), /different workspaces/);
+  });
   it('joins exact session evidence, labels agent turns as workspace observations, and omits excluded renames', async () => {
     const { state, request } = fixture([event(1), { ...event(2), kind: 'rename', oldPath: 'private/secret.ts' }]);
     state.runs.push(verification(), { ...verification(), runId: 'other', sessionId: 'other-session' });

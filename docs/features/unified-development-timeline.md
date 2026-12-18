@@ -2,7 +2,9 @@
 
 ## Scope
 
-The investigation timeline combines recorded history, verification runs, VS Code task and terminal observations, diagnostic counts and agent turn boundaries for a selected Parallax session. It reads the existing stores and writes no new records. Each source retains its own schema and retention rules.
+The investigation timeline combines recorded history, verification runs, VS Code task, terminal and debug observations, diagnostic counts and agent turn boundaries for a selected Parallax session. It reads the existing stores and writes no new records. Each source retains its own schema and retention rules.
+
+It also includes opt-in debug lifecycle boundaries with the exact recorded session ID. Each row represents one observed start or termination. Missing boundaries remain unknown. Debug configuration, paths and process details are omitted. A debug boundary does not establish the cause of a nearby change. An unavailable debug sidecar leaves other sources usable. The existing bounded paging and refresh rules apply.
 
 ## Evidence and scope
 

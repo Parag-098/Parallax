@@ -14,6 +14,7 @@ function description(row:UnifiedBlackBoxRow):string{
   case 'verification':return `${row.profileId} · ${row.status.replace(/-/g,' ')}`;
   case 'task':return `${row.category} · ${row.outcome}`;
   case 'terminal':return `Shell execution · ${row.outcome}`;
+  case 'debug':return `Debug session · ${row.phase}`;
   case 'diagnostic':return `${row.diagnostics.error} errors · ${row.diagnostics.warning} warnings`;
   case 'agent':return `Agent turn · ${row.state}`;
  }

@@ -125,9 +125,11 @@ describe('Regression investigation webview', () => {
         { id: 'verification:run1', timestamp: 1500, kind: 'verification', scope: 'session',
           runId: 'run1', profileId: 'tests', status: 'failed', result: 'failed', sequence: 7, phase: 'after' },
         { id: 'agent:1', timestamp: 1000, kind: 'agent', scope: 'workspace', turnKey: 'turn1', state: 'open' },
+        { id: 'debug:d1', timestamp: 1001, kind: 'debug', scope: 'session', runId: 'r1', phase: 'started' },
       ], cursor) });
       await ui.wait(() => ui.window.document.body.textContent?.includes('workspace observation') === true);
       assert.match(ui.window.document.body.textContent ?? '', /Timing alone does not establish causation/);
+      assert.match(ui.window.document.body.textContent ?? '', /Debug session · started/);
       ui.click('Open');
       assertMessage(ui.messages.at(-1), { type: 'open-history', sessionId: 's1', sequence: 7, path: 'src/a.ts' });
       ui.click('Investigate');

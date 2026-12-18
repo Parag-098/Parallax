@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show opt-in debug lifecycle boundaries in the unified session activity timeline.
+
 - Add opt-in debug session lifecycle observations with local metadata-only storage.
 - Preserve explicitly selected task-linked notes in portable history archives.
 - Link development notes to validated causal reports and historical file bookmarks.

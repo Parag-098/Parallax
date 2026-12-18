@@ -1550,7 +1550,8 @@ function observeDebugStart(context:vscode.ExtensionContext,debug:Pick<vscode.Deb
  void debugActivityQueue.run(async()=>{
   const current=debugCaptureContext();if(!current||current.workspaceId!==started.workspaceId||current.sessionId!==started.sessionId)return;
   try{capture.saved=await capture.store.append(started,async()=>debugCaptureAuthorized(started,capture.generation));
-   if(!capture.saved&&activeDebugCaptures.get(debug.id)===capture)activeDebugCaptures.delete(debug.id);}
+   if(!capture.saved&&activeDebugCaptures.get(debug.id)===capture)activeDebugCaptures.delete(debug.id);
+   if(capture.saved)await provider?.refresh().catch(()=>undefined);}
   catch{if(activeDebugCaptures.get(debug.id)===capture)activeDebugCaptures.delete(debug.id);console.warn('Parallax could not save debug start metadata.');}
  }).catch(()=>console.warn('Parallax debug capture failed.'));
 }
@@ -1560,7 +1561,7 @@ function observeDebugEnd(debug:Pick<vscode.DebugSession,'id'|'workspaceFolder'>)
  const ended:DebugObservation={...capture.started,observationId:randomUUID(),phase:'terminated',observedAt:Math.max(Date.now(),capture.started.observedAt)};
  void debugActivityQueue.run(async()=>{
   const latest=debugCaptureContext();if(!capture.saved||!latest||latest.workspaceId!==ended.workspaceId||latest.sessionId!==ended.sessionId)return;
-  try{await capture.store.append(ended,async()=>debugCaptureAuthorized(ended,capture.generation));}catch{console.warn('Parallax could not save debug termination metadata.');}
+  try{if(await capture.store.append(ended,async()=>debugCaptureAuthorized(ended,capture.generation)))await provider?.refresh().catch(()=>undefined);}catch{console.warn('Parallax could not save debug termination metadata.');}
  }).catch(()=>console.warn('Parallax debug capture failed.'));
 }
 function debugCaptureAuthorized(boundary:DebugObservation,generation:number):boolean{
@@ -2750,6 +2751,7 @@ class TimelineProvider implements vscode.WebviewViewProvider {
     diagnostics:new DiagnosticActivityStore(path.join(base,'black-box'),history.workspaceId),
     agents:new AgentActivityStore(path.join(base,AGENT_HOOK_DIR),history.workspaceId),
     terminals:new TerminalActivityStore(path.join(base,'black-box'),history.workspaceId),sessionId,
+    debug:new DebugActivityStore(path.join(base,'black-box'),history.workspaceId),
     isPathVisible:file=>visible(file)&&(policy.rootPrefixes.length>0||!/^@[a-f0-9]{12}\//i.test(file)),cursor,limit:100,isCancelled:()=>!current()});
    if(current())view.webview.postMessage({type:'unified-page',sessionId,requestId,page});
   }catch(error){if(current())view.webview.postMessage({type:'unified-error',sessionId,requestId,message:error instanceof Error?error.message:'Activity is unavailable'});}
