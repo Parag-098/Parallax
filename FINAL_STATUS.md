@@ -1,41 +1,92 @@
-# Final status
+# Parallax final status
 
 ## Release assessment
 
-The local candidate is built and tested within the scopes below. Full release acceptance remains open because the original specification includes capabilities and external checks that are still partial. No Marketplace publication or public GitHub release has been made.
+The integrated implementation is a **verified local candidate with open acceptance gates**. The supported scopes below were tested. The original product directive remains partially satisfied, and the candidate is not cleared for public release.
 
 | Area | Assessment |
 | --- | --- |
-| Implementation | Partial across the full specification. The [requirement matrix](docs/REQUIREMENT_MATRIX.md) identifies each remaining gap. |
-| Local release | Candidate available for review. Full acceptance remains blocked by the gaps below. |
-| Windows | Verified with the installed VSIX on VS Code 1.150 and the full local test suite. Earlier 1.85 checks are historical. |
-| Linux | Clean Node 22 WSL validation passed 644 tests with 13 pending. Hosted Linux validation also passed. Earlier installed VS Code 1.108 checks are historical. |
-| WSL2 | Local full suite and earlier Remote WSL recording, restore and root-switching checks passed. |
-| Production safety | Guarded recovery, consent and bounded storage are tested. Windows pathname races and other documented limits remain. |
-| Hosted CI | [Windows, Linux and dependency audit passed](https://github.com/Parag-098/Parallax/actions/runs/50148553200) for source commit `62d0b7108901d80a64569bb41896c24bacf8c64f`. The subsequent [Windows, Linux and audit run passed](https://github.com/Parag-098/Parallax/actions/runs/50170293105) for commit `7899d4b8a406336f73423286541a132064b19599`. Current archive changes await their own hosted run. |
-| GitHub | [Parallax](https://github.com/Parag-098/Parallax), default branch `main`. |
-| Marketplace | Publication requires separate authorization and owner review of publisher and licensing decisions. |
+| Implementation | Partial against the full master specification. Core workflows and the bounded extensions below are implemented. |
+| Local release | Candidate packaged and tested. Full release acceptance remains open. |
+| Windows | Verified on Windows x64 and VS Code 1.150 for the tested local workflows. Earlier 1.85 checks passed on a preceding candidate. |
+| Linux | Hosted Ubuntu development and installed-extension hosts passed. Linux x86-64 causal execution requires Bubblewrap and delegated cgroup v2. |
+| WSL2 | Clean Node 22 validation and Remote WSL recording, restore, reload and root switching passed within the tested scopes. Explicit Windows-to-WSL causal execution passed with a delegated systemd user scope. |
+| Production safety | Scoped reviews and safety tests passed. Remaining filesystem race and broader sidecar limitations are listed below. |
+| Hosted CI | [Windows, Linux and dependency audit passed](https://github.com/Parag-098/Parallax/actions/runs/50232635514) for the implementation revision below. |
+| GitHub | Implementation is on [main](https://github.com/Parag-098/Parallax/tree/main). A documentation-only handover commit follows the tested implementation revision. |
+| Marketplace | Unpublished. Full acceptance, owner legal review and separate publication authorization remain open. |
 
-## Candidate and installation
+macOS is outside this release scope. No public GitHub release or Marketplace publication was created.
 
-The local artifact is `artifacts/final-acceptance/causal-archive-20261218/parallax-chronicle-causal-archive-verified.vsix`. Its SHA-256 is `f35fb82a719709620f4855e88ffd06ea24f4dc846e259c2fa92739bf8b3967a2`. The package contains 197 entries, 190 matching runtime files and no forbidden entries. Install through **Extensions: Install from VSIX** in VS Code. The hosted workflow also uploads inspected VSIX artifacts.
+## Source and hosted evidence
 
-## Verification
+- Repository [Parag-098/Parallax](https://github.com/Parag-098/Parallax)
+- Implementation revision `f9ead9170f10903b2640370bb1a42bcd7f750e5f`
+- Remote branch `main`, verified at that revision before the documentation handover
+- [CI run 50232635514](https://github.com/Parag-098/Parallax/actions/runs/50232635514) completed successfully. The workflow uploaded Windows and Linux VSIX artifacts and inventories with 14-day retention.
+- The latest branch revision is available in the [commit history](https://github.com/Parag-098/Parallax/commits/main). A document cannot contain its own commit hash. The handover commit changes documentation and benchmark records only.
 
-The current candidate adds explicitly selected portable causal reports with replayed endpoint and whole-file plan validation. Build, lint, type checking, targeted tests and package inspection passed. The preceding source revision passed hosted Windows and Linux suites, installed VSIX checks and dependency audit. Its Windows suite had 667 passing and 6 pending, and Linux had 660 passing and 13 pending.
+## Implemented workflows
 
-- An earlier hosted CI run passed Windows and Linux build, lint, type checks, unit tests, development-host integration, installed VSIX acceptance, package inspection and dependency audit. Windows reported 651 passing and 6 pending. Linux reported 644 passing and 13 pending. The [run artifacts](https://github.com/Parag-098/Parallax/actions/runs/50148553200) contain separate platform VSIX packages and inventories.
-- Windows build, lint and type checks passed. The full instrumented suite reported 649 passing and 8 pending. Core-only c8 coverage was 95.98% lines and statements, 95.09% functions and 80.52% branches.
-- Windows VS Code 1.150 installed-host acceptance passed against the preceding pytest candidate. Native accessibility checks passed against the earlier candidate with the same UI. Five native states reported zero automated axe violations. Manual screen-reader and contrast review remain open.
-- The real Claude CLI session boundary test, the official MCP SDK test with 18 tools, demos and dependency audit passed. The audit reported zero vulnerabilities. Earlier real offline Codex checks covered stop, interruption and declined permission.
-- Offline Ollama inference and failure handling passed in an isolated network namespace. Copilot CLI 1.0.105 delivered both session boundaries through the generated direct-executable hooks in an offline fixture. Cline and Cursor runtimes were unavailable and their adapters remain externally unverified.
-- The bounded credential scan found three synthetic test markers and no VSIX matches. The software inventory is generated with `npm sbom --omit=dev --sbom-format=cyclonedx`. Professional legal review remains an owner decision.
-- [Benchmarks](docs/benchmarks/workspaces.md) cover 100, 1,000 and 5,000 files, reconstruction, appends, snapshot storage growth, timeline rendering and catalog migration. The installed host activation sample took 522.67 ms and shared-host idle RSS was 245.8 MiB. Results are fixture measurements on a Windows laptop.
+- Local text and Git history, verified content reconstruction, checkpoints, bounded metadata/content/symbol search and timeline navigation.
+- Previewed and journaled recovery, including bounded multi-file three-way recovery, conflict handling and interrupted-operation recovery.
+- Development Black Box observations, verified endpoint records and Last Known Working State lookup. Activity overlap remains non-causal evidence.
+- Causal Rewind with bounded file and text-hunk experiments, signature matching, repeated verification, caching, cancellation and explicit inconclusive results. Linux and opt-in Windows-to-WSL isolation require the documented prerequisites.
+- Temporal TypeScript checker evidence for supported declarations, renames, moves, aliases and bounded direct cross-project imports. Unsupported or ambiguous cases are withheld.
+- Agent boundary capture, explicit generic reports and advisory risk review. Codex, Claude Code and Copilot CLI had real offline boundary checks. Cline and Cursor delivery remains unverified.
+- Managed experiment copies, selective merges, evidence-linked development memory, CLI and read-only MCP inspection, reproducible bundles and optional local AI.
+- Previewed export, compaction, garbage collection and guarded closed-session deletion with a private backup. Directly event-linked memory notes can be deleted and restored with their sessions. Other sidecars and indirect note links block deletion.
 
-## Workflows and limits
+## Verified demonstrations
 
-The [regression walkthrough](docs/demos/regression-workflow.md) records manual task boundaries, executes real verification, previews and applies selective recovery, and checks preservation of unrelated edits. The isolated Linux option tests interacting changes with a delegated cgroup. Other runnable demos cover lost code, recovery safety, parallel workspaces, Black Box observations and development memory. Black Box hook and diagnostic demo inputs are simulated.
+The fixture demonstrations passed for lost code, recovery safety, development memory, parallel experiments and Black Box inspection. The Black Box fixture supplies synthetic agent and diagnostic observations. The regression workflow ran real passing, failing and recovered checks and preserved a later edit.
 
-Causal execution supports configured Python unittest and single-node pytest profiles on supported Linux x86-64 hosts with Bubblewrap and a delegated cgroup. Pytest requires a system installation and excludes parameterized nodes and third-party plugin autoload. Semantic identity remains bounded and conservative, with nested projects, inherited configurations and multi-hop re-exports unsupported. Attribution cannot establish authorship from timing. Portable archives include selected whole-file causal reports. Hunk plans and other sidecars remain outside the archive scope. See [known limitations](KNOWN_LIMITATIONS.md) for exact constraints.
+The delegated Linux non-monotonic demonstration completed 18 isolated experiments and found a one-minimal interacting set. Recovery preserved an unrelated endpoint change and a later edit. The result applies to the tested fixture and conditions. The Windows-to-WSL probe separately verified pass, target failure, cancellation and cleanup. Earlier real-provider, MCP SDK, offline Ollama, native accessibility and Remote WSL evidence is recorded in [TEST_MATRIX.md](TEST_MATRIX.md) and [RELEASE_ACCEPTANCE.md](RELEASE_ACCEPTANCE.md).
 
-The [test matrix](TEST_MATRIX.md), [release acceptance](RELEASE_ACCEPTANCE.md) and [task inventory](TASKS.md) contain the detailed evidence. The local candidate logs are under the final candidate directory. Earlier SBOM and validation evidence are in the accepted candidate directory. The package scan found no matching credential patterns.
+## Tests and coverage
+
+| Environment | Passing | Pending | Core lines | Functions | Branches |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local Windows x64 | 801 | 23 | 93.24% | 94.06% | 81.52% |
+| Clean WSL Node 22 | 801 | 23 | 94.13% | 95.12% | 81.21% |
+| Hosted Windows | 803 | 21 | — | — | — |
+| Hosted Linux | 801 | 23 | — | — | — |
+
+Clean dependency installation, production build, lint, type checking, compilation and full Mocha suites passed. Pending checks cover platform-specific operations, unavailable local symlink privileges and optional provider execution. The separate real WSL test passed 5 checks. Hosted development and installed-VSIX hosts passed on both platforms. The exact local VSIX passed Windows VS Code 1.150 host acceptance. See [pending tests](docs/PENDING_TESTS.md) for scope.
+
+## Performance
+
+The final Windows x64 run used Node 24.16.0, an Intel Core i7-13620H and approximately 16 GiB RAM. Warm workspace medians were
+
+| Files | Inventory references | Reconstruct workspace | Append 100 events |
+| ---: | ---: | ---: | ---: |
+| 100 | 105.37 ms | 43.58 ms | 285.64 ms |
+| 1,000 | 1,061.17 ms | 384.73 ms | 293.40 ms |
+| 5,000 | 5,583.30 ms | 1,862.27 ms | 274.64 ms |
+
+Metadata and content search over 25,000 slots measured 163.98 ms and 270.90 ms p95. Snapshot creation took 61.59, 372.87 and 1,860.83 ms. Each 100-event append added 28,993 logical bytes in the fixture. One installed VS Code 1.150 host sample measured 666.95 ms activation and 229.8 MiB shared idle RSS. The host measurement completed, then its temporary profile cleanup stalled and the command was interrupted. Earlier warm measurements were faster for inventory and reconstruction. The cause was not isolated. Cold disks, distinct large blobs and extension-exclusive memory remain unmeasured. See [raw samples and limits](docs/benchmarks/workspaces.md).
+
+## Security and licensing
+
+Scoped independent reviews covered storage deletion and recovery, WSL isolation, semantic project boundaries and earlier security-sensitive changes. No unresolved critical or high finding was reported within those review scopes. Tests cover path validation, symlinks, privacy filters, message validation, process controls, integrity and recovery. Windows concurrent pathname races and same-user filesystem interference remain limitations. Unknown writers and unsupported sidecars fail closed.
+
+The dependency audit passed. The credential scan found three synthetic private-key markers in tests and no package matches. Pattern scanning cannot prove absence of secrets. The package includes dependency notices and a generated CycloneDX inventory. Professional legal review and manual screen-reader assessment remain open.
+
+## Package and installation
+
+The unpublished local candidate is in `artifacts/final-acceptance/final-release-candidate/parallax-chronicle.vsix`. The adjacent `.sha256` file contains the checksum.
+
+- SHA-256 `042477c206b5b5a902796505d043fabc5b206c57cd194b2d167615f082a6a48a`
+- 232 archive entries, 3,248,837 bytes, 224 matching runtime files and no forbidden entries
+- Adjacent reports include `vsix-inspection.json`, `credential-scan.json` and `sbom.cdx.json`
+
+Verify the checksum with `Get-FileHash -Algorithm SHA256 <path-to-vsix>` on Windows or `sha256sum <path-to-vsix>` on Linux. In VS Code, choose **Extensions: Install from VSIX** and select the file. Open a trusted local workspace and start recording from the Parallax view. See [getting started](GETTING_STARTED.md) and [release instructions](docs/RELEASING.md).
+
+Local logs are under `artifacts/final-acceptance/source-f9ead91/` and `artifacts/final-acceptance/final-release-candidate/`. These directories are ignored by Git. Hosted artifacts are available from the CI run while retained.
+
+## Remaining work and external actions
+
+- Broader semantic identity, attribution, test framework coverage, sidecar ownership and deletion, and some large-history and recovery acceptance criteria remain partial. See the [requirement matrix](docs/REQUIREMENT_MATRIX.md) and [known limitations](KNOWN_LIMITATIONS.md).
+- Cline and Cursor require compatible installed providers for real delivery verification. Generic reports remain explicitly unverified. Arbitrary test programs can falsify their own outcomes.
+- Manual assistive-technology and professional legal review require owner or external review. No publication authorization has been assumed.
+- The benchmark cleanup left a temporary `parallax-host-benchmark-NJDKO7` profile. An earlier benchmark profile `parallax-host-benchmark-rqENLK` and an earlier installed-host profile `parallax-installed-preview-user-ueeCO3` also remain in the local temporary directory. Automated removal of the earlier installed-host profile was blocked by tool policy. Inspect these directories after closing test hosts before removing them. They are excluded from the repository and VSIX.

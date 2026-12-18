@@ -1,4 +1,12 @@
-# Integrated acceptance checks
+# Final integrated verification · 2026-12-18
+
+- Source `f9ead9170f10903b2640370bb1a42bcd7f750e5f` passed [hosted Windows, Linux and dependency audit](https://github.com/Parag-098/Parallax/actions/runs/50232635514). Windows reported 803 passing and 21 pending. Linux reported 801 passing and 23 pending. Both development and installed-VSIX hosts passed.
+- Local Windows passed 801 tests with 23 pending after a clean installation, build, lint and typecheck. Core c8 coverage was 93.24% lines, 94.06% functions and 81.52% branches. Two additional symlink checks were pending on this machine.
+- A clean WSL Node 22 archive passed build, lint, typecheck and 801 tests with 23 pending. Core coverage was 94.13% lines, 95.12% functions and 81.21% branches.
+- The exact local VSIX passed Windows VS Code 1.150 installed-host acceptance. The opt-in Windows-to-WSL probe passed five tests. The delegated non-monotonic demonstration completed 18 experiments and preserved unrelated changes.
+- See [pending tests](docs/PENDING_TESTS.md) for platform and optional-provider reasons and [final status](FINAL_STATUS.md) for remaining gates.
+
+# Earlier integrated acceptance checks
 
 ## Current evidence
 

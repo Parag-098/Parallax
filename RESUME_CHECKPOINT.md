@@ -1,4 +1,8 @@
-# Active checkpoint · 2026-12-18
+# Integrated handover · 2026-12-18
+
+Runtime revision `f9ead9170f10903b2640370bb1a42bcd7f750e5f` passed local Windows and clean Linux suites, [hosted CI](https://github.com/Parag-098/Parallax/actions/runs/50232635514), and the local Windows installed-VSIX check. The final evidence and open acceptance gates are recorded in [FINAL_STATUS.md](FINAL_STATUS.md).
+
+# Earlier checkpoint · 2026-12-18
 
 ## Final validation and handover
 

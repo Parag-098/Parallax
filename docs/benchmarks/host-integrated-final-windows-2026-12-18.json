@@ -1,0 +1,30 @@
+{
+  "alreadyActive": false,
+  "activationMs": 666.95,
+  "before": {
+    "rss": 197005312,
+    "heapTotal": 53735424,
+    "heapUsed": 43919304,
+    "external": 9453053,
+    "arrayBuffers": 0
+  },
+  "after": {
+    "rss": 239710208,
+    "heapTotal": 90202112,
+    "heapUsed": 60306348,
+    "external": 8563608,
+    "arrayBuffers": 0
+  },
+  "idle": {
+    "rss": 240967680,
+    "heapTotal": 94007296,
+    "heapUsed": 77626544,
+    "external": 8324006,
+    "arrayBuffers": 0
+  },
+  "idleWaitMs": 3000,
+  "vscode": "1.150.0",
+  "platform": "win32",
+  "node": "v24.22.3",
+  "scope": "Shared VS Code extension host process, not extension-exclusive memory"
+}

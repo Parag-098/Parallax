@@ -1,4 +1,14 @@
-# Current release gate
+# Integrated candidate gate · 2026-12-18
+
+- [x] Clean Windows and WSL builds, lint, type checking and full suites.
+- [x] Hosted Windows and Linux development and installed-VSIX checks and dependency audit for [f9ead91](https://github.com/Parag-098/Parallax/actions/runs/50232635514).
+- [x] Exact local VSIX inspection, checksum, credential scan, SBOM and Windows installed-host verification.
+- [x] Real Windows-to-WSL isolation and delegated non-monotonic recovery demonstration.
+- [x] Scoped independent reviews and final representative benchmarks.
+- [ ] Resolve the remaining mandatory product criteria and external review gates listed in [FINAL_STATUS.md](FINAL_STATUS.md).
+- [ ] Obtain separate authorization for any public release or Marketplace publication.
+
+# Earlier release gate
 
 - [x] Hosted Windows and Linux validation and dependency audit passed for implementation revision `0b46968` in [run 50225517918](https://github.com/Parag-098/Parallax/actions/runs/50225517918).
 - [x] Locally package and inspect the updated VSIX and verify its checksum.

@@ -4,6 +4,14 @@
 
 Full release acceptance remains open. The current implementation, package evidence and platform assessments are recorded in [FINAL_STATUS.md](FINAL_STATUS.md). Selected closed-session export, guarded deletion and restoration of file history and validated event-linked memory notes, Windows-to-WSL isolation, and the non-monotonic regression demonstration have bounded verification. Other sidecars, broader causal execution and semantic coverage remain incomplete. Earlier dated records below are historical.
 
+## Integrated candidate verification - 2026-12-18
+
+[Hosted Windows, Linux and audit](https://github.com/Parag-098/Parallax/actions/runs/50232635514) passed for f9ead91. Windows reported 803 passing and 21 pending, Linux 801 passing and 23 pending. Local Windows and clean WSL each passed 801 with 23 pending. The exact local VSIX passed Windows 1.150 installed-host checks. The real Windows-to-WSL probe and 18-call delegated non-monotonic demonstration passed.
+
+The package contains 232 entries and 224 matching runtime files. Its SHA-256 is 042477c206b5b5a902796505d043fabc5b206c57cd194b2d167615f082a6a48a. Security scans and scoped independent reviews passed within the limits in FINAL_STATUS.md. The host benchmark captured a sample and then stalled during temporary-profile cleanup. Remaining gates prevent full release acceptance.
+
+## Earlier candidates
+
 ## Causal archive candidate - 2026-12-18
 
 Explicitly selected causal reports can be exported and imported with replayed verification links, change identities and whole-file plans. Hunk plans remain local. Build, lint, type checking, targeted tests and package inspection passed. The candidate SHA-256 is `f35fb82a719709620f4855e88ffd06ea24f4dc846e259c2fa92739bf8b3967a2`. Independent review approved. The preceding hosted run passed all platform and audit jobs. Full directive acceptance remains open.
@@ -259,16 +267,16 @@ Statuses below distinguish verified current behavior from the full target direct
 | 24 | Storage quotas and maintenance work | Partial | Retention, integrity, previewed compaction and journaled collection cover validated cooperating sidecars, including Black Box activity. Unknown writers, older hosts and active locks require manual intervention. |
 | 25 | Privacy controls work | Partial | Local exclusions (including default `.npmrc` exclusion), default-on heuristic detection (including registry `_authToken` lines), machine-scoped opt-out, and task metadata boundaries are tested; detection is not exhaustive and old history is not scrubbed. |
 | 26 | UI is coherent and functional | Partial | Six simulated theme/layout cases and five native Windows axe states passed, including wide layout. Timeline paging, focus and visibility checks passed. Contrast, labels and manual screen-reader review remain open. |
-| 27 | Meaningful unit tests pass | Implemented | Windows full instrumented suite passed 649 tests with 8 pending. Core-only coverage reached 95.98% lines and 80.52% branches. WSL passed 644 with 13 pending. See TEST_MATRIX.md. |
-| 28 | Integration tests pass | Implemented | [Hosted Windows and Linux integration and installed-VSIX checks passed](https://github.com/Parag-098/Parallax/actions/runs/50148553200) for `62d0b7108901d80a64569bb41896c24bacf8c64f`. Local Windows VS Code 1.150 and earlier Linux 1.108 checks passed. macOS is outside scope. |
+| 27 | Meaningful unit tests pass | Implemented | Local Windows and WSL each passed 801 tests with 23 pending. Core line coverage was 93.24% and 94.13% respectively. Hosted Windows passed 803 with 21 pending and Linux passed 801 with 23 pending. See TEST_MATRIX.md. |
+| 28 | Integration tests pass | Implemented | [Hosted Windows and Linux development and installed-VSIX hosts passed](https://github.com/Parag-098/Parallax/actions/runs/50232635514) for `f9ead91`. Local Windows VS Code 1.150 installed-host acceptance passed. macOS is outside scope. |
 | 29 | End-to-end workflows pass | Partial | Real delegated Linux isolation passed locally and in a Remote WSL extension host. Remote WSL recording, restore, reload and root switching and native installed Windows semantic rename navigation passed. |
 | 30 | Security tests pass | Partial | Path, symlink, secret, trust, process, restore, archive and message-boundary tests passed. The bounded scan found three synthetic test markers and no VSIX matches. Windows pathname races remain. |
 | 31 | Performance benchmarks are executed and documented | Partial | Windows 100/1,000/5,000-file, timeline, publication, storage growth and catalog benchmarks passed. See docs/benchmarks/workspaces.md. Cold disk behavior remains unverified. |
 | 32 | Critical data-integrity invariants are tested | Partial | Hash verification, writer leases, sidecar-aware collection, event reconciliation, archive compatibility and restore journals have regression tests. Publication verifies content under the writer lease. Windows pathname races remain. |
 | 33 | No unresolved release-blocking defects remain | Partial | Full acceptance remains open. Causal platform coverage, broader semantic identity, attribution, sidecar portability, manual accessibility and legal review remain partial or externally unverified. |
 | 34 | Documentation matches functionality | Partial | Current feature and requirement records describe implemented behavior and open gates. Historical documents retain their original evidence. |
-| 35 | Package contains required runtime files | Implemented | The accepted candidate contains 195 entries and 188 matching runtime files with no forbidden entries. SHA-256 07d39cb6716bb5d55e0a284b44121a981c6214e78787eaa776b97756b55e0782. |
-| 36 | Demonstration scenarios execute | Partial | Runnable fixture demos cover lost code, recovery safety, development memory, parallel experiments and Black Box observations. The regression workflow uses real verification and recovery. Hook and diagnostic demo observations are simulated. |
+| 35 | Package contains required runtime files | Implemented | The local candidate contains 232 entries and 224 matching runtime files with no forbidden entries. SHA-256 `042477c206b5b5a902796505d043fabc5b206c57cd194b2d167615f082a6a48a`. |
+| 36 | Demonstration scenarios execute | Partial | All five fixture demos and the regression workflow passed. The delegated non-monotonic experiment completed 18 calls and preserved unrelated changes. Black Box hook and diagnostic fixture observations are simulated. |
 | 37 | Release artifacts and instructions exist | Implemented | Unpublished local VSIX and release/configuration docs exist; publication was not authorized and no marketplace release was attempted. |
 | 38 | No secrets are in the repository or package | Partial | A bounded credential-pattern scan covered tracked and unignored text and VSIX entries. Three test files contain synthetic private-key markers. No package matches were found. Pattern scans cannot prove absence of secrets. |
 | 39 | Platform limitations are documented | Implemented | Windows, Linux and WSL2 are the release targets within verified scopes. macOS is outside the current release scope. |

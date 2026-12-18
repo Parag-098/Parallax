@@ -1,5 +1,21 @@
 # Workspace benchmark
 
+## Integrated source f9ead91, 2026-12-18
+
+[Raw measurements](integrated-final-windows-2026-12-18.json) use Windows x64, Node 24.16.0, an Intel Core i7-13620H and approximately 16 GiB RAM. Workspace medians use three runs after one warmup.
+
+| Files | Inventory references | Inventory with contents | Reconstruct workspace | Append 100 events |
+|---:|---:|---:|---:|---:|
+| 100 | 105.37 ms | 111.74 ms | 43.58 ms | 285.64 ms |
+| 1,000 | 1,061.17 ms | 1,084.92 ms | 384.73 ms | 293.40 ms |
+| 5,000 | 5,583.30 ms | 5,593.33 ms | 1,862.27 ms | 274.64 ms |
+
+Metadata search across 25,000 slots measured 136.42 ms median and 163.98 ms p95. Content search measured 258.93 ms median and 270.90 ms p95 with one repeated verified blob. Each used five measured runs after one warmup. Snapshot publication for 100, 1,000 and 5,000 approximately 1 KiB files took 61.59, 372.87 and 1,860.83 ms. Snapshot storage grew by 8,615, 85,115 and 429,115 bytes respectively. Each 100-event append added 28,993 bytes in this fixture.
+
+The [installed host sample](host-integrated-final-windows-2026-12-18.json) measured 666.95 ms activation and 229.8 MiB shared extension-host RSS after three seconds idle. This is one VS Code 1.150 sample and includes other host services. The measurement completed, but temporary-profile cleanup stalled and the command was interrupted.
+
+Compared with the earlier warm run below, inventory and reconstruction were slower, while the 5,000-file append was faster. Inventory code was unchanged. The storage safety gate now checks the pending-deletion marker when opening content and history, which adds filesystem work to some operations. These samples do not isolate that cost from disk and host variation. Cold disks and distinct large blobs remain unmeasured.
+
 ## Final implementation rerun, 2026-12-18
 
 [Raw Windows samples](final-windows-2026-12-18.json) were collected against implementation revision `0b46968`. Windows x64, Node 24.16.0, Intel Core i7-13620H, approximately 16 GiB RAM. Workspace results are medians of three runs after one warmup.
