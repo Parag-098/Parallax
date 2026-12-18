@@ -11,6 +11,7 @@ eslint.config.cjs
 node_modules/**
 !node_modules/diff/libcjs/**/*.js
 !node_modules/diff/package.json
+!node_modules/diff/LICENSE
 !node_modules/typescript/package.json
 !node_modules/typescript/lib/typescript.js
 !node_modules/typescript/LICENSE.txt
