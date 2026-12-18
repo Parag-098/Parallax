@@ -22,6 +22,12 @@ Use a private parent directory. POSIX permissions are restrictive and Windows pe
 
 ## Entry points and verification
 
+### Selected sessions
+
+**Parallax: Export Selected File History Sessions** lets the user choose up to 100 closed sessions from the latest 5,000 catalog rows. The archive contains the selected sessions, their checkpoints and the content referenced by those sessions. It uses the same validation, exclusion checks, preview and confirmation as the full export. The source history remains unchanged. Import can stage the selected history into a new directory. Sidecars are outside this file-history archive and must be reviewed and exported separately when needed.
+
+The CLI supports `selected-export-preview` and `selected-export` with `--sessions` containing comma-separated session IDs. The export confirmation is the preview digest. Missing, duplicate or invalid IDs stop the operation.
+
 Use **Parallax: Export File History Archive** or **Parallax: Stage File History Archive** in a trusted local workspace. Export asks before stopping recording and leaves it stopped. Both commands display a local preview and require confirmation.
 
 The CLI is available after building the extension. Replace the placeholders with absolute paths and the original workspace ID.
@@ -32,6 +38,8 @@ node out/historyArchive.js export --store '<history>' --workspace '<id>' --polic
 node out/historyArchive.js inspect --store '<history>' --workspace '<id>' --policy '<policy.json>' --archive '<new.json>'
 node out/historyArchive.js import-preview --store '<history>' --workspace '<id>' --policy '<policy.json>' --archive '<new.json>' --output '<new-directory>'
 node out/historyArchive.js import --store '<history>' --workspace '<id>' --policy '<policy.json>' --archive '<new.json>' --output '<new-directory>' --confirm '<import-preview-confirmation>'
+node out/historyArchive.js selected-export-preview --store '<history>' --workspace '<id>' --policy '<policy.json>' --sessions '<id1>,<id2>'
+node out/historyArchive.js selected-export --store '<history>' --workspace '<id>' --policy '<policy.json>' --sessions '<id1>,<id2>' --output '<selected.json>' --confirm '<preview-digest>'
 ~~~
 
 The policy file follows [local inspection](../LOCAL_INSPECTION.md). Tests cover round trips, original identities, exclusions, corrupt content, missing lineage, interrupted imports, active writers, destination refusal and the CLI workflow. Native dialog acceptance and cross-platform import remain open.

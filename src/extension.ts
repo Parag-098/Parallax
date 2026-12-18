@@ -146,6 +146,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   vscode.commands.registerCommand('parallax.startManualAgentTask',()=>manageManualAgentTask('start')),
   vscode.commands.registerCommand('parallax.showManualAgentTasks',()=>manageManualAgentTask('review')),
   vscode.commands.registerCommand('parallax.exportFileHistory',()=>manageFileHistoryArchive('export')),
+  vscode.commands.registerCommand('parallax.exportSelectedFileHistory',()=>manageFileHistoryArchive('export-selected')),
   vscode.commands.registerCommand('parallax.importFileHistory',()=>manageFileHistoryArchive('import')),
   vscode.commands.registerCommand('parallax.exportBugBundle',()=>manageBugBundle('export')),
   vscode.commands.registerCommand('parallax.importBugBundle',()=>manageBugBundle('import')),
@@ -1712,7 +1713,7 @@ function memoryEvidenceLabel(evidence:MemoryEvidence):string{
   `${evidence.kind==='task'?'Task':'Verification'} ${evidence.runId.slice(0,8)}`;
 }
 let historyArchiveBusy=false;
-async function manageFileHistoryArchive(mode:'export'|'import'):Promise<void>{
+async function manageFileHistoryArchive(mode:'export'|'export-selected'|'import'):Promise<void>{
  const history=store,roots=vscode.workspace.workspaceFolders??[];
  if(!history||!roots.length||roots.some(root=>root.uri.scheme!=='file')||workspaceTransitioning||!vscode.workspace.isTrusted||vscode.env.remoteName||historyArchiveBusy){
   void vscode.window.showInformationMessage('Open a trusted local Parallax workspace and finish any active archive operation first.');return;
@@ -1723,7 +1724,7 @@ async function manageFileHistoryArchive(mode:'export'|'import'):Promise<void>{
  const config={directory:history.storageDirectory,workspaceId:history.workspaceId,patterns:access.patterns,rootPrefixes:access.rootPrefixes};
  historyArchiveBusy=true;
  try{
-  if(mode==='export'){
+  if(mode!=='import'){
    if(recording){
     const stop=await vscode.window.showWarningMessage('Stop recording before preparing a file-history archive? Recording will remain stopped.',
      {modal:true},'Stop recording');
@@ -1731,13 +1732,28 @@ async function manageFileHistoryArchive(mode:'export'|'import'):Promise<void>{
     await setRecording(false);
    }
    if(!current()||recording)return;
+   let selectedIds:string[]|undefined;
+   if(mode==='export-selected'){
+    const catalog=await history.sessionCatalogWindow(5000);
+    if(!current())return;
+    const closed=catalog.items.filter(session=>session.workspaceId===history.workspaceId&&
+     Number.isFinite(session.startedAt)&&session.endedAt!==undefined&&session.endedAt>=session.startedAt);
+    if(!closed.length){void vscode.window.showInformationMessage('No closed file-history sessions are available in the current catalog.');return;}
+    const picked=await vscode.window.showQuickPick(closed.map(session=>({
+     label:session.id,description:new Date(session.startedAt).toLocaleString(),id:session.id
+    })),{title:'Select file-history sessions to export',canPickMany:true,
+     placeHolder:'Select up to 100 sessions. '+(catalog.complete&&!catalog.hasMore?'':'Older sessions may be outside the catalog limit.')});
+    if(!picked?.length||picked.length>100||!current())return;
+    selectedIds=picked.map(item=>item.id);
+   }
    const prepared=await vscode.window.withProgress({location:vscode.ProgressLocation.Notification,title:'Preparing file-history archive',cancellable:true},
-    async(_progress,token)=>prepareHistoryArchive(config,()=>token.isCancellationRequested||store!==history));
+    async(_progress,token)=>prepareHistoryArchive(config,()=>token.isCancellationRequested||store!==history,undefined,false,selectedIds));
    if(!current())return;
    const destination=await vscode.window.showSaveDialog({title:'Choose a new file-history archive',saveLabel:'Choose archive destination',
     filters:{'JSON archive':['json']}});
    if(!destination||destination.scheme!=='file'||!current())return;
-   const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify({...prepared.summary,destination:destination.fsPath},null,2)});
+   const document=await vscode.workspace.openTextDocument({language:'json',content:JSON.stringify({...prepared.summary,
+    ...(selectedIds?{selectedSessionIds:selectedIds,sidecarsIncluded:false}:{}),destination:destination.fsPath},null,2)});
    if(!current())return;await vscode.window.showTextDocument(document,{preview:true});
    const accepted=await vscode.window.showWarningMessage('Export the displayed file history and its source contents to this new local archive?',
     {modal:true},'Export archive');

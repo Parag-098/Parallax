@@ -45,6 +45,34 @@ describe('offline file history archive',()=>{
   assert.ok(!(await fs.readdir(output)).includes('.parallax-history-import-incomplete'));
   await assert.rejects(previewHistoryArchiveImport(prepared.bytes,config,workspaceId,output,storePath),/already exists/);
  });
+ it('exports only selected closed sessions and their referenced content',async()=>{
+  const store=new HistoryStore(storePath,workspaceId);
+  const original=await prepareHistoryArchive(config);
+  const originalId=inspectHistoryArchive(original.bytes,config,workspaceId).archive.sessions[0]!.session.id;
+  await store.acquireWriterLease();
+  let secondId:string,secondHash:string;
+  try{
+   const session=await store.startSession();secondId=session.id;
+   const content=secondHash=await store.storeContent('second session only\n');
+   for(const [sequence,kind] of [[1,'session-start'],[2,'workspace-baseline'],[3,'session-end']] as const)
+    await store.append({schemaVersion:1,id:randomUUID(),workspaceId,sessionId:session.id,sequence,timestamp:Date.now(),kind},100);
+   await store.snapshot(session.id,2,{'src/second.ts':content},true);
+   await store.checkpoint(session.id,'second baseline',2);await store.endSession(session);
+  }finally{await store.releaseWriterLease();}
+  const selected=await prepareHistoryArchive(config,()=>false,undefined,false,[secondId!]);
+  const archive=inspectHistoryArchive(selected.bytes,config,workspaceId).archive;
+  assert.deepEqual(archive.sessions.map(item=>item.session.id),[secondId!]);
+  assert.deepEqual(Object.keys(archive.contents),[secondHash!]);
+  assert.equal(archive.sessions[0]!.checkpoints[0]!.name,'second baseline');
+  assert.equal((await store.getSession(originalId))?.id,originalId,'source history remains intact');
+  for(const ids of [[],[originalId,originalId],['../bad'],['missing']])
+   await assert.rejects(prepareHistoryArchive(config,()=>false,undefined,false,ids));
+  const output=path.join(root,'selected-import'),preview=await previewHistoryArchiveImport(selected.bytes,config,workspaceId,output,storePath);
+  await importHistoryArchive(selected.bytes,config,workspaceId,output,storePath,preview.confirmation);
+  const imported=new HistoryStore(output,workspaceId,true);
+  assert.equal(await imported.getSession(originalId),undefined);
+  assert.equal((await imported.getSession(secondId!))?.id,secondId!);
+ });
  it('rejects excluded paths, changed bytes, missing lineage and foreign workspace identities',async()=>{
   const prepared=await prepareHistoryArchive(config);
   const archive=inspectHistoryArchive(prepared.bytes,config,workspaceId).archive;
@@ -112,6 +140,12 @@ describe('offline file history archive',()=>{
   const run=promisify(execFile),base=['--store',storePath,'--workspace',workspaceId,'--policy',policy];
   const call=async(args:string[])=>JSON.parse((await run(process.execPath,[cli,...args],{timeout:10000})).stdout) as {digest:string;confirmation:string};
   const preview=await call(['export-preview',...base]);
+  const sessionId=inspectHistoryArchive((await prepareHistoryArchive(config)).bytes,config,workspaceId).archive.sessions[0]!.session.id;
+  const selected=await call(['selected-export-preview',...base,'--sessions',sessionId]);
+  assert.equal(selected.digest,preview.digest);
+  const selectedFile=path.join(root,'selected.json');
+  await call(['selected-export',...base,'--sessions',sessionId,'--output',selectedFile,'--confirm',selected.digest]);
+  assert.equal(inspectHistoryArchive(await fs.readFile(selectedFile),config,workspaceId).summary.digest,selected.digest);
   await call(['export',...base,'--output',archive,'--confirm',preview.digest]);
   const inspected=await call(['inspect',...base,'--archive',archive]);assert.equal(inspected.digest,preview.digest);
   const plan=await call(['import-preview',...base,'--archive',archive,'--output',output]);

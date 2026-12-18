@@ -7,6 +7,8 @@ async function main():Promise<void>{
  const [operation,...args]=process.argv.slice(2);
  const required:Record<string,string[]>={
   'export-preview':['store','workspace','policy'],
+  'selected-export-preview':['store','workspace','policy','sessions'],
+  'selected-export':['store','workspace','policy','sessions','output','confirm'],
   'export':['store','workspace','policy','output','confirm'],
   'inspect':['store','workspace','policy','archive'],
   'import-preview':['store','workspace','policy','archive','output'],
@@ -45,6 +47,13 @@ async function main():Promise<void>{
   if(operation==='sidecar-inspect')result=inspectHistorySidecarArchive(bytes,config,config.workspaceId).summary;
   else if(operation==='sidecar-import-preview')result=await previewHistorySidecarImport(bytes,config,config.workspaceId,flags.get('output')!,config.directory);
   else{await unchanged();result=await importHistorySidecarArchive(bytes,config,config.workspaceId,flags.get('output')!,config.directory,flags.get('confirm')!);}
+ }else if(operation==='selected-export-preview'||operation==='selected-export'){
+  const sessions=flags.get('sessions')!.split(',');
+  const prepared=await prepareHistoryArchive(config,()=>false,undefined,false,sessions);
+  result={...prepared.summary,selectedSessionIds:[...sessions].sort(),sidecarsIncluded:false};
+  if(operation==='selected-export'){
+   await unchanged();await writeNewBundle(flags.get('output')!,prepared.bytes,flags.get('confirm')!,config.directory);
+  }
  }else if(operation==='export-preview'||operation==='export'){
   const prepared=await prepareHistoryArchive(config);result=prepared.summary;
   if(operation==='export'){

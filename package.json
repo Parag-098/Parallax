@@ -48,6 +48,10 @@
         "title": "Parallax: Export File History Archive"
       },
       {
+        "command": "parallax.exportSelectedFileHistory",
+        "title": "Parallax: Export Selected File History Sessions"
+      },
+      {
         "command": "parallax.importFileHistory",
         "title": "Parallax: Stage File History Archive"
       },

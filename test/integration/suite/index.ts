@@ -334,7 +334,7 @@ async function exerciseSessionRiskReview(root:vscode.Uri,storage:string):Promise
  const riskSettings=['riskSignals.massDeletionThreshold','riskSignals.largeChangeThreshold','riskSignals.massDeletionSeverity','riskSignals.largeChangeSeverity','riskSignals.testRemovalSeverity','riskSignals.dependencyChangeSeverity','riskSignals.securityConfigSeverity','riskSignals.migrationPathSeverity','riskSignals.migrationSqlSeverity','riskSignals.repairProfileIds','riskSignals.repeatedFailureSeverity','riskSignals.secretExposureSeverity'];
  for(const key of riskSettings){assert.strictEqual(manifest[`parallax.${key}`]?.scope,'machine',`${key} is machine-scoped`);const inspected=configuration.inspect(key);assert.strictEqual(inspected?.workspaceValue,undefined,`${key} cannot be overridden by workspace settings`);assert.strictEqual(inspected?.workspaceFolderValue,undefined,`${key} cannot be overridden by workspace-folder settings`);}
  const riskCommands=await vscode.commands.getCommands(true);
- for(const command of ['parallax.reviewSessionRiskSignals','parallax.exportFileHistory','parallax.importFileHistory'])
+ for(const command of ['parallax.reviewSessionRiskSignals','parallax.exportFileHistory','parallax.exportSelectedFileHistory','parallax.importFileHistory'])
   assert.ok(riskCommands.includes(command),command+' is registered');
  const historyPath='tests/parallax-risk-review.test.ts',file=vscode.Uri.joinPath(root,...historyPath.split('/'));
  await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(root,'tests'));await vscode.workspace.fs.writeFile(file,Buffer.from('export const riskReviewFixture = true;\n'));await vscode.commands.executeCommand('_parallax.testQueueFileNotification',historyPath,'create');

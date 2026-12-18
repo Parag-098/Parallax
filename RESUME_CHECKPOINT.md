@@ -1,5 +1,12 @@
 # Active checkpoint · 2026-12-18
 
+## Selected history export · 2026-12-18
+
+Selected closed sessions can be exported through VS Code or the CLI. The preview lists session IDs and identifies sidecars as excluded. The original store is unchanged. This provides a way to stage a selected history copy, with full in-place history deletion still open.
+
+Eight archive tests, build, lint, type checking and independent review passed. The review's two low findings were addressed by filtering the picker to closed sessions and listing IDs in the preview. Run final integrated checks and package verification for the next revision.
+
+
 ## Release verification · 2026-12-18
 
 Windows full suite passed with 770 passing and 22 pending. The inspected VSIX contained 227 entries and 219 matching runtime files. The initial installed-host run timed out in a test-only Codex bridge invocation under concurrent load. Its test allowance and diagnostics were improved.

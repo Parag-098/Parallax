@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Export selected closed file-history sessions with a local preview and confirmation.
 - Bound metadata catalog traversal and defer event reads until a query needs them.
 - Label structural historical changes and use bounded Python import hints for causal experiments.
 - Verify historical structure navigation and preservation of unrelated edits during isolated recovery.

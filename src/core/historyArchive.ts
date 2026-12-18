@@ -183,7 +183,11 @@ export function inspectHistoryArchive(bytes:Buffer,policy:Policy,workspaceId:str
 
 /** Export only complete closed file-history sessions while holding the recorder lease. */
 export async function prepareHistoryArchive(config:InspectionConfig,isCancelled:()=>boolean=()=>false,heldWriter?:HistoryStore,
- readOnlyPreview=false):Promise<{bytes:Buffer;summary:ReturnType<typeof inspectHistoryArchive>['summary']}>{
+ readOnlyPreview=false,selectedSessionIds?:readonly string[]):Promise<{bytes:Buffer;summary:ReturnType<typeof inspectHistoryArchive>['summary']}>{
+ if(selectedSessionIds!==undefined&&(!Array.isArray(selectedSessionIds)||!selectedSessionIds.length||selectedSessionIds.length>100||
+  new Set(selectedSessionIds).size!==selectedSessionIds.length||selectedSessionIds.some(id=>typeof id!=='string'||!ID.test(id))))
+  throw new Error('Invalid session selection');
+ const selection=selectedSessionIds?new Set(selectedSessionIds):undefined;
  if(!HASH.test(config.workspaceId)||!path.isAbsolute(config.directory))throw new Error('Invalid history source');
  const rootInfo=await fs.lstat(config.directory);
  if(!rootInfo.isDirectory()||rootInfo.isSymbolicLink()||!same(await fs.realpath(config.directory),config.directory))
@@ -210,10 +214,10 @@ export async function prepareHistoryArchive(config:InspectionConfig,isCancelled:
    if(++count>100000)throw new Error('History directory exceeds the scan limit');
    const sessionMatch=/^session-([\w-]{1,128})\.json$/.exec(entry.name);
    const checkpointMatch=/^checkpoint-([\w-]{1,128})\.json$/.exec(entry.name);
-   if(sessionMatch){const value=await reader.getSession(sessionMatch[1]!);if(!value||sessions.length>=100)throw new Error('Invalid or excessive sessions');sessions.push(value);}
-   if(checkpointMatch){const value=await reader.getCheckpoint(checkpointMatch[1]!);if(!value||checkpoints.length>=1000)throw new Error('Invalid or excessive checkpoints');checkpoints.push(value);}
+   if(sessionMatch&&(!selection||selection.has(sessionMatch[1]!))){const value=await reader.getSession(sessionMatch[1]!);if(!value||sessions.length>=100)throw new Error('Invalid or excessive sessions');sessions.push(value);}
+   if(checkpointMatch){const value=await reader.getCheckpoint(checkpointMatch[1]!);if(!value)throw new Error('Invalid checkpoint');if(selection&&!selection.has(value.sessionId))continue;if(checkpoints.length>=1000)throw new Error('Invalid or excessive checkpoints');checkpoints.push(value);}
   }
-  if(!sessions.length||checkpoints.some(c=>!sessions.some(s=>s.id===c.sessionId)))throw new Error('Incomplete session catalog');
+  if(!sessions.length||selection&&sessions.length!==selection.size||checkpoints.some(c=>!sessions.some(s=>s.id===c.sessionId)))throw new Error('Incomplete session catalog');
   sessions.sort((a,b)=>a.startedAt-b.startedAt||a.id.localeCompare(b.id));
   const items:ArchiveSession[]=[],hashes=new Set<string>();let eventCount=0,metadataBytes=0;
   const contentDir=await fs.lstat(path.join(config.directory,'content'));
