@@ -13,8 +13,9 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const binary = process.argv[2];
 const scenario = process.argv[4] || 'stop';
-if (!['stop', 'interrupt', 'permission'].includes(scenario)) throw new Error('Unknown offline scenario');
+if (!['stop', 'interrupt', 'permission', 'tool'].includes(scenario)) throw new Error('Unknown offline scenario');
 let onMockRequest, permissionRequested = false, permissionDeclined = false, commandStatus, mockFailure;
+let toolResultSummary;
 if (process.argv[3] !== '--run' || !binary || !path.isAbsolute(binary) || !fs.statSync(binary).isFile()) {
   throw new Error('Usage: node scripts/codex-hook-offline.cjs <absolute-codex-binary> --run');
 }
@@ -113,7 +114,7 @@ function listHooks() {
   });
 }
 function functionCallEvents(name) {
-  const args = JSON.stringify({ [name === 'exec_command' ? 'cmd' : 'command']: 'echo PARALLAX_PERMISSION_TEST', sandbox_permissions: 'require_escalated',
+  const args = JSON.stringify(scenario === 'tool' ? { [name === 'exec_command' ? 'cmd' : 'command']: 'echo PARALLAX_TOOL_TEST' } : { [name === 'exec_command' ? 'cmd' : 'command']: 'echo PARALLAX_PERMISSION_TEST', sandbox_permissions: 'require_escalated',
     justification: 'Synthetic permission verification; please decline.' });
   const item = { id: 'fc_offline', type: 'function_call', call_id: 'call_offline', name, arguments: args, status: 'completed' };
   const response = { id: 'resp_tool', object: 'response', created_at: 1700000000,
@@ -136,13 +137,17 @@ function turn() {
     send({ id: 4, method: 'turn/interrupt', params: { threadId, turnId } });
   };
   return appServer((message, send, finish) => {
-    if (scenario === 'permission' && message.method === 'item/commandExecution/requestApproval') {
+    if (scenario === 'tool' && message.method === 'item/commandExecution/requestApproval') {
+      // This fixture never approves a command requested by the app-server.
+      send({ id: message.id, result: { decision: 'decline' } });
+      permissionRequested = true; permissionDeclined = true;
+    } else if (scenario === 'permission' && message.method === 'item/commandExecution/requestApproval') {
       permissionRequested = true;
       send({ id: message.id, result: { decision: 'decline' } });
       permissionDeclined = true;
     } else if (message.id === 1) {
       send({ method: 'initialized' });
-      send({ id: 2, method: 'thread/start', params: { cwd: workspace, sandbox: 'read-only', approvalPolicy: 'on-request' } });
+      send({ id: 2, method: 'thread/start', params: { cwd: workspace, sandbox: 'read-only', approvalPolicy: scenario === 'tool' ? 'never' : 'on-request' } });
     } else if (message.id === 2) {
       threadId = message.result?.thread?.id;
       if (!threadId) throw new Error('Codex thread ID unavailable');
@@ -196,8 +201,11 @@ async function main() {
     throw new Error('Local helper preflight failed');
   }
   fs.unlinkSync(observations);
-  const snippet = JSON.parse(codexHookSetupSnippet(extension, config));
+  const snippet = JSON.parse(codexHookSetupSnippet(extension, config, scenario === 'tool'));
   fs.writeFileSync(path.join(home, 'hooks.json'), JSON.stringify(snippet));
+  const toolFile = path.join(sidecar, 'codex-tool-observations-v1.jsonl');
+  if (scenario === 'tool') fs.writeFileSync(path.join(sidecar, 'codex-tool-control-v1.json'),
+    JSON.stringify({schemaVersion:1,workspaceId,enabled:true,updatedAt:Date.now()}));
   let requests = 0, denied = 0;
   const server = http.createServer((req, res) => {
     if (req.method !== 'POST' || req.url !== '/v1/responses' || requests >= 3) {
@@ -207,7 +215,7 @@ async function main() {
     requests++;
     let size = 0;
     const chunks = [];
-    req.on('data', chunk => { size += chunk.length; if (size > 2 * 1024 * 1024) req.destroy(); else if (scenario === 'permission') chunks.push(chunk); });
+    req.on('data', chunk => { size += chunk.length; if (size > 2 * 1024 * 1024) req.destroy(); else if (scenario === 'permission' || scenario === 'tool') chunks.push(chunk); });
     req.on('end', () => {
       if (scenario === 'interrupt') {
         // Keep the mock stream open until Codex receives the explicit interrupt.
@@ -218,7 +226,16 @@ async function main() {
         return;
       }
       let events = responseEvents();
-      if (scenario === 'permission' && requests === 1) {
+      if (scenario === 'tool' && requests === 2) {
+        try {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const outputs = (body.input || []).filter(item => item.type === 'function_call_output');
+          const text = JSON.stringify(outputs);
+          toolResultSummary = { outputs: outputs.length, containsEcho: text.includes('PARALLAX_TOOL_TEST'),
+            policyBlocked: /blocked by policy/i.test(text), containsError: /error|failed|denied|not found|unrecognized/i.test(text) };
+        } catch { toolResultSummary = { invalid: true }; }
+      }
+      if ((scenario === 'permission' || scenario === 'tool') && requests === 1) {
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           if (!(body.tools || []).some(tool => tool.name === 'exec_command')) throw new Error('No supported synthetic command tool available');
@@ -259,8 +276,9 @@ async function main() {
     heartbeat = setInterval(refresh, 3000);
     const inventory = await listHooks();
     const expected = Object.values(snippet.hooks).map(entry => entry[0].hooks[0]);
-    if (inventory.length !== 3 || new Set(inventory.map(hook => hook.eventName)).size !== 3 ||
-      inventory.some(hook => !['userPromptSubmit', 'stop', 'interrupt'].includes(hook.eventName) ||
+    const expectedCount = scenario === 'tool' ? 4 : 3;
+    if (inventory.length !== expectedCount || new Set(inventory.map(hook => hook.eventName)).size !== expectedCount ||
+      inventory.some(hook => !['userPromptSubmit', 'stop', 'interrupt', ...(scenario === 'tool' ? ['postToolUse'] : [])].includes(hook.eventName) ||
         hook.handlerType !== 'command' || !hook.enabled ||
         path.resolve(hook.sourcePath) !== path.resolve(path.join(home, 'hooks.json')) ||
         !expected.some(entry => [entry.command, entry.commandWindows].includes(hook.command)) ||
@@ -271,7 +289,7 @@ async function main() {
     fs.appendFileSync(configTomlPath, inventory.map(hook =>
       '[hooks.state.' + JSON.stringify(hook.key) + ']\ntrusted_hash = ' + JSON.stringify(hook.currentHash) + '\n').join(''));
     const trusted = await listHooks();
-    if (trusted.length !== 3 || trusted.some(hook => hook.trustStatus !== 'trusted')) {
+    if (trusted.length !== expectedCount || trusted.some(hook => hook.trustStatus !== 'trusted')) {
       throw new Error('Synthetic hook trust could not be verified');
     }
     const result = await turn();
@@ -286,12 +304,16 @@ async function main() {
       'providerSessionKey','turnKey','observedAt','endKind']);
     const privacyVerified = records.length > 0 && records.every(record => Object.keys(record).every(key => allowed.has(key))) &&
       ![workspace, 'OFFLINE_OK', 'PARALLAX_PERMISSION_TEST', 'transcript_path', 'last_assistant_message'].some(value => JSON.stringify(records).includes(value));
-    const passed = requests > 0 && (scenario === 'interrupt' ? result.interruptSent && result.status === 'interrupted' : result.finalTextSeen && (scenario !== 'permission' || permissionRequested && permissionDeclined && commandStatus === 'declined')) && denied === 0 &&
+    const toolRecords = fs.existsSync(toolFile) ? fs.readFileSync(toolFile, 'utf8').split('\n').filter(Boolean).map(JSON.parse) : [];
+    const toolVerified = scenario !== 'tool' || toolRecords.length === 1 && toolRecords[0].category === 'shell' &&
+      !JSON.stringify(toolRecords).includes('PARALLAX_TOOL_TEST') &&
+      result.hooks.some(hook => hook.event === 'postToolUse' && hook.status === 'completed');
+    const passed = toolVerified && requests > 0 && (scenario === 'interrupt' ? result.interruptSent && result.status === 'interrupted' : result.finalTextSeen && (scenario !== 'permission' || permissionRequested && permissionDeclined && commandStatus === 'declined')) && denied === 0 &&
       result.hooks.some(hook => hook.event === 'userPromptSubmit' && hook.status === 'completed') &&
       result.hooks.some(hook => hook.event === (scenario === 'interrupt' ? 'interrupt' : 'stop') && hook.status === 'completed') &&
       kinds.includes('turn-started') && records[1]?.endKind === (scenario === 'interrupt' ? 'interrupted' : 'stopped') && attributionVerified && privacyVerified;
     console.log(JSON.stringify({ passed, scenario, status: result.status, interruptSent: result.interruptSent, permissionRequested, permissionDeclined, commandStatus, mockRequests: requests, deniedProxyRequests: denied,
-      finalTextSeen: result.finalTextSeen, discoveredHooks: trusted.length,
+      finalTextSeen: result.finalTextSeen, discoveredHooks: trusted.length, toolVerified, toolResultSummary,
       hookRuns: result.hooks, storedKinds: kinds, attributionVerified, privacyVerified }, null, 2));
     if (!passed) process.exitCode = 1;
   } finally {

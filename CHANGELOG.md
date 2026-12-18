@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add separately opted-in Codex post-tool category observations to the unified activity timeline.
+
 - Show opt-in debug lifecycle boundaries in the unified session activity timeline.
 
 - Add opt-in debug session lifecycle observations with local metadata-only storage.

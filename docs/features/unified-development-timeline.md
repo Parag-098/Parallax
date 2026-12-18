@@ -6,6 +6,8 @@ The investigation timeline combines recorded history, verification runs, VS Code
 
 It also includes opt-in debug lifecycle boundaries with the exact recorded session ID. Each row represents one observed start or termination. Missing boundaries remain unknown. Debug configuration, paths and process details are omitted. A debug boundary does not establish the cause of a nearby change. An unavailable debug sidecar leaves other sources usable. The existing bounded paging and refresh rules apply.
 
+Opt-in [Codex tool observations](codex-tool-observations.md) appear as workspace observations when their timestamps fall within the selected session window. Only the tool category is displayed. Timing does not establish causation or session membership.
+
 ## Evidence and scope
 
 - History rows retain the exact session sequence and event identity. Current path exclusions apply to both ends of a rename. Event content, arbitrary metadata and checkpoint names are omitted.

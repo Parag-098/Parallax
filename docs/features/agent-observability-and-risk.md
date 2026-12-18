@@ -1,5 +1,7 @@
 # Feature: Agent Observability and Risk
 
+Optional [Codex tool observations](codex-tool-observations.md) use a separate machine-scoped opt-in and store categories and hashed identifiers. Provider delivery remains subject to platform and tool-path limitations.
+
 - Status: Partial (Codex turn boundaries and Claude session boundaries; broader policy and provider coverage remain unverified).
 - Related architecture: [Authorized product expansion](../../ARCHITECTURE.md#16-authorized-product-expansion-target-not-implementation).
 - Hook compatibility inventory: [2026-12 research snapshot](../research/agent-hook-compatibility-2026-12.md). Disposable Windows Codex CLI 0.169.0 exercises verified discovery, trust and delivery for UserPromptSubmit, Stop and Interrupt, plus a declined escalation request. See the [offline exercise](../research/codex-offline-hook-exercise.md). Other versions, platforms and permission choices remain unverified.

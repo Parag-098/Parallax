@@ -4,6 +4,7 @@ import { constants as fsConstants } from 'fs';
 import { createHash } from 'crypto';
 import { Readable } from 'stream';
 import { AgentActivityStore, MAX_AGENT_HOOK_INPUT_BYTES, parseCodexHookEvent } from './core/agentActivity';
+import { CodexToolActivityStore, parseCodexToolObservation } from './core/codexToolActivity';
 
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_CONFIG_BYTES = 4096;
@@ -24,14 +25,20 @@ export async function runCodexAgentHook(argv: readonly string[], stdin: NodeJS.R
         if (bytes) {
           const input = JSON.parse(bytes.toString('utf8')) as unknown;
           if (await hookRootMatches(config.rootPathHash, input)) {
-            const observation = parseCodexHookEvent(input, config.workspaceId, Date.now());
+            const isTool = !!input && typeof input === 'object' && (input as Record<string,unknown>).hook_event_name === 'PostToolUse';
             // Recording can be disabled or the workspace configuration replaced while stdin is pending.
             const authorized = async (): Promise<boolean> => {
               const current = await readCodexHookConfig(configPath);
               return !!current && current.workspaceId === config.workspaceId && current.rootPathHash === config.rootPathHash &&
-                !!await readEnabledControl(path.dirname(configPath), current.workspaceId);
+                !!await readEnabledControl(path.dirname(configPath), current.workspaceId) &&
+                (!isTool || !!await readToolEnabledControl(path.dirname(configPath), current.workspaceId));
             };
-            if (await authorized()) await new AgentActivityStore(path.dirname(configPath), config.workspaceId).append(observation, authorized);
+            if (await authorized()) {
+              if (isTool) await new CodexToolActivityStore(path.dirname(configPath), config.workspaceId)
+                .append(parseCodexToolObservation(input, config.workspaceId), authorized);
+              else await new AgentActivityStore(path.dirname(configPath), config.workspaceId)
+                .append(parseCodexHookEvent(input, config.workspaceId), authorized);
+            }
           }
         }
       } else {
@@ -63,7 +70,13 @@ async function readCodexHookConfig(file: string): Promise<CodexHookConfig | unde
 }
 
 export async function readEnabledControl(root: string, workspaceId: string): Promise<AgentHookControl | undefined> {
-  const value = await readBoundedJson(path.join(root, 'agent-hook-control-v1.json'), MAX_CONTROL_BYTES);
+  return readNamedControl(root, workspaceId, 'agent-hook-control-v1.json');
+}
+async function readToolEnabledControl(root:string,workspaceId:string):Promise<AgentHookControl|undefined>{
+  return readNamedControl(root,workspaceId,'codex-tool-control-v1.json');
+}
+async function readNamedControl(root:string,workspaceId:string,name:string):Promise<AgentHookControl|undefined>{
+  const value = await readBoundedJson(path.join(root, name), MAX_CONTROL_BYTES);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const row = value as Record<string, unknown>, now = Date.now();
   if (Object.keys(row).length !== 4 || Object.keys(row).some(key => !['schemaVersion', 'workspaceId', 'enabled', 'updatedAt'].includes(key)) ||

@@ -12,6 +12,7 @@ import { VerificationStore, createVerificationState } from '../src/core/verifica
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { TaskActivityStore } from '../src/core/taskActivity';
 import { DebugActivityStore } from '../src/core/debugActivity';
+import { CodexToolActivityStore, parseCodexToolObservation } from '../src/core/codexToolActivity';
 import { createMemoryTaskResolver } from '../src/core/developmentMemoryEvidence';
 
 describe('copy-only storage compaction', () => {
@@ -71,6 +72,16 @@ describe('copy-only storage compaction', () => {
    await fs.readFile(path.join(directory,'debug-observations-v1.jsonl'),'utf8'));
   assert.equal((await new DebugActivityStore(path.join(output,'black-box'),workspaceId).observations()).length,2);
  });
+  it('copies tool observations while discarding tool authorization',async()=>{
+   const directory=path.join(source,'black-box'),tools=new CodexToolActivityStore(directory,workspaceId);
+   await tools.append(parseCodexToolObservation({hook_event_name:'PostToolUse',session_id:'s',turn_id:'t',tool_use_id:'u',tool_name:'Bash'},workspaceId,10));
+   await fs.writeFile(path.join(directory,'codex-tool-control-v1.json'),JSON.stringify({schemaVersion:1,workspaceId,enabled:true,updatedAt:10}));
+   const preview=await compactStorage(config,output);await compactStorage(config,output,preview.confirmation);
+   assert.equal((await new CodexToolActivityStore(path.join(output,'black-box'),workspaceId).observations()).length,1);
+   assert.deepEqual(await fs.readFile(path.join(output,'black-box','codex-tool-observations-v1.jsonl')),
+    await fs.readFile(path.join(directory,'codex-tool-observations-v1.jsonl')));
+   await assert.rejects(fs.access(path.join(output,'black-box','codex-tool-control-v1.json')),{code:'ENOENT'});
+  });
  it('refuses unvalidated sidecar files and concurrent sidecar writers',async()=>{
   const directory=path.join(source,'verification');await fs.mkdir(directory);
   await fs.writeFile(path.join(directory,'verification-v1.jsonl.lock'),'{}');

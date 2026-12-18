@@ -507,6 +507,12 @@
           "default": false,
           "description": "Allow user-installed local Codex, Claude Code, Copilot CLI, Cline and Cursor boundary hooks. Prompt/response text, tool payloads, transcript paths, workspace paths, commands, and process IDs are omitted."
         },
+        "parallax.blackBoxCodexToolCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Allow the separately installed Codex post-tool hook to record local tool categories and hashed correlation identifiers. Requires agent capture. Raw tool data is omitted."
+        },
         "parallax.riskSignals.expectedPathGlobs": {
           "type": "array",
           "items": {

@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { AgentActivityStore } from './agentActivity';
 import { DiagnosticActivityStore } from './diagnosticActivity';
 import { DebugActivityStore } from './debugActivity';
+import { CodexToolActivityStore } from './codexToolActivity';
 import { HistoryStore } from './store';
 import { TaskActivityStore } from './taskActivity';
 import { TerminalActivityStore } from './terminalActivity';
@@ -19,6 +20,7 @@ export interface UnifiedBlackBoxRequest {
   tasks: Pick<TaskActivityStore, 'workspaceId' | 'runs'>;
   terminals?: Pick<TerminalActivityStore, 'workspaceId' | 'runs'>;
   debug?: Pick<DebugActivityStore, 'workspaceId' | 'observations'>;
+  codexTools?: Pick<CodexToolActivityStore, 'workspaceId' | 'observations'>;
   diagnostics: Pick<DiagnosticActivityStore, 'workspaceId' | 'observations'>;
   agents: Pick<AgentActivityStore, 'workspaceId' | 'turns'>;
   sessionId: string;
@@ -30,7 +32,7 @@ export interface UnifiedBlackBoxRequest {
 }
 
 const compareText = (a: string, b: string): number => a < b ? -1 : a > b ? 1 : 0;
-const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, debug: 4, diagnostic: 5, agent: 6 };
+const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, verification: 1, task: 2, terminal: 3, debug: 4, diagnostic: 5, agent: 6, 'codex-tool': 7 };
 
 /**
  * Assemble a display-only timeline. A cursor binds the complete bounded result
@@ -38,14 +40,14 @@ const kindOrder: Record<UnifiedBlackBoxRow['kind'], number> = { history: 0, veri
  * Agent turns have no Parallax session link and remain workspace observations.
  */
 export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): Promise<UnifiedBlackBoxPage> {
-  const { history, verification, tasks, terminals, debug, diagnostics, agents, sessionId, isPathVisible, cursor } = request;
+  const { history, verification, tasks, terminals, debug, codexTools, diagnostics, agents, sessionId, isPathVisible, cursor } = request;
   const limit = request.limit ?? 100;
   const check = (): void => { if (request.isCancelled?.()) throw new Error('Timeline request cancelled'); };
   if (!/^[\w-]{1,128}$/.test(sessionId) || !Number.isSafeInteger(limit) || limit < 1 || limit > UNIFIED_BLACK_BOX_MAX_PAGE ||
       cursor && (!/^[a-f0-9]{64}$/.test(cursor.fingerprint) || !Number.isSafeInteger(cursor.offset) || cursor.offset < 1)) {
     throw new Error('Invalid timeline request');
   }
-  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : []), ...(debug ? [debug] : [])]) {
+  for (const source of [verification, tasks, diagnostics, agents, ...(terminals ? [terminals] : []), ...(debug ? [debug] : []), ...(codexTools ? [codexTools] : [])]) {
     if (source.workspaceId !== history.workspaceId) throw new Error('Timeline sources belong to different workspaces');
   }
   check();
@@ -129,6 +131,11 @@ export async function readUnifiedBlackBoxPage(request: UnifiedBlackBoxRequest): 
         timestamp: item.observedAt, observationId: item.observationId, diagnostics: { ...item.diagnostics },
         sampledUris: item.sampledUris, truncated: item.truncated };
     }));
+  if (codexTools) await collect('codex-tools', async () => (await codexTools.observations())
+    .filter(item => item.workspaceId === history.workspaceId && item.observedAt >= session.startedAt &&
+      (session.endedAt === undefined || item.observedAt <= session.endedAt))
+    .map(item => ({ kind: 'codex-tool' as const, scope: 'workspace' as const, id: `codex-tool:${item.observationId}`,
+      timestamp: item.observedAt, category: item.category })));
   await collect('agents', async () => (await agents.turns())
     .filter(turn => turn.startedAt >= session.startedAt && (session.endedAt === undefined || turn.startedAt <= session.endedAt))
     .map(turn => ({ kind: 'agent' as const, scope: 'workspace' as const, id: `agent:${turn.providerSessionKey}:${turn.turnKey}`,

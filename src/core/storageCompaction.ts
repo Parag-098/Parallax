@@ -13,6 +13,7 @@ import { TaskActivityStore } from './taskActivity';
 import { TerminalActivityStore } from './terminalActivity';
 import { DiagnosticActivityStore } from './diagnosticActivity';
 import { DebugActivityStore } from './debugActivity';
+import { CodexToolActivityStore } from './codexToolActivity';
 import { validateClaudeSessionBoundary } from './claudeSessionBoundaries';
 import { validateClineTaskBoundary } from './clineTaskBoundaries';
 import { validateCopilotSessionBoundary } from './copilotSessionBoundaries';
@@ -387,6 +388,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    'terminal-events-v1.jsonl':()=>new TerminalActivityStore(directory,config.workspaceId).entries(),
    'diagnostic-observations-v1.jsonl':()=>new DiagnosticActivityStore(directory,config.workspaceId).observations(),
    'debug-observations-v1.jsonl':()=>new DebugActivityStore(directory,config.workspaceId).observations(),
+   'codex-tool-observations-v1.jsonl':()=>new CodexToolActivityStore(directory,config.workspaceId).observations(),
   };
   for(const child of children.sort()){
    check();
@@ -405,7 +407,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    }
    const configNames:Record<string,string>={'codex-hook-config-v1.json':'codex','claude-hook-config-v1.json':'claude-code',
     'cline-hook-config-v1.json':'cline','copilot-hook-config-v1.json':'copilot-cli','cursor-hook-config-v1.json':'cursor'};
-   const temporary=/^((?:codex|claude|cline|copilot|cursor)-hook-config-v1\.json|agent-hook-control-v1\.json)\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/.exec(child);
+   const temporary=/^((?:codex|claude|cline|copilot|cursor)-hook-config-v1\.json|agent-hook-control-v1\.json|codex-tool-control-v1\.json)\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/.exec(child);
    if(temporary){
     const info=await fs.lstat(path.join(directory,child),{bigint:true}).catch(error=>{
      if((error as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw error;
@@ -414,12 +416,12 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
      throw new Error('Unsafe Black Box configuration temporary file');
     continue;
    }
-   if(Object.prototype.hasOwnProperty.call(configNames,child)||child==='agent-hook-control-v1.json'){
+   if(Object.prototype.hasOwnProperty.call(configNames,child)||child==='agent-hook-control-v1.json'||child==='codex-tool-control-v1.json'){
     // Authorization and machine paths are local configuration and never copied.
     const value=json(await readFile(root,'black-box/'+child,4096));
     if(!object(value)||value.schemaVersion!==1||value.workspaceId!==config.workspaceId)
      throw new Error('Invalid Black Box configuration');
-    if(child==='agent-hook-control-v1.json'){
+    if(child==='agent-hook-control-v1.json'||child==='codex-tool-control-v1.json'){
      if(Object.keys(value).sort().join(',')!=='enabled,schemaVersion,updatedAt,workspaceId'||
        value.enabled!==true||!time(value.updatedAt))throw new Error('Invalid Black Box control');
     }else if(Object.keys(value).sort().join(',')!=='adapter,rootPathHash,schemaVersion,workspaceId'||

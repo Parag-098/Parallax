@@ -15,6 +15,7 @@ function description(row:UnifiedBlackBoxRow):string{
   case 'task':return `${row.category} · ${row.outcome}`;
   case 'terminal':return `Shell execution · ${row.outcome}`;
   case 'debug':return `Debug session · ${row.phase}`;
+  case 'codex-tool':return `Codex tool observation · ${row.category}`;
   case 'diagnostic':return `${row.diagnostics.error} errors · ${row.diagnostics.warning} warnings`;
   case 'agent':return `Agent turn · ${row.state}`;
  }

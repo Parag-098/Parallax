@@ -43,6 +43,7 @@ export async function assertShutdownCapture(globalStorage:string):Promise<void>{
  if(content!==probe.expectedContent||actualHash!==captured.contentHash)throw new Error(`Extension shutdown did not preserve verified content for ${probe.relativePath}.`);
  if(!events.some(event=>event.kind==='session-end'&&event.sessionId===captured.sessionId&&Number.isSafeInteger(event.sequence)&&event.sequence!>captured.sequence!))throw new Error(`Extension shutdown did not append session-end after ${probe.relativePath}.`);
  const agentControl=path.join(workspaceStorage,'black-box','agent-hook-control-v1.json');try{await fs.access(agentControl);throw new Error('Extension shutdown left Codex hook write authorization active.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+ const toolControl=path.join(workspaceStorage,'black-box','codex-tool-control-v1.json');try{await fs.access(toolControl);throw new Error('Extension shutdown left Codex tool write authorization active.');}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
 }
 
 export async function assertInterruptedRestorePending(globalStorage:string):Promise<void>{

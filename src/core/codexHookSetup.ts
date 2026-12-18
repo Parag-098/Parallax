@@ -21,7 +21,7 @@ export function findNodeExecutable(): string {
 }
 
 /** Build a reviewable user-level hooks.json fragment; never writes Codex configuration. */
-export function codexHookSetupSnippet(extensionPath: string, configPath: string): string {
+export function codexHookSetupSnippet(extensionPath: string, configPath: string, includeTools = false): string {
   if (!path.isAbsolute(extensionPath) || !path.isAbsolute(configPath) || extensionPath.length > 4096 || configPath.length > 4096 || /[\0\r\n"]/u.test(extensionPath) || /[\0\r\n"]/u.test(configPath)) {
     throw new Error('Invalid Codex hook setup path');
   }
@@ -57,7 +57,7 @@ export function codexHookSetupSnippet(extensionPath: string, configPath: string)
     '} catch { if ($p -and -not $p.HasExited) { $p.Kill() }; [Console]::Write("{}") } finally { if ($p) { $p.Dispose() } }',
   ].join(' ');
   const hooks: Record<string, unknown> = {};
-  for (const event of ['UserPromptSubmit', 'Stop', 'Interrupt']) {
+  for (const event of ['UserPromptSubmit', 'Stop', 'Interrupt', ...(includeTools ? ['PostToolUse'] : [])]) {
     hooks[event] = [{ hooks: [{ type: 'command', command, commandWindows, timeout: 5 }] }];
   }
   return JSON.stringify({ hooks }, null, 2);

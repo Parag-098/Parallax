@@ -326,7 +326,7 @@ async function exerciseSessionRiskReview(root:vscode.Uri,storage:string):Promise
  await vscode.workspace.fs.delete(secretFile,{useTrash:false});
 }
 async function exerciseCodexHookBridge(extensionPath:string,root:vscode.Uri,baseStorage:string):Promise<void>{
- const setting=vscode.workspace.getConfiguration('parallax').inspect<boolean>('blackBoxAgentCaptureEnabled'),previous=setting?.globalValue;
+ const setting=vscode.workspace.getConfiguration('parallax').inspect<boolean>('blackBoxAgentCaptureEnabled'),previous=setting?.globalValue,previousTools=vscode.workspace.getConfiguration('parallax').inspect<boolean>('blackBoxCodexToolCaptureEnabled')?.globalValue;
  let completed=false;
  const runHook=(configPath:string,input:unknown)=>spawnSync(process.env.PARALLAX_TEST_NODE_EXECUTABLE!,[path.join(extensionPath,'out','agentHook.js'),'--config',configPath],{cwd:root.fsPath,input:JSON.stringify(input),encoding:'utf8',timeout:5000,maxBuffer:1024*1024});
  try{
@@ -335,8 +335,21 @@ async function exerciseCodexHookBridge(extensionPath:string,root:vscode.Uri,base
   const controlPath=path.join(descriptor.directory,'agent-hook-control-v1.json');await vscode.commands.executeCommand('_parallax.testRefreshCodexHookControl');await assert.rejects(fs.access(controlPath),{code:'ENOENT'},'capture remains disabled by default');
   await updateGlobalSetting('blackBoxAgentCaptureEnabled',true);await waitFor(async()=>{try{const control=JSON.parse(await fs.readFile(controlPath,'utf8')) as {enabled?:boolean};return control.enabled===true;}catch{return false;}},'fresh Codex hook write authorization');
   await fs.mkdir(descriptor.directory,{recursive:true});await fs.writeFile(descriptor.configPath,JSON.stringify({schemaVersion:1,adapter:'codex',workspaceId:descriptor.workspaceId,rootPathHash:descriptor.rootPathHash}));const fixturePath=path.resolve(__dirname,'../../../..','test','fixtures','agent-hooks','codex-user-prompt-submit.json'),fixture=JSON.parse(await fs.readFile(fixturePath,'utf8')) as Record<string,unknown>;fixture.cwd=root.fsPath;const invocation=runHook(descriptor.configPath,fixture);assert.strictEqual(invocation.status,0,invocation.stderr);assert.strictEqual(invocation.stdout,'{}\n');const sidecar=path.join(descriptor.directory,'agent-observations-v1.jsonl'),captured=await fs.readFile(sidecar,'utf8');assert.ok(captured.includes('"kind":"turn-started"'));assert.ok(!captured.includes('PARALLAX_PROMPT_SENTINEL'));assert.ok(!captured.includes(root.fsPath));
+  const toolControl=path.join(descriptor.directory,'codex-tool-control-v1.json'),toolSidecar=path.join(descriptor.directory,'codex-tool-observations-v1.jsonl');
+  await updateGlobalSetting('blackBoxCodexToolCaptureEnabled',true);
+  await waitFor(async()=>fs.access(toolControl).then(()=>true,()=>false),'Codex tool authorization');
+  const toolDescriptor=await vscode.commands.executeCommand<{snippet:string}>('_parallax.testCodexHookSetupDescriptor');
+  assert.ok(toolDescriptor&&JSON.parse(toolDescriptor.snippet).hooks.PostToolUse,'tool setup requires separate opt-in');
+  const toolInput={...fixture,hook_event_name:'PostToolUse',tool_use_id:'synthetic-tool',tool_name:'Bash',
+   tool_input:{command:'PARALLAX_PRIVATE_TOOL'},tool_response:'PARALLAX_PRIVATE_OUTPUT'};
+  const toolInvocation=runHook(descriptor.configPath,toolInput);assert.strictEqual(toolInvocation.status,0,toolInvocation.stderr);assert.strictEqual(toolInvocation.stdout,'{}\n');
+  const toolCaptured=await fs.readFile(toolSidecar,'utf8');assert.ok(toolCaptured.includes('"category":"shell"'));assert.ok(!toolCaptured.includes('PARALLAX_PRIVATE'));
+  await updateGlobalSetting('blackBoxCodexToolCaptureEnabled',false);
+  await waitFor(async()=>fs.access(toolControl).then(()=>false,()=>true),'Codex tool authorization removal');
+  runHook(descriptor.configPath,{...toolInput,tool_use_id:'disabled-tool'});
+  assert.equal(await fs.readFile(toolSidecar,'utf8'),toolCaptured,'disabled tool capture cannot append');
   await updateGlobalSetting('blackBoxAgentCaptureEnabled',false);await waitFor(async()=>fs.access(controlPath).then(()=>false,()=>true),'Codex control removal after capture is disabled');fixture.hook_event_name='Stop';fixture.last_assistant_message='PARALLAX_DISABLED_SENTINEL';const disabled=runHook(descriptor.configPath,fixture);assert.strictEqual(disabled.status,0);assert.strictEqual(disabled.stdout,'{}\n');assert.strictEqual((await fs.readFile(sidecar,'utf8')).split('\n').filter(Boolean).length,1,'a disabled hook invocation adds no record');await updateGlobalSetting('blackBoxAgentCaptureEnabled',true);await waitFor(async()=>fs.access(controlPath).then(()=>true,()=>false),'Codex control is active before Extension Host shutdown');completed=true;
- }finally{if(!completed)await updateGlobalSetting('blackBoxAgentCaptureEnabled',previous);}
+ }finally{await updateGlobalSetting('blackBoxCodexToolCaptureEnabled',previousTools);if(!completed)await updateGlobalSetting('blackBoxAgentCaptureEnabled',previous);}
 }
 async function exerciseVerificationRootRemoval(storage:string,remove:()=>Promise<void>):Promise<void>{
  const settings=vscode.workspace.getConfiguration('parallax');

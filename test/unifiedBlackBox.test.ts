@@ -7,6 +7,7 @@ import { DiagnosticObservation } from '../src/core/diagnosticActivity';
 import { AgentTurnSummary } from '../src/core/agentActivity';
 import { TerminalActivitySummary } from '../src/core/terminalActivity';
 import { DebugObservation } from '../src/core/debugActivity';
+import { parseCodexToolObservation } from '../src/core/codexToolActivity';
 
 const workspaceId = 'a'.repeat(64), sessionId = 'session-one';
 function event(sequence: number, path = 'src/a.ts'): HistoryEvent {
@@ -36,6 +37,20 @@ function verification(): VerificationRunSummary {
 }
 
 describe('unified development timeline', () => {
+  it('labels Codex tool observations as workspace time overlap and isolates their failures',async()=>{
+    const {request}=fixture();
+    const observation=(id:string,time:number)=>parseCodexToolObservation({hook_event_name:'PostToolUse',session_id:'s',
+      turn_id:'t',tool_use_id:id,tool_name:'Bash',tool_input:{command:'PRIVATE'}},workspaceId,time);
+    const inside=observation('inside',150),outside=observation('outside',99);
+    const codexTools={workspaceId,observations:async()=>[inside,outside]};
+    const page=await readUnifiedBlackBoxPage({...request,codexTools});
+    assert.deepEqual(page.rows.filter(row=>row.kind==='codex-tool').map(row=>[row.scope,row.category]),[['workspace','shell']]);
+    assert.ok(!JSON.stringify(page).includes('PRIVATE'));assert.ok(!JSON.stringify(page).includes(inside.toolKey));
+    const first=await readUnifiedBlackBoxPage({...request,codexTools,limit:1});assert.ok(first.next);
+    await assert.rejects(readUnifiedBlackBoxPage({...request,codexTools:{...codexTools,observations:async()=>[]},cursor:first.next}),/changed/);
+    const unavailable=await readUnifiedBlackBoxPage({...request,codexTools:{workspaceId,observations:async()=>{throw new Error('corrupt');}}});
+    assert.deepEqual(unavailable.unavailable,['codex-tools']);assert.equal(unavailable.rows.length,2);
+  });
   it('includes only exact-session debug boundaries and isolates unavailable debug history', async () => {
     const { request } = fixture();
     const boundary: DebugObservation = { schemaVersion: 1, kind: 'boundary', observationId: 'd1', runId: 'r1',
