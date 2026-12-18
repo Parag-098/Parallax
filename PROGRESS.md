@@ -1,3 +1,7 @@
+# Progress - 2026-12-18
+
+Validated causal-linked notes, opt-in task-note archives and their compaction paths. Added a default-off debug lifecycle observer with bounded local metadata and explicit opt-out checks. Release acceptance remains partial. See [the checkpoint](RESUME_CHECKPOINT.md) for current validation.
+
 # Final local progress - 2026-12-17
 
 Bounded semantic lineage, Claude hooks, catalog discovery and sidecar-aware maintenance are integrated. Windows and WSL full suites, installed-host workflows, real local integrations, benchmarks and scoped reviews passed. The full directive remains partial and release-blocked. See [release acceptance](RELEASE_ACCEPTANCE.md) for the exact candidate and remaining gates.

@@ -11,6 +11,7 @@ import { hashContent } from '../src/core/content';
 import { VerificationStore, createVerificationState } from '../src/core/verification';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { TaskActivityStore } from '../src/core/taskActivity';
+import { DebugActivityStore } from '../src/core/debugActivity';
 import { createMemoryTaskResolver } from '../src/core/developmentMemoryEvidence';
 
 describe('copy-only storage compaction', () => {
@@ -59,6 +60,16 @@ describe('copy-only storage compaction', () => {
    await fs.readFile(path.join(directory,'task-events-v1.jsonl'),'utf8'));
   assert.equal((await new DevelopmentMemoryStore(output,workspaceId).list()).notes[0]?.text,'Task evidence');
   assert.equal(await createMemoryTaskResolver(new HistoryStore(output,workspaceId,true))({kind:'task',sessionId,runId:taskId}),true);
+ });
+ it('copies validated debug boundaries without changing their bytes',async()=>{
+  const directory=path.join(source,'black-box'),debug=new DebugActivityStore(directory,workspaceId),runId=randomUUID();
+  const boundary={schemaVersion:1 as const,kind:'boundary' as const,workspaceId,sessionId,runId};
+  await debug.append({...boundary,observationId:randomUUID(),phase:'started',observedAt:10});
+  await debug.append({...boundary,observationId:randomUUID(),phase:'terminated',observedAt:20});
+  const preview=await compactStorage(config,output);await compactStorage(config,output,preview.confirmation);
+  assert.equal(await fs.readFile(path.join(output,'black-box','debug-observations-v1.jsonl'),'utf8'),
+   await fs.readFile(path.join(directory,'debug-observations-v1.jsonl'),'utf8'));
+  assert.equal((await new DebugActivityStore(path.join(output,'black-box'),workspaceId).observations()).length,2);
  });
  it('refuses unvalidated sidecar files and concurrent sidecar writers',async()=>{
   const directory=path.join(source,'verification');await fs.mkdir(directory);

@@ -120,6 +120,10 @@
         "title": "Parallax: Show Task Activity History"
       },
       {
+        "command": "parallax.showDebugActivityHistory",
+        "title": "Parallax: Show Debug Activity History"
+      },
+      {
         "command": "parallax.copyCodexHookSetup",
         "title": "Parallax: Copy Codex Hook Setup"
       },
@@ -490,6 +494,12 @@
           "scope": "machine",
           "default": false,
           "description": "Capture bounded diagnostic severity counts from local workspace URIs. Paths, messages, sources, codes, ranges, and related information are never saved."
+        },
+        "parallax.blackBoxDebugCaptureEnabled": {
+          "type": "boolean",
+          "scope": "machine",
+          "default": false,
+          "description": "Capture local debug session start and termination boundaries. Debug names, configurations, variables, paths, and output are never saved."
         },
         "parallax.blackBoxAgentCaptureEnabled": {
           "type": "boolean",

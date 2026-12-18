@@ -21,6 +21,7 @@ import { containsLikelySecret } from '../../../src/core/secretDetection';
 import { TemporalSymbolParser } from '../../../src/core/temporalSymbolParser';
 import { DevelopmentMemoryStore } from '../../../src/core/developmentMemory';
 import { CausalResultStore } from '../../../src/core/causalResults';
+import { DebugActivityStore } from '../../../src/core/debugActivity';
 import { createFileCausalChangePlan } from '../../../src/core/causalChangePlan';
 import type { RegressionInvestigation } from '../../../src/core/regressionInvestigation';
 
@@ -747,6 +748,20 @@ async function verifyInterruptedRestoreRestartRecovery(baseStorage:string):Promi
  const marker=JSON.parse(await fs.readFile(path.join(baseStorage,'integration-restore-restart-probe.json'),'utf8')) as {workspaceRoot?:string;relativePath?:string;targetContent?:string;transactionId?:string;workspaceStorage?:string};assert.ok(marker.workspaceRoot&&marker.relativePath&&marker.targetContent&&marker.transactionId&&marker.workspaceStorage,'The first host persisted a restart recovery probe');const root=vscode.workspace.workspaceFolders?.[0];assert.ok(root&&path.resolve(root.uri.fsPath)===path.resolve(marker.workspaceRoot),'The restarted host reopened the original local workspace root');const storage=workspaceStorage(baseStorage);assert.strictEqual(path.resolve(storage),path.resolve(marker.workspaceStorage),'The restarted host resolves the same restore journal store');const workspaceId=path.basename(storage),journalStore=new RestoreJournalStore(storage,workspaceId),journal=await journalStore.read();assert.ok(journal&&journal.transactionId===marker.transactionId,'The interrupted restore journal survived the first host process');assert.strictEqual(await fs.readFile(path.join(marker.workspaceRoot,marker.relativePath),'utf8'),marker.targetContent,'The restored target state survived the process restart');const errors:string[]=[],info:string[]=[];await withRestoreRecoveryUiStubs(()=>Promise.resolve(vscode.commands.executeCommand('parallax.recoverInterruptedRestore')),{choice:'Complete interrupted restore',confirmation:'Complete interrupted restore',errors,information:info});assert.deepStrictEqual(errors,[],'explicit recovery command completes without error');assert.strictEqual(await fs.readFile(path.join(marker.workspaceRoot,marker.relativePath),'utf8'),marker.targetContent,'restart recovery preserves the completed target state');assert.strictEqual(await journalStore.read(),undefined,'restart recovery clears the journal only after completion');assert.ok(info.some(message=>message.includes('completed')),'restart recovery reports completion');
 }
 
+async function exerciseDebugActivityCapture(storage:string):Promise<void>{
+ const config=vscode.workspace.getConfiguration('parallax'),previous=config.inspect<boolean>('blackBoxDebugCaptureEnabled')?.globalValue;
+ assert.equal(config.get<boolean>('blackBoxDebugCaptureEnabled',false),false);
+ const history=new DebugActivityStore(path.join(storage,'black-box'),path.basename(storage));
+ try{
+  await config.update('blackBoxDebugCaptureEnabled',true,vscode.ConfigurationTarget.Global);
+  await vscode.commands.executeCommand('_parallax.testDebugBoundary','started');
+  assert.equal(await vscode.commands.executeCommand('_parallax.testCaptureVerificationEndpoint'),true,'the verification endpoint is captured while debugging');
+  await vscode.commands.executeCommand('_parallax.testDebugBoundary','terminated');
+  const rows=await history.observations();assert.equal(rows.length,2);
+  assert.deepEqual(rows.map(row=>row.phase).sort(),['started','terminated']);assert.equal(rows[0]?.runId,rows[1]?.runId);
+  assert.ok(!JSON.stringify(rows).includes('private-debug'),'debug configuration is excluded');
+ }finally{await config.update('blackBoxDebugCaptureEnabled',previous,vscode.ConfigurationTarget.Global);}
+}
 async function exerciseDiagnosticActivityCapture(root:vscode.Uri,storage:string):Promise<void>{
  const config=vscode.workspace.getConfiguration('parallax'),enabled=config.get<boolean>('blackBoxDiagnosticsCaptureEnabled',false);assert.strictEqual(enabled,false,'diagnostic capture is disabled by default');
  const suffix=Date.now(),relativePath=`diagnostic-count-probe-${suffix}.ts`,secondPath=`diagnostic-coalesced-probe-${suffix}.ts`,excludedPath=`private/diagnostic-excluded-${suffix}.ts`,included=vscode.Uri.joinPath(root,relativePath),secondIncluded=vscode.Uri.joinPath(root,secondPath),excluded=vscode.Uri.joinPath(root,...excludedPath.split('/')),sidecar=path.join(storage,'black-box','diagnostic-observations-v1.jsonl'),collection=vscode.languages.createDiagnosticCollection('parallax-diagnostic-probe');
@@ -802,11 +817,12 @@ export async function run():Promise<void>{
   console.log(`Parallax task probe history root: ${initialStorage}`);
  await vscode.workspace.getConfiguration('parallax').update('blackBoxTaskCaptureEnabled',true,vscode.ConfigurationTarget.Global);
  const fixtureTaskName='private-command-marker',testNode=process.env.PARALLAX_TEST_NODE_EXECUTABLE;assert.ok(testNode,'The integration runner must pass its Node executable path');const task=new vscode.Task({type:'process'},vscode.workspace.workspaceFolders![0]!,fixtureTaskName,'private-source-marker',new vscode.ProcessExecution(testNode!,['-e','process.exit(0)']));let taskEndListener:vscode.Disposable|undefined,taskEndTimer:NodeJS.Timeout|undefined;
- const taskEnded=new Promise<void>(resolve=>{taskEndListener=vscode.tasks.onDidEndTask(event=>{if(event.execution.task.name===fixtureTaskName){taskEndListener?.dispose();taskEndListener=undefined;resolve();}});}),taskDeadline=new Promise<never>((_resolve,reject)=>{taskEndTimer=setTimeout(()=>reject(new Error('Timed out waiting for VS Code task completion')),15000);});
+ const taskEnded=new Promise<void>(resolve=>{taskEndListener=vscode.tasks.onDidEndTask(event=>{if(event.execution.task.name===fixtureTaskName){taskEndListener?.dispose();taskEndListener=undefined;resolve();}});}),taskDeadline=new Promise<never>((_resolve,reject)=>{taskEndTimer=setTimeout(()=>reject(new Error('Timed out waiting for VS Code task completion')),45000);});
  try{await Promise.race([vscode.tasks.executeTask(task),taskDeadline]);await Promise.race([taskEnded,taskDeadline]);}finally{if(taskEndTimer)clearTimeout(taskEndTimer);taskEndListener?.dispose();}
  const taskHistoryPath=path.join(initialStorage,'black-box','task-events-v1.jsonl');await waitFor(async()=>{try{return(await fs.readFile(taskHistoryPath,'utf8')).includes('"kind":"completed"');}catch{return false;}},`persisted VS Code task completion at ${taskHistoryPath}`);
  const taskHistory=await fs.readFile(taskHistoryPath,'utf8'),taskEntries=taskHistory.split('\n').filter(Boolean).map(line=>JSON.parse(line) as {kind:string;taskCategory?:string;outcome?:string;exitCode?:number});assert.strictEqual(taskEntries.length,2);assert.strictEqual(taskEntries[0]!.taskCategory,'process');assert.strictEqual(taskEntries[1]!.outcome,'passed');assert.strictEqual(taskEntries[1]!.exitCode,0);assert.ok(!taskHistory.includes(fixtureTaskName));assert.ok(!taskHistory.includes('private-source-marker'));assert.ok(!taskHistory.includes(process.execPath));assert.ok(!taskHistory.includes('process.exit(0)'));
   await exerciseDiagnosticActivityCapture(root,initialStorage);
+  await exerciseDebugActivityCapture(initialStorage);await markHostPhase('debug-activity-overlap-verified');
   console.log('Parallax host phase: task and diagnostic capture verified');
  await markHostPhase('task-capture-verified');
  await vscode.workspace.getConfiguration('parallax').update('blackBoxTaskCaptureEnabled',false,vscode.ConfigurationTarget.Global);

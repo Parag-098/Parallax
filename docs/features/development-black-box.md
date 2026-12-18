@@ -4,6 +4,8 @@
 - Related features: [Verification Recorder](verification-recorder.md), [Event Capture](event-capture-and-recording.md), [Causal Rewind](causal-rewind.md).
 - Related architecture: [Authorized product expansion](../../ARCHITECTURE.md#16-authorized-product-expansion-target-not-implementation).
 
+The optional [debug lifecycle observer](debug-activity.md) records only local start and termination boundaries for trusted workspace debug sessions.
+
 ## Problem
 
 File history alone cannot show whether a user-initiated build/test task passed, when a diagnostic appeared, or what supported activity surrounded a failure.

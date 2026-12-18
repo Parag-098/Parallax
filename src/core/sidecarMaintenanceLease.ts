@@ -75,7 +75,7 @@ export async function withExclusiveSidecarMaintenance<T>(root:string,checkHistor
    const identity=await fs.lstat(file,{bigint:true});assertStableStorageIdentity(identity);extraLocks.push({file,identity});
   }
   const blackBox=path.join(root,'black-box');
-  for(const name of ['agent-observations-v1.jsonl','task-events-v1.jsonl','terminal-events-v1.jsonl','diagnostic-observations-v1.jsonl']){
+  for(const name of ['agent-observations-v1.jsonl','task-events-v1.jsonl','terminal-events-v1.jsonl','diagnostic-observations-v1.jsonl','debug-observations-v1.jsonl']){
    const file=path.join(blackBox,name+'.lock');
    let handle:Awaited<ReturnType<typeof fs.open>>;
    try{handle=await fs.open(file,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|

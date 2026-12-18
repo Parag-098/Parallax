@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add opt-in debug session lifecycle observations with local metadata-only storage.
+- Preserve explicitly selected task-linked notes in portable history archives.
+- Link development notes to validated causal reports and historical file bookmarks.
+
 - Improve bounded causal search with dependency hints and failure signatures.
 - Add evidence-labeled mutation attribution, generic agent reports and conservative semantic signature continuity.
 - Strengthen durable sidecar publication and bounded Claude retention.

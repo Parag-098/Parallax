@@ -12,6 +12,7 @@ import { AgentActivityStore } from './agentActivity';
 import { TaskActivityStore } from './taskActivity';
 import { TerminalActivityStore } from './terminalActivity';
 import { DiagnosticActivityStore } from './diagnosticActivity';
+import { DebugActivityStore } from './debugActivity';
 import { validateClaudeSessionBoundary } from './claudeSessionBoundaries';
 import { validateClineTaskBoundary } from './clineTaskBoundaries';
 import { validateCopilotSessionBoundary } from './copilotSessionBoundaries';
@@ -385,6 +386,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    'task-events-v1.jsonl':()=>new TaskActivityStore(directory,config.workspaceId).entries(),
    'terminal-events-v1.jsonl':()=>new TerminalActivityStore(directory,config.workspaceId).entries(),
    'diagnostic-observations-v1.jsonl':()=>new DiagnosticActivityStore(directory,config.workspaceId).observations(),
+   'debug-observations-v1.jsonl':()=>new DebugActivityStore(directory,config.workspaceId).observations(),
   };
   for(const child of children.sort()){
    check();

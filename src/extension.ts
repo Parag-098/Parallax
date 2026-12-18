@@ -92,6 +92,7 @@ import { listConfigurationHistory } from './core/configurationHistory';
 import { CausalResultStore, StoredCausalResult } from './core/causalResults';
 import { buildCausalChangePlan, CausalChangePlan, createCausalRecoveryTarget } from './core/causalChangePlan';
 import { TerminalActivityStore, TerminalActivityStarted } from './core/terminalActivity';
+import { DebugActivityStore, DebugObservation } from './core/debugActivity';
 import { measureWorkspaceStorage } from './core/workspaceOverview';
 import { compareHistoricalStates, HistoricalPoint } from './core/historicalStateComparison';
 import { createWorkspaceSelectiveRecoveryPlan, applyWorkspaceSelectiveRecovery, readWorkspaceSelectiveCurrent, WorkspaceSelectivePlan } from './core/workspaceSelectiveRecovery';
@@ -115,6 +116,9 @@ let testNextRecordAppendFailure:{path:string;contentHash:string}|undefined;
 let testLkwWorkspaceIdentityChanged=false;let testRestoreExclusionChangePath:string|undefined;
 const taskActivityQueue=new SerialQueue();
 const terminalActivityQueue=new SerialQueue();
+const debugActivityQueue=new SerialQueue();
+let debugCaptureGeneration=0;
+const activeDebugCaptures=new Map<string,{store:DebugActivityStore;started:DebugObservation;saved:boolean;generation:number}>();
 const activeTerminalCaptures=new Map<vscode.TerminalShellExecution,{store:TerminalActivityStore;started:TerminalActivityStarted}>();
 const activeTaskCaptures=new Map<vscode.TaskExecution,{store:TaskActivityStore;started:TaskActivityStarted;outcome?:TaskOutcome;exitCode?:number}>();
 const diagnosticActivityQueue=new SerialQueue();const diagnosticCandidateWindow=new DiagnosticUriCandidateWindow<vscode.Uri>();let diagnosticTimer:NodeJS.Timeout|undefined;
@@ -190,6 +194,21 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
  context.subscriptions.push(vscode.commands.registerCommand('parallax.causalExperimentHistory',()=>showCausalExperimentHistory(context)));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testReadTaskActivityTimeline',async(sessionId:unknown)=>{if(typeof sessionId!=='string'||!/^[\w-]{1,128}$/.test(sessionId))throw new Error('Invalid task activity test session');await sessionReady;const currentStore=store;if(!currentStore)throw new Error('Task activity test store is unavailable');return readTaskActivityTimeline(context,currentStore.workspaceId,sessionId);}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testReadDiagnosticActivityTimeline',async(sessionId:unknown)=>{if(typeof sessionId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId))throw new Error('Invalid diagnostic activity test session');await sessionReady;const currentStore=store;if(!currentStore)throw new Error('Diagnostic activity test store is unavailable');return readDiagnosticActivityTimeline(context,currentStore.workspaceId,sessionId);}));
+ if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testCaptureVerificationEndpoint',async()=>{
+  await sessionReady;const current=store,roots=vscode.workspace.workspaceFolders??[];
+  if(!current||!recording||!vscode.workspace.isTrusted||!roots.length||roots.some(root=>root.uri.scheme!=='file'))throw new Error('Invalid verification test context');
+  const result=await captureVerificationEndpoint(context,roots,current.workspaceId);return result.state.complete;
+ }));
+ if(process.env.PARALLAX_TEST_HOOKS==='true'){
+  const debugProbeId=randomUUID();
+  context.subscriptions.push(vscode.commands.registerCommand('_parallax.testDebugBoundary',async(phase:unknown)=>{
+   await sessionReady;const folder=vscode.workspace.workspaceFolders?.[0];
+   if(!folder||!debugCaptureContext()||(phase!=='started'&&phase!=='terminated'))throw new Error('Invalid debug test context');
+   const probe={id:debugProbeId,workspaceFolder:folder};
+   if(phase==='started')observeDebugStart(context,probe);else observeDebugEnd(probe);
+   await debugActivityQueue.drain();
+  }));
+ }
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testCodexHookSetupDescriptor',async()=>{const roots=[...(vscode.workspace.workspaceFolders??[])],eligible=roots.length===1&&roots[0]!.uri.scheme==='file'&&!vscode.env.remoteName&&vscode.workspace.isTrusted&&!isolatedPreviewWorkspace&&!workspaceTransitioning;const workspaceId=roots.length?workspaceIdentity(roots):undefined,directory=workspaceId?agentHookDirectory(context,workspaceId):undefined,root=eligible?await fs.realpath(roots[0]!.uri.fsPath):undefined;return{eligible,workspaceId,directory,configPath:directory?path.join(directory,AGENT_HOOK_CONFIG):undefined,rootPathHash:root?hashContent(root):undefined,snippet:eligible&&directory?codexHookSetupSnippet(context.extensionPath,path.join(directory,AGENT_HOOK_CONFIG)):undefined};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testRefreshCodexHookControl',async()=>{await refreshAgentHookControl(context);return{directory:agentHookControlDirectory};}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testChangeLkwWorkspaceIdentity',(changed:unknown)=>{if(typeof changed!=='boolean')throw new Error('Invalid Last Known Working State workspace identity test value');testLkwWorkspaceIdentityChanged=changed;}));
@@ -208,6 +227,11 @@ function registerGlobal(context:vscode.ExtensionContext):void{if(globalsRegister
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testQueueFileNotifications',async(historyPath:unknown,kinds:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096||!Array.isArray(kinds)||kinds.length<1||kinds.length>32||!kinds.every(kind=>kind==='create'||kind==='modify'||kind==='delete'))throw new Error('Invalid test file notifications');await workspaceTransitions.drain();const location=historyLocation(historyPath);if(!location)throw new Error('Test file notification path is outside the current workspace');const relativePath=location.relative.replace(/\\/g,'/'),segments=relativePath.split('/');if(!relativePath||segments.some(part=>!part||part==='.'||part==='..'))throw new Error('Invalid test file notification path');const uri=vscode.Uri.joinPath(location.folder.uri,...segments);if(relative(uri)!==historyPath)throw new Error('Test file notification path is not canonical');for(const kind of kinds)queueFile(uri,kind);await flushPending();}));
  if(process.env.PARALLAX_TEST_HOOKS==='true')context.subscriptions.push(vscode.commands.registerCommand('_parallax.testHasDeleteMarkers',async(historyPath:unknown)=>{if(typeof historyPath!=='string'||historyPath.length===0||historyPath.length>4096)throw new Error('Invalid test notification path');const location=historyLocation(historyPath);if(!location)throw new Error('Test notification path is outside the current workspace');const relativePath=location.relative.replace(/\\/g,'/'),segments=relativePath.split('/');if(!relativePath||segments.some(part=>!part||part==='.'||part==='..'))throw new Error('Invalid test notification path');const uri=vscode.Uri.joinPath(location.folder.uri,...segments);if(relative(uri)!==historyPath)throw new Error('Test notification path is not canonical');return{recent:recentDeletes.has(historyPath),confirmed:confirmedDeletes.has(historyPath)};}));
  taskActivitySubscriptions.push(vscode.tasks.onDidStartTask(event=>observeTaskStart(context,event.execution)),vscode.tasks.onDidEndTaskProcess(event=>observeTaskProcessEnd(event.execution,event.exitCode)),vscode.tasks.onDidEndTask(event=>observeTaskEnd(event.execution)));context.subscriptions.push(...taskActivitySubscriptions);
+ context.subscriptions.push(vscode.debug.onDidStartDebugSession(debug=>observeDebugStart(context,debug)),
+  vscode.debug.onDidTerminateDebugSession(debug=>observeDebugEnd(debug)),
+  vscode.commands.registerCommand('parallax.showDebugActivityHistory',()=>showDebugActivityHistory(context)),
+  vscode.workspace.onDidChangeConfiguration(event=>{if(event.affectsConfiguration('parallax.blackBoxDebugCaptureEnabled')&&
+   !vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxDebugCaptureEnabled',false)){debugCaptureGeneration++;activeDebugCaptures.clear();}}));
  if(typeof vscode.window.onDidStartTerminalShellExecution==='function'&&typeof vscode.window.onDidEndTerminalShellExecution==='function'){
   context.subscriptions.push(vscode.window.onDidStartTerminalShellExecution(event=>observeTerminalStart(context,event.execution)),
    vscode.window.onDidEndTerminalShellExecution(event=>observeTerminalEnd(event.execution,event.exitCode)));
@@ -1507,6 +1531,55 @@ async function locateLastKnownWorkingState(context:vscode.ExtensionContext):Prom
   else void vscode.window.showInformationMessage(message);
  }catch(error){if(!shuttingDown&&!deactivated)void vscode.window.showErrorMessage(`Could not locate the Last Known Working State: ${String(error)}`);}
 }
+function debugCaptureContext():{workspaceId:string;sessionId:string}|undefined{
+ if(shuttingDown||deactivated||stopping||workspaceTransitioning||isolatedPreviewWorkspace||!recording||!vscode.workspace.isTrusted||
+  !vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxDebugCaptureEnabled',false))return;
+ const roots=vscode.workspace.workspaceFolders??[],active=store,activeSession=session;
+ if(!roots.length||roots.some(root=>root.uri.scheme!=='file')||!active||!activeSession||
+  active.workspaceId!==workspaceIdentity(roots)||activeSession.workspaceId!==active.workspaceId)return;
+ return{workspaceId:active.workspaceId,sessionId:activeSession.id};
+}
+function observeDebugStart(context:vscode.ExtensionContext,debug:Pick<vscode.DebugSession,'id'|'workspaceFolder'>):void{
+ const active=debugCaptureContext(),folder=debug.workspaceFolder;
+ if(!active||!folder||folder.uri.scheme!=='file'||!(vscode.workspace.workspaceFolders??[]).some(root=>root.uri.toString()===folder.uri.toString())||
+  activeDebugCaptures.size>=256||activeDebugCaptures.has(debug.id))return;
+ const started:DebugObservation={schemaVersion:1,kind:'boundary',observationId:randomUUID(),runId:randomUUID(),
+  ...active,phase:'started',observedAt:Date.now()};
+ const capture={store:new DebugActivityStore(path.join(context.globalStorageUri.fsPath,active.workspaceId,'black-box'),active.workspaceId),started,saved:false,generation:debugCaptureGeneration};
+ activeDebugCaptures.set(debug.id,capture);
+ void debugActivityQueue.run(async()=>{
+  const current=debugCaptureContext();if(!current||current.workspaceId!==started.workspaceId||current.sessionId!==started.sessionId)return;
+  try{capture.saved=await capture.store.append(started,async()=>debugCaptureAuthorized(started,capture.generation));
+   if(!capture.saved&&activeDebugCaptures.get(debug.id)===capture)activeDebugCaptures.delete(debug.id);}
+  catch{if(activeDebugCaptures.get(debug.id)===capture)activeDebugCaptures.delete(debug.id);console.warn('Parallax could not save debug start metadata.');}
+ }).catch(()=>console.warn('Parallax debug capture failed.'));
+}
+function observeDebugEnd(debug:Pick<vscode.DebugSession,'id'|'workspaceFolder'>):void{
+ const capture=activeDebugCaptures.get(debug.id);if(!capture)return;activeDebugCaptures.delete(debug.id);
+ const current=debugCaptureContext();if(!current||current.workspaceId!==capture.started.workspaceId||current.sessionId!==capture.started.sessionId)return;
+ const ended:DebugObservation={...capture.started,observationId:randomUUID(),phase:'terminated',observedAt:Math.max(Date.now(),capture.started.observedAt)};
+ void debugActivityQueue.run(async()=>{
+  const latest=debugCaptureContext();if(!capture.saved||!latest||latest.workspaceId!==ended.workspaceId||latest.sessionId!==ended.sessionId)return;
+  try{await capture.store.append(ended,async()=>debugCaptureAuthorized(ended,capture.generation));}catch{console.warn('Parallax could not save debug termination metadata.');}
+ }).catch(()=>console.warn('Parallax debug capture failed.'));
+}
+function debugCaptureAuthorized(boundary:DebugObservation,generation:number):boolean{
+ const current=debugCaptureContext();return generation===debugCaptureGeneration&&!!current&&
+  current.workspaceId===boundary.workspaceId&&current.sessionId===boundary.sessionId;
+}
+async function showDebugActivityHistory(context:vscode.ExtensionContext):Promise<void>{
+ if(shuttingDown||deactivated)return;
+ const roots=vscode.workspace.workspaceFolders??[];
+ if(!roots.length||roots.some(root=>root.uri.scheme!=='file')){void vscode.window.showInformationMessage('Debug activity history requires a local workspace.');return;}
+ const id=workspaceIdentity(roots);
+ try{
+  const rows=(await new DebugActivityStore(path.join(context.globalStorageUri.fsPath,id,'black-box'),id).observations()).slice(-100).reverse();
+  if(!rows.length){void vscode.window.showInformationMessage('No local debug activity observations exist for this workspace.');return;}
+  await vscode.window.showQuickPick(rows.map(row=>({label:row.phase==='started'?'Debug start observed':'Debug termination observed',
+   description:new Date(row.observedAt).toLocaleString(),detail:`History session ${row.sessionId.slice(0,8)} · observation ${row.runId.slice(0,8)}`})),
+   {title:'Debug activity history',placeHolder:'Lifecycle observations only. Debug names and output are not stored.'});
+ }catch{void vscode.window.showErrorMessage('Could not read local Parallax debug activity history.');}
+}
 function observeTerminalStart(context:vscode.ExtensionContext,execution:vscode.TerminalShellExecution):void{
  if(shuttingDown||deactivated||stopping||workspaceTransitioning||isolatedPreviewWorkspace||!recording||!vscode.workspace.isTrusted||
   !vscode.workspace.getConfiguration('parallax').get<boolean>('blackBoxTerminalCaptureEnabled',false)||activeTerminalCaptures.size>=256)return;
@@ -2544,6 +2617,7 @@ async function shutdown():Promise<void>{
  failures.push(...await settleAll(activeExperimentTasks));
   try{await taskActivityQueue.drain();}catch(error){failures.push(error);}
  try{await terminalActivityQueue.drain();}catch(error){failures.push(error);}activeTerminalCaptures.clear();
+ try{await debugActivityQueue.drain();}catch(error){failures.push(error);}activeDebugCaptures.clear();
  try{await workspaceTransitions.drain();}catch(error){failures.push(error);}
  deactivated=true;stopping=true;
  try{await recordingTransitions.drain();}catch(error){failures.push(error);}
@@ -2556,7 +2630,7 @@ async function workspacePathDefinitelyAbsent(uri:vscode.Uri):Promise<boolean>{if
 async function processPending(uri:vscode.Uri,kind:'create'|'modify'|'delete',historyPath:string):Promise<void>{if(workspaceTransitioning||isolatedPreviewWorkspace)return;if(kind==='delete'){if(!nativeWorkspaceUri(uri)){if(confirmedDeletes.has(historyPath))return;lastHash.delete(historyPath);await record({kind,path:historyPath});rememberConfirmedDelete(historyPath);return;}const folder=vscode.workspace.getWorkspaceFolder(uri);if(!folder||!nativeWorkspaceUri(folder.uri))return;if(!(await workspacePathDefinitelyAbsent(uri))){recentDeletes.delete(historyPath);const present=await capture(uri,lastHash.has(historyPath)?'modify':'create',historyPath);if(present)confirmedDeletes.delete(historyPath);if(!(await workspacePathDefinitelyAbsent(uri)))return;}if(confirmedDeletes.has(historyPath))return;recentDeletes.set(historyPath,Date.now());lastHash.delete(historyPath);await record({kind,path:historyPath});rememberConfirmedDelete(historyPath);return;}const present=await capture(uri,kind,historyPath);if(present){confirmedDeletes.delete(historyPath);recentDeletes.delete(historyPath);}}
 function rememberConfirmedDelete(historyPath:string):void{confirmedDeletes.delete(historyPath);confirmedDeletes.set(historyPath,true);const configured=vscode.workspace.getConfiguration('parallax').get<number>('maxEventsPerSession',10000),limit=Math.max(256,Math.min(100000,Number.isSafeInteger(configured)?configured:10000));while(confirmedDeletes.size>limit)confirmedDeletes.delete(confirmedDeletes.keys().next().value!);}
 async function flushPending():Promise<void>{ for(const [key,item] of pending){clearTimeout(item.timer);pending.delete(key);enqueue(()=>processPending(item.uri,item.kind,item.historyPath));}await eventPipeline; }
-async function drainCaptureWork():Promise<unknown[]>{const failures:unknown[]=[];try{await sessionReady;}catch(error){failures.push(error);}try{await flushPending();}catch(error){failures.push(error);}while(inFlight.size)failures.push(...await settleAll(inFlight));try{await eventPipeline;}catch(error){failures.push(error);}return failures;}
+async function drainCaptureWork():Promise<unknown[]>{const failures:unknown[]=[];if(stopping||deactivated||shuttingDown){debugCaptureGeneration++;activeDebugCaptures.clear();}try{await debugActivityQueue.drain();}catch(error){failures.push(error);}try{await sessionReady;}catch(error){failures.push(error);}try{await flushPending();}catch(error){failures.push(error);}while(inFlight.size)failures.push(...await settleAll(inFlight));try{await eventPipeline;}catch(error){failures.push(error);}return failures;}
 async function closeActiveSession():Promise<unknown[]>{const failures:unknown[]=[],activeSession=session,activeStore=store;if(activeSession&&activeStore){try{await record({kind:'session-end'});}catch(error){failures.push(error);}try{await activeStore.endSession(activeSession);}catch(error){failures.push(error);}session=undefined;}try{await activeStore?.releaseWriterLease();}catch(error){failures.push(error);}return failures;}
 function setRecording(value:boolean):Promise<void>{return recordingTransitions.run(()=>applyRecordingState(value));}
 async function applyRecordingState(value:boolean):Promise<void>{if(stopping||deactivated)return;if(value&&!workspaceRecordingEnabled(value,isolatedPreviewWorkspace)){recording=false;void vscode.window.showWarningMessage('Parallax recording is disabled in this isolated historical copy.');return;}if(!value&&recording){stopping=true;clearPendingDiagnosticActivity();const failures:unknown[]=[];try{try{await diagnosticActivityQueue.drain();}catch(error){failures.push(error);}try{await terminalActivityQueue.drain();}catch(error){failures.push(error);}activeTerminalCaptures.clear();failures.push(...await drainCaptureWork());recording=false;failures.push(...await closeActiveSession());}finally{stopping=false;}if(failures.length){console.error(`Parallax stopped recording with ${failures.length} history persistence failure(s)`,failures);void vscode.window.showWarningMessage('Parallax stopped recording, but some history operations failed. Check the Extension Host log.');}else void vscode.window.showInformationMessage('Parallax recording stopped.');return;}recording=value;void vscode.window.showInformationMessage(`Parallax recording ${value?'started':'stopped'}.`);if(value){await sessionReady;if(!session){sessionReady=beginSession();try{await sessionReady;}catch(error){recording=false;await store?.releaseWriterLease();throw error;}}}}
