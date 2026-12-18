@@ -59,6 +59,7 @@ const pythonFiles = {
     '',
   ].join('\n'),
   'formatting.py': "def format_total(value):\n    return 'TOTAL ' + str(abs(value))\n",
+  'notes.py': "def description():\n    return 'original'\n",
   'test_regression.py': [
     'import unittest',
     'from calculate import calculate',
@@ -108,6 +109,7 @@ async function workflow(root, options) {
       : originals[calculation].replace('total + value', 'total - value'),
     [formatting]: options.experiment ? originals[formatting].replace('str(abs(value))', 'str(value)')
       : originals[formatting].replace("'TOTAL '", "'BROKEN '"),
+    ...(options.experiment ? { 'notes.py': originals['notes.py'].replace('original', 'improved') } : {}),
   };
   const profile = options.experiment
     ? { id: 'total-test', label: 'Total test', program: '/usr/bin/python3',
@@ -198,7 +200,8 @@ async function workflow(root, options) {
   const investigation = await buildRegressionInvestigation(history, verification, failingRunId, []);
   assert.equal(investigation.passingRunId, passingRunId);
   assert.equal(investigation.profileMatch, 'same');
-  assert.deepEqual(investigation.changes.map(change => change.path).sort(), [calculation, formatting].sort());
+  assert.deepEqual(investigation.changes.map(change => change.path).sort(),
+    [calculation, formatting, ...(options.experiment ? ['notes.py'] : [])].sort());
 
   let selectedIds = investigation.changes.map(change => change.id);
   let causal;
@@ -218,6 +221,8 @@ async function workflow(root, options) {
     assert.equal(causal.status, 'one-minimal', 'isolated experiment must establish a one-minimal result');
     selectedIds = [...causal.units];
     assert.ok(selectedIds.length);
+    assert.deepEqual(investigation.changes.filter(change => selectedIds.includes(change.id)).map(change => change.path).sort(),
+      [calculation, formatting].sort(), 'both interacting changes must be supported by the experiments');
   }
 
   // A later change in the same file is outside the regression endpoints.
@@ -256,11 +261,16 @@ async function workflow(root, options) {
   const recoveredRunId = await verify('passed');
   const finalCalculation = await readWorkspaceSelectiveCurrent(workspace, calculation);
   assert.ok(finalCalculation.includes("return 'sum with annotation'"), 'later unrelated edit must survive');
+  if (options.experiment) {
+    assert.equal(await readWorkspaceSelectiveCurrent(workspace, 'notes.py'), bad['notes.py'],
+      'unrelated endpoint improvement must survive');
+  }
   await history.endSession(session);
   return { workflow: options.experiment ? 'isolated-causal-regression' : 'regression-investigation',
     verification: verificationResults, observedChanges: investigation.changes.map(change => change.path),
     recoveredFiles: plan.files.map(file => file.path), unrelatedEditPreserved: finalCalculation.includes("return 'sum with annotation'"), journalCleared: !(await journal.read()),
-    ...(causal ? { causalStatus: causal.status, experimentCalls: causal.observations.length } : {}),
+    ...(causal ? { causalStatus: causal.status, experimentCalls: causal.observations.length,
+      unrelatedEndpointChangePreserved: true } : {}),
     agentBoundary:{source:'manual task', outcome:taskEnd.outcome, taskId:task.id},runIds: { passingRunId, failingRunId, recoveredRunId } };
 }
 
