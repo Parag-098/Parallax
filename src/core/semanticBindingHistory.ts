@@ -15,7 +15,7 @@ const digest=(text:string)=>createHash('sha256').update(text,'utf8').digest('hex
 const unavailable=():SemanticBindingAnalysis=>({status:'unavailable',entries:[]});
 const key=(b:Binding)=>JSON.stringify([b.consumer,b.localName,b.typeOnly]);
 const relativeImport=(name:string)=>/^\.{1,2}\//.test(name);
-const bareImport=(name:string)=>!!name&&name.length<=1024&&!/^(?:[.\/\\]|[a-z]:)/i.test(name)&&!/[\\\0]/.test(name);
+const bareImport=(name:string)=>!!name&&name.length<=1024&&!/^(?:[./\\]|[a-z]:)/i.test(name)&&!/[\\\0]/.test(name);
 const matchesAlias=(alias:string,name:string)=>{
  const star=alias.indexOf('*');
  return star<0?alias===name:name.startsWith(alias.slice(0,star))&&name.endsWith(alias.slice(star+1))&&name.length>=alias.length-1;
