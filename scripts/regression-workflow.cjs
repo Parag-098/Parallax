@@ -184,7 +184,19 @@ async function workflow(root, options) {
     return runId;
   }
 
-  const passingRunId = await verify('passed');
+  let passingRunId = await verify('passed');
+  if (options.experiment) {
+    // A real transient regression is repaired before the later interacting failure.
+    // The investigation must use the latest passing endpoint, even when history is non-monotonic.
+    const transient = originals[calculation].replace('sum(values, initial)', '0');
+    assert.notEqual(transient, originals[calculation]);
+    await write(calculation, transient);
+    await event('modify', calculation, transient, originals[calculation]);
+    await verify('failed');
+    await write(calculation, originals[calculation]);
+    await event('modify', calculation, originals[calculation], transient);
+    passingRunId = await verify('passed');
+  }
   const startCheckpoint = await history.checkpoint(session.id, 'Agent task start', sequence);
   const task = await tasks.start('Demo agent', 'Update calculation and formatting', {
     sessionId: session.id, sequence, checkpointId: startCheckpoint.id });
