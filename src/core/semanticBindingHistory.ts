@@ -217,44 +217,95 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
   }
   const items=new Map<string,Binding>(),ambiguous=new Set<string>();let visited=0;
   type Reexport={symbol:ts.Symbol;typeOnly:boolean;path?:string;name:string};
-  const barrels=new Map<string,Map<string,Reexport>|undefined>();
-  const explicitBarrel=(name:string):Map<string,Reexport>|undefined=>{
+  type Barrel={named:Map<string,Reexport>;stars:{path:string;typeOnly:boolean;symbols:Map<string,ts.Symbol>}[];exports:Map<string,ts.Symbol>};
+  const barrels=new Map<string,Barrel|undefined>();
+  const readBarrel=(name:string):Barrel|undefined=>{
    if(barrels.has(name))return barrels.get(name);
    const file=program.getSourceFile(ROOT+'/'+name);
    if(!file||program.getSyntacticDiagnostics(file).length){barrels.set(name,undefined);return undefined;}
-   const result=new Map<string,Reexport>();
+   const result:Barrel={named:new Map(),stars:[],exports:new Map()};
    const conflicts=program.getSemanticDiagnostics(file).filter(d=>[2300,2305,2308,2323,2459,2484,2498].includes(d.code));
+   const fileSymbol=checker.getSymbolAtLocation(file);
+   if(!fileSymbol){barrels.set(name,undefined);return undefined;}
+   for(const symbol of checker.getExportsOfModule(fileSymbol)){
+    if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
+    result.exports.set(symbol.name,canonical(symbol));
+   }
    for(const statement of file.statements){
     if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
     if(!ts.isExportDeclaration(statement)||!statement.moduleSpecifier)continue;
-    if(!statement.exportClause||!ts.isNamedExports(statement.exportClause)||!ts.isStringLiteral(statement.moduleSpecifier)){
+    if(!ts.isStringLiteral(statement.moduleSpecifier)){
      barrels.set(name,undefined);return undefined;
     }
     const resolved=resolveInProject(name,statement.moduleSpecifier.text);
+    if(!statement.exportClause){
+     // Wildcard names are never inferred from syntax. Require a resolved module,
+     // a conflict-free barrel and the checker's exported symbols for this edge.
+     const moduleSymbol=checker.getSymbolAtLocation(statement.moduleSpecifier);
+     if(!resolved.path||!moduleSymbol||conflicts.length){barrels.set(name,undefined);return undefined;}
+     const symbols=new Map<string,ts.Symbol>();
+     for(const symbol of checker.getExportsOfModule(moduleSymbol)){
+      if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
+      if(symbol.name!=='default')symbols.set(symbol.name,canonical(symbol));
+     }
+     result.stars.push({path:resolved.path,typeOnly:statement.isTypeOnly,symbols});
+     continue;
+    }
+    if(!ts.isNamedExports(statement.exportClause)){barrels.set(name,undefined);return undefined;}
     for(const specifier of statement.exportClause.elements){
      if(++visited>MAX_ITEMS){barrels.set(name,undefined);return undefined;}
      const start=specifier.getStart(file),end=specifier.end,symbol=checker.getSymbolAtLocation(specifier.name);
-     if(!symbol||result.has(specifier.name.text)||conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
+     if(!symbol||result.named.has(specifier.name.text)||conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
       barrels.set(name,undefined);return undefined;
      }
-     result.set(specifier.name.text,{symbol:canonical(symbol),typeOnly:statement.isTypeOnly||specifier.isTypeOnly,
+     result.named.set(specifier.name.text,{symbol:canonical(symbol),typeOnly:statement.isTypeOnly||specifier.isTypeOnly,
       path:resolved.path,name:(specifier.propertyName??specifier.name).text});
     }
    }
    barrels.set(name,result);return result;
   };
-  // Follow only explicit named edges. The checker resolves aliases transitively,
-  // so its final symbol alone cannot establish that intermediate edges were safe.
+  // The checker resolves aliases transitively. Verify every intermediate edge,
+  // including a unique wildcard source, before accepting its final symbol.
   const resolveReexport=(name:string,exported:string,seen:Set<string>,hops:number):{symbol:ts.Symbol;typeOnly:boolean}|undefined=>{
    if(name===target){
     return targetNames.get(exported);
    }
    if(hops>=MAX_REEXPORT_HOPS||seen.has(name))return undefined;
-   const edge=explicitBarrel(name)?.get(exported);
+   const barrel=readBarrel(name);if(!barrel)return undefined;
+   const named=barrel.named.get(exported),stars=barrel.stars.filter(star=>star.symbols.has(exported));
+   // Explicit and wildcard exports can shadow each other. Withhold even when
+   // the checker selects one, since the other edge can change independently.
+   if(stars.length>1||named&&stars.length)return undefined;
+   const star=stars[0],edge=named??(star?{symbol:star.symbols.get(exported)!,typeOnly:star.typeOnly,path:star.path,name:exported}:undefined);
+   if(edge&&barrel.exports.get(exported)!==edge.symbol)return undefined;
    if(!edge?.path)return undefined;
    const nextSeen=new Set(seen);nextSeen.add(name);
    const next=resolveReexport(edge.path,edge.name,nextSeen,hops+1);
    return next&&next.symbol===edge.symbol?{symbol:next.symbol,typeOnly:edge.typeOnly||next.typeOnly}:undefined;
+  };
+  // A conflicting barrel can make the checker select a different declaration
+  // before resolveReexport is reached. Syntax here only identifies a coverage
+  // gap. It never supplies identity evidence on its own.
+  const mayReferenceTarget=(name:string,exported:string,seen:Set<string>,hops:number):boolean=>{
+   if(name===target)return true;
+   if(hops>=MAX_REEXPORT_HOPS||seen.has(name))return false;
+   const file=program.getSourceFile(ROOT+'/'+name);if(!file)return false;
+   const nextSeen=new Set(seen);nextSeen.add(name);
+   for(const statement of file.statements){
+    if(++visited>MAX_ITEMS)return true;
+    if(!ts.isExportDeclaration(statement)||!statement.moduleSpecifier||!ts.isStringLiteral(statement.moduleSpecifier))continue;
+    const clause=statement.exportClause;
+    if(clause&&!ts.isNamedExports(clause))continue;
+    const names=clause?clause.elements:exported==='default'?[]:[undefined];
+    for(const item of names){
+     if(++visited>MAX_ITEMS)return true;
+     if(item&&item.name.text!==exported)continue;
+     const resolved=resolveInProject(name,statement.moduleSpecifier.text);
+     if(!resolved.path)continue;
+     if(mayReferenceTarget(resolved.path,item?(item.propertyName??item.name).text:exported,nextSeen,hops+1))return true;
+    }
+   }
+   return false;
   };
   for(const file of program.getSourceFiles()){
    if(!sources.has(normalize(file.fileName)))continue;
@@ -281,14 +332,18 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
     const resolvedImport=resolveInProject(consumer,statement.moduleSpecifier.text);
     incomplete||=resolvedImport.incomplete;
     if(!resolvedImport.path)continue;
-    if(externalTarget&&resolvedImport.path!==target)continue;
+    // A consumer may import through barrels owned by its own project.
+    // resolveInProject restricts sources to that project and the standalone
+    // target; resolveReexport verifies every named or wildcard edge and symbol.
     for(const specifier of importedNames(statement.importClause)){
      // Namespace imports do not identify one exported declaration.
      if(ts.isNamespaceImport(specifier.declaration))continue;
      if(++visited>MAX_ITEMS)return undefined;
+     const imported=ts.isImportSpecifier(specifier.declaration)?(specifier.declaration.propertyName??specifier.declaration.name).text:'default';
      const symbol=checker.getSymbolAtLocation(specifier.name);
-     if(!symbol){if(resolvedImport.path===target)incomplete=true;continue;}
-     const resolvedSymbol=canonical(symbol),declaration=exports.get(resolvedSymbol);if(!declaration)continue;
+     if(!symbol){if(mayReferenceTarget(resolvedImport.path,imported,new Set(),0))incomplete=true;continue;}
+     const resolvedSymbol=canonical(symbol),declaration=exports.get(resolvedSymbol);
+     if(!declaration){if(mayReferenceTarget(resolvedImport.path,imported,new Set(),0))incomplete=true;continue;}
      // A duplicate local declaration can leave the checker holding an alias
      // symbol even though the import conflicts with another declaration.
      conflicts??=program.getSemanticDiagnostics(file).filter(d=>[2300,2440,2395,2451,2484].includes(d.code));
@@ -297,7 +352,6 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
       conflicts.some(d=>d.start!==undefined&&d.start<end&&d.start+(d.length??0)>start)){
       incomplete=true;continue;
      }
-     const imported=ts.isImportSpecifier(specifier.declaration)?(specifier.declaration.propertyName??specifier.declaration.name).text:'default';
      const reexport=resolveReexport(resolvedImport.path,imported,new Set<string>(),0);
      if(!reexport||reexport.symbol!==resolvedSymbol||reexport.typeOnly&&!specifier.typeOnly){incomplete=true;continue;}
      const position=file.getLineAndCharacterOfPosition(specifier.name.getStart(file));
@@ -313,7 +367,7 @@ function projectBindings(files:Record<string,string>,target:string,anchor=target
  }catch{return undefined;}
 }
 
-/** Include direct source imports from independently configured projects.
+/** Include source imports and local re-exports from independently configured projects.
  * Each consumer is checked using its own recorded configuration. Project
  * reference output redirects and package-based resolution remain unsupported.
  */
@@ -341,7 +395,8 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
   let possible=false;
   for(const item of imports){
    if(relativeImport(item.fileName)){
-    if(stem(path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName)))===stem(target)){
+    const candidate=path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName));
+    if(stem(candidate)===stem(target)||stem(path.posix.join(candidate,'index'))===stem(target)){
      possible=true;relativeCandidates.add(config);
     }
    }else{
@@ -369,12 +424,22 @@ function bindings(files:Record<string,string>,target:string):ReturnType<typeof p
   if(project.sourceFiles.includes(target))continue;
   const resolver=historicalTsResolver(project.resolutionFiles);
   if(resolver.incomplete){if(potentiallyRelevant())primary.incomplete=true;continue;}
-  const importsTarget=possibleConsumers.some(name=>{
+  let uncertainTarget=false,importsTarget=false;
+  for(const name of possibleConsumers){
    const imports=ts.preProcessFile(files[name]!,true,false).importedFiles;
-   return imports.some(item=>(relativeImport(item.fileName)||aliasesFor(config)?.some(alias=>matchesAlias(alias,item.fileName)))&&
-    resolver.resolve(name,item.fileName).path===target);
-  });
-  if(!importsTarget){if(unknownAliasCandidates.has(config))primary.incomplete=true;continue;}
+   for(const item of imports){
+    if(!(relativeImport(item.fileName)||aliasesFor(config)?.some(alias=>matchesAlias(alias,item.fileName))))continue;
+    const resolved=resolver.resolve(name,item.fileName);
+    if(resolved.incomplete){
+     const candidate=path.posix.normalize(path.posix.join(path.posix.dirname(name),item.fileName));
+     if(relativeImport(item.fileName)?stem(candidate)===stem(target)||stem(path.posix.join(candidate,'index'))===stem(target):
+      couldAliasTarget(files,config,item.fileName,target))uncertainTarget=true;
+    }
+    if(resolved.path===target)importsTarget=true;
+   }
+  }
+  if(uncertainTarget)primary.incomplete=true;
+  if(!importsTarget){if(unknownAliasCandidates.has(config)||uncertainTarget)primary.incomplete=true;continue;}
   if(++contributing>3){primary.incomplete=true;break;}
   const external=projectBindings(files,target,anchor);
   if(!external){primary.incomplete=true;continue;}

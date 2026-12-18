@@ -26,6 +26,23 @@ describe('workspace reference worker',()=>{
   assert.deepEqual(new Map(result.entries),expected);assert.deepEqual(result.omittedPaths,['omitted.bin']);
   assert.equal(result.omissionsTruncated,false);assert.deepEqual((await fs.readdir(root)).sort(),before);
  });
+ it('streams workspace manifests without the full reader and preserves legacy anchor metadata',async()=>{
+  const expected=await reconstructWorkspaceAt(store,sessionId,3,{validateRestorePaths:true,shouldReadContent:()=>false,requireCompleteInventory:true});
+  const hash=await store.storeContent('before');
+  await store.snapshot(sessionId,2,{'z.ts':hash,'a.ts':hash},true,['legacy-omission.bin'],true);
+  const legacyFile=path.join(root,`snapshot-${sessionId}-2.json`),legacy=JSON.parse(await fs.readFile(legacyFile,'utf8')) as {files:Record<string,string>};
+  legacy.files=Object.fromEntries(Object.entries(legacy.files).reverse());await fs.writeFile(legacyFile,JSON.stringify(legacy));
+  const full=await reconstructWorkspaceAt(store,sessionId,3,{validateRestorePaths:true,shouldReadContent:()=>false,requireCompleteInventory:true});
+  store.snapshotCandidates=async function*(){yield* [];throw new Error('Unexpected full snapshot reader');};
+  const anchors:number[][]=[];
+  const projected=await reconstructWorkspaceAt(store,sessionId,3,{validateRestorePaths:true,shouldReadContent:()=>false,
+   requireCompleteInventory:true,maxFiles:10,projectSnapshotPathBytes:1024,onAnchor:anchor=>{
+    assert.deepEqual(anchor.omittedPaths,['legacy-omission.bin']);anchors.push([anchor.sequence,Number(anchor.omissionsTruncated)]);
+   }});
+  assert.deepEqual(projected,full);assert.deepEqual(anchors,[[2,1]]);assert.ok(expected.has('b.ts'));
+  await assert.rejects(()=>reconstructWorkspaceAt(store,sessionId,3,{shouldReadContent:()=>false,
+   requireCompleteInventory:true,maxFiles:10,projectSnapshotPathBytes:2}),/complete inventory/);
+ });
  it('rejects missing complete inventories and invalid requests',async()=>{
   const other=await store.startSession();await assert.rejects(reader.read(store,other.id,0),/complete inventory/);
   await assert.rejects(reader.read(store,sessionId,-1),/Invalid/);

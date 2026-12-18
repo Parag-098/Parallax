@@ -7,6 +7,7 @@ import { applyCausalHunks, assertCausalPlanInvestigation, CausalChangePlan, crea
 import { materializeCausalCandidate } from '../src/core/causalExperiment';
 import { CausalResultStore } from '../src/core/causalResults';
 import { RegressionChange, RegressionInvestigation } from '../src/core/regressionInvestigation';
+import { createCausalFixtureSession } from './causalSessionFixture';
 
 describe('causal text change units', () => {
   const before = ['first = 1', ...Array.from({length:12}, (_,i) => 'stable_' + i), 'last = 1', ''].join('\n');
@@ -70,12 +71,13 @@ describe('causal text change units', () => {
     const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-plan-report-'));
     try{
       const p=await plan(),store=new CausalResultStore(root,hashContent('workspace')),id=p.units[0]!.id;
-      await store.add(investigation,{status:'one-minimal',units:[id],cleanup:'complete',observations:[
+      const linked={...investigation,sessionId:await createCausalFixtureSession(root,hashContent('workspace'))};
+      await store.add(linked,{status:'one-minimal',units:[id],cleanup:'complete',observations:[
         {units:[],outcome:'pass'},{units:[],outcome:'pass'},
         {units:[id],outcome:'target-failure'},{units:[id],outcome:'target-failure'}]},p);
       const {reports}=await store.list();assert.equal(reports[0]!.schemaVersion,2);
       assert.deepEqual(reports[0]!.unitPlan,p);
-      await assert.rejects(store.add(investigation,{status:'inconclusive',units:[hashContent('unknown')],cleanup:'complete',observations:[]},p),/unknown change/);
+      await assert.rejects(store.add(linked,{status:'inconclusive',units:[hashContent('unknown')],cleanup:'complete',observations:[]},p),/unknown change/);
     }finally{await fs.rm(root,{recursive:true,force:true});}
   });
 });

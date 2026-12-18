@@ -1,0 +1,18 @@
+{
+  "measuredAt": "2026-12-18T18:58:33.459Z",
+  "node": "v24.16.0",
+  "platform": "win32",
+  "arch": "x64",
+  "cpu": "13th Gen Intel(R) Core(TM) i7-13620H",
+  "sessions": 5000,
+  "calls": 10,
+  "firstPageMs": 2249.58,
+  "migrationMs": 36730.77,
+  "indexedPageMs": 206.65,
+  "initialRss": 53039104,
+  "peakRss": 84213760,
+  "peakRssIncrease": 31174656,
+  "gcAvailable": true,
+  "cache": "OS cache uncontrolled; metadata files were just written",
+  "scope": "Wall time includes page queries and reading migration state; excludes fixture creation and cleanup"
+}

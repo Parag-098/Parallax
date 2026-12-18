@@ -2,7 +2,10 @@ import { createHash } from 'crypto';
 
 /** The full reader handles legacy encodings outside the streaming subset. */
 export class UnsupportedSnapshotProjection extends Error {}
-export interface SnapshotFileProjection { sequence:number; files:Map<string,string>; }
+export class UnsortedSnapshotProjection extends UnsupportedSnapshotProjection {}
+export interface SnapshotFileProjection {
+ sequence:number;files:Map<string,string>;inventoryComplete?:boolean;omittedPaths?:string[];omissionsTruncated?:boolean;
+}
 
 const HASH=/^[a-f0-9]{64}$/;
 const MAX_TOKEN=256*1024;
@@ -22,17 +25,26 @@ type State='start'|'top-key'|'top-colon'|'top-value'|'top-separator'|'file-key'|
 
 /** Validate the complete v1 fingerprint while retaining only selected file references. */
 export async function projectSnapshotFiles(chunks:AsyncIterable<Uint8Array>,sessionId:string,sequence:number,
- wanted:ReadonlySet<string>,maxFiles:number):Promise<SnapshotFileProjection>{
+ wanted:ReadonlySet<string>|undefined,maxFiles:number,legacyUnsorted=false,maxPathBytes=Number.MAX_SAFE_INTEGER):Promise<SnapshotFileProjection>{
  if(!Number.isSafeInteger(maxFiles)||maxFiles<0)throw new Error('Invalid snapshot file limit');
+ if(!Number.isSafeInteger(maxPathBytes)||maxPathBytes<0)throw new Error('Invalid snapshot path limit');
  const hashes=[createHash('sha256'),createHash('sha256'),createHash('sha256')];
  hashes[0]!.update('{');hashes[1]!.update('{"inventoryComplete":true,"files":{');
  hashes[2]!.update('{"inventoryComplete":false,"files":{');
  const files=new Map<string,string>(),fields=new Map<string,unknown>(),omissions:string[]=[];
- let state:State='start',field='',file='',previous:string|undefined,count=0,omissionChars=0,mayEnd=true;
+ // Legacy objects may be unordered or contain duplicate JSON keys. Retain
+ // their last values within a separate, explicit memory budget.
+ const legacyFiles=new Map<string,string>();let legacyChars=0;
+ let state:State='start',field='',file='',previous:string|undefined,count=0,omissionChars=0,pathBytes=0,mayEnd=true;
+ const retain=(name:string,hash:string):void=>{
+  if(wanted&&!wanted.has(name))return;
+  if(!wanted&&(pathBytes+=Buffer.byteLength(name,'utf8'))>maxPathBytes)throw new Error('Snapshot exceeds the path byte limit');
+  files.set(name,hash);
+ };
  const invalid=():never=>{throw new Error('Invalid snapshot projection');};
  const unsupported=():never=>{throw new UnsupportedSnapshotProjection('Snapshot requires the legacy reader');};
  const punct=(token:Token,value:string):boolean=>token.kind==='punctuation'&&token.value===value;
- const finishFiles=():void=>{for(const hash of hashes)hash.update('}');state='top-separator';};
+ const finishFiles=():void=>{if(!legacyUnsorted)for(const hash of hashes)hash.update('}');state='top-separator';};
  const accept=(token:Token):void=>{
   switch(state){
    case 'start':if(!punct(token,'{'))invalid();state='top-key';mayEnd=true;return;
@@ -55,15 +67,28 @@ export async function projectSnapshotFiles(chunks:AsyncIterable<Uint8Array>,sess
     if(punct(token,'}')&&mayEnd){finishFiles();return;}
     if(token.kind!=='string'||typeof token.value!=='string'||!validPath(token.value))return invalid();
     file=token.value;
-    if(previous!==undefined&&compareKeys(previous,file)>=0)unsupported();
+    if(!legacyUnsorted&&previous!==undefined&&compareKeys(previous,file)>=0)
+     throw new UnsortedSnapshotProjection('Snapshot file keys are not canonical');
     previous=file;state='file-colon';return;
    case 'file-colon':if(!punct(token,':'))invalid();state='file-value';return;
    case 'file-value':{
     if(token.kind!=='string'||typeof token.value!=='string'||!HASH.test(token.value))return invalid();
+    if(legacyUnsorted){
+     if(!legacyFiles.has(file)){
+      legacyChars+=file.length;
+      // Workspace projection already has explicit file and path-byte bounds.
+      // The single-file path keeps its smaller legacy compatibility budget.
+      if(wanted?(legacyFiles.size>=50000||legacyChars>4*1024*1024):
+       (legacyFiles.size>=maxFiles||legacyChars>maxPathBytes))unsupported();
+     }
+     legacyFiles.set(file,token.value);
+     if(legacyFiles.size>maxFiles)throw new Error('Snapshot exceeds the file limit');
+     state='file-separator';return;
+    }
     if(++count>maxFiles)throw new Error('Snapshot exceeds the file limit');
     const pair=(count>1?',':'')+JSON.stringify(file)+':'+JSON.stringify(token.value);
     for(const hash of hashes)hash.update(pair);
-    if(wanted.has(file))files.set(file,token.value);
+    retain(file,token.value);
     state='file-separator';return;
    }
    case 'file-separator':
@@ -118,6 +143,18 @@ export async function projectSnapshotFiles(chunks:AsyncIterable<Uint8Array>,sess
   !fields.has('files')||fields.has('inventoryComplete')&&typeof fields.get('inventoryComplete')!=='boolean'||
   fields.has('omissionsTruncated')&&typeof fields.get('omissionsTruncated')!=='boolean'||
   typeof fields.get('fingerprint')!=='string'||!HASH.test(String(fields.get('fingerprint'))))return invalid();
+ if(legacyUnsorted){
+  // Match Object.keys ordering before the stable locale sort used by v1.
+  const keys=Object.keys(Object.fromEntries(legacyFiles)).sort((a,b)=>a.localeCompare(b))
+   .sort((a,b)=>indexKey(a)&&indexKey(b)?Number(a)-Number(b):indexKey(a)?-1:indexKey(b)?1:0);
+  for(const key of keys){
+   const value=legacyFiles.get(key)!;
+   const pair=(count++?',':'')+JSON.stringify(key)+':'+JSON.stringify(value);
+   for(const hash of hashes)hash.update(pair);
+   retain(key,value);
+  }
+  for(const hash of hashes)hash.update('}');
+ }
  const complete=fields.get('inventoryComplete')===true,truncated=fields.get('omissionsTruncated')===true;
  const sortedOmissions=[...new Set(omissions)].sort(),wrapped=complete||sortedOmissions.length>0||truncated;
  const hash=hashes[wrapped?(complete?1:2):0]!;
@@ -125,5 +162,5 @@ export async function projectSnapshotFiles(chunks:AsyncIterable<Uint8Array>,sess
  if(truncated)hash.update(',"omissionsTruncated":true');
  if(wrapped)hash.update('}');
  if(hash.digest('hex')!==fields.get('fingerprint'))throw new Error('Snapshot fingerprint mismatch');
- return{sequence,files};
+ return{sequence,files,inventoryComplete:complete,omittedPaths:omissions,omissionsTruncated:truncated};
 }

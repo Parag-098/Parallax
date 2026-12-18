@@ -48,6 +48,30 @@ describe('Streaming snapshot projection',()=>{
    await assert.rejects(()=>projectSnapshotFiles(chunks(Buffer.from(json),11),'session',3,new Set(),20),UnsupportedSnapshotProjection);
   }
  });
+ it('streams bounded unordered legacy files using the v1 key and duplicate semantics',async()=>{
+  const files=Object.fromEntries([['z.ts',hash],['10',hash],['2',hash],['é.ts',hash],['__proto__',hash],['e\u0301.ts',hash]]);
+  const value={schemaVersion:1,sessionId:'session',sequence:3,timestamp:1,files,
+   inventoryComplete:true,fingerprint:snapshotHash(files,true)};
+  // JSON.parse keeps the last value for a repeated key.
+  const json=JSON.stringify(value).replace('"z.ts":','"z.ts":"'+'0'.repeat(64)+'","z.ts":');
+  for(const size of [1,19,65536]){
+   const result=await projectSnapshotFiles(chunks(Buffer.from(json),size),'session',3,new Set(['z.ts','2','__proto__']),20,true);
+   assert.deepStrictEqual([...result.files].sort(),[['z.ts',hash],['2',hash],['__proto__',hash]].sort());
+  }
+  await assert.rejects(()=>projectSnapshotFiles(chunks(Buffer.from(json.replace(value.fingerprint,'0'.repeat(64))),13),
+   'session',3,new Set(),20,true),/fingerprint/);
+ });
+ it('projects all workspace references under explicit file and path budgets',async()=>{
+  const value=fixture(true,['omitted.ts'],true),bytes=Buffer.from(JSON.stringify(value));
+  const projected=await projectSnapshotFiles(chunks(bytes,31),'session',3,undefined,20,true,1024);
+  assert.deepEqual([...projected.files].sort(),Object.entries(value.files as Record<string,string>).sort());
+  assert.equal(projected.inventoryComplete,true);assert.deepEqual(projected.omittedPaths,['omitted.ts']);
+  assert.equal(projected.omissionsTruncated,true);
+  for(const legacy of [false,true]){
+   const input=legacy?Buffer.from(JSON.stringify({...value,files:Object.fromEntries(Object.entries(value.files as Record<string,string>).reverse())})):bytes;
+   await assert.rejects(()=>projectSnapshotFiles(chunks(input,64),'session',3,undefined,20,legacy,2));
+  }
+ });
  it('delegates oversized omission metadata before retaining it',async()=>{
   const value=fixture(false,['x'.repeat(65*1024)]);
   await assert.rejects(()=>projectSnapshotFiles(chunks(Buffer.from(JSON.stringify(value)),4096),'session',3,new Set(),20),UnsupportedSnapshotProjection);
@@ -75,6 +99,32 @@ describe('Streaming snapshot projection',()=>{
    assert.strictEqual(calls,1,'event scan errors must not retry older valid snapshots');
   }finally{await fs.rm(root,{recursive:true,force:true});}
  });
+ it('bounds legacy fallback on the checked handle and skips oversized unsupported candidates',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-projection-legacy-bound-'));
+  try{
+   const store=new HistoryStore(root,'w'),session=await store.startSession(),stored=await store.storeContent('fixture');
+   await store.snapshot(session.id,1,{'a.ts':stored},true);
+   await store.snapshot(session.id,2,{'a.ts':stored},true);
+   const file=path.join(root,`snapshot-${session.id}-2.json`),value=JSON.parse(await fs.readFile(file,'utf8')) as object;
+   // An unknown legacy field requires the full JSON parser.
+   await fs.writeFile(file,JSON.stringify({legacyField:'small',...value}));
+   assert.ok(await store.getSnapshotAt(session.id,2,1024*1024,10),'full-reader compatibility');
+   const reader=store as unknown as {readSnapshotJson:()=>Promise<never>};
+   let unsafeReads=0;reader.readSnapshotJson=async()=>{unsafeReads++;throw new Error('Path-based fallback');};
+   const selected:number[]=[];
+   for await(const candidate of store.projectedSnapshotCandidates(session.id,2,'a.ts',async sequence=>{
+    selected.push(sequence);return new Set(['a.ts']);
+   })){assert.strictEqual(candidate.files.get('a.ts'),stored);}
+   assert.deepStrictEqual(selected,[2,1]);
+   await fs.writeFile(file,JSON.stringify({legacyField:'x'.repeat(8*1024*1024),...value}));
+   selected.length=0;
+   for await(const candidate of store.projectedSnapshotCandidates(session.id,2,'a.ts',async sequence=>{
+    selected.push(sequence);return new Set(['a.ts']);
+   })){assert.strictEqual(candidate.sequence,1);}
+   assert.deepStrictEqual(selected,[1]);
+   assert.strictEqual(unsafeReads,0);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
  it('replays rename chains and reads legacy unsorted snapshots',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-projection-'));
   try{
@@ -90,6 +140,8 @@ describe('Streaming snapshot projection',()=>{
    const file=path.join(root,`snapshot-${session.id}-1.json`),snapshot=JSON.parse(await fs.readFile(file,'utf8')) as {files:Record<string,string>};
    snapshot.files=Object.fromEntries(Object.entries(snapshot.files).reverse());
    await fs.writeFile(file,JSON.stringify(snapshot));
+   const reader=store as unknown as {readSnapshotJson:()=>Promise<never>};
+   reader.readSnapshotJson=async()=>{throw new Error('Unexpected full snapshot read');};
    assert.strictEqual(await reconstructAt(store,session.id,4,'c.ts'),'a');
    assert.strictEqual(await reconstructAt(store,session.id,1,'b.ts'),'b');
   }finally{await fs.rm(root,{recursive:true,force:true});}

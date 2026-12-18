@@ -1,5 +1,11 @@
 # Parallax Feature Specifications
 
+Related specifications include [workspace inventory](workspace-inventory.md),
+[historical privacy audit](historical-privacy-audit.md),
+[dependency policy review](dependency-policy-review.md),
+[migration change review](migration-change-review.md), and
+[activity-linked memory](memory-activity-evidence.md).
+
 This directory defines feature behavior, scope, and acceptance criteria. A specification is not evidence that a feature is implemented.
 
 ## Status definitions

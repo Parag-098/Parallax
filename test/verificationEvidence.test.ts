@@ -7,6 +7,7 @@ import { hashContent } from '../src/core/content';
 import { attachVerificationMutations, parseJestVerificationReport, runVerificationWithEvidence, sameVerificationFileIdentity, validateVerificationEvidence, VerificationMutationObserver, verificationEnvironmentFingerprint } from '../src/core/verificationEvidence';
 import { parseVerificationProfiles, verificationProfileFingerprint } from '../src/core/verificationExecution';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
+import { MAX_VERIFICATION_MUTATION_PATHS, verificationMutationManifestPath, verificationMutationPathId } from '../src/core/verificationMutationPath';
 
 const token={isCancellationRequested:false,onCancellationRequested:()=>({dispose:()=>undefined})};
 
@@ -81,6 +82,49 @@ describe('Opt-in verification evidence',()=>{
   const limited=new VerificationMutationObserver();limited.start();for(let index=0;index<100_001;index++)limited.observeFileEvent();
   assert.equal(limited.stop().coverage,'incomplete');assert.equal(limited.stop().fileEvents,100_000);
   assert.throws(()=>attachVerificationMutations({schemaVersion:1,runId:randomUUID(),workspaceId},runId,workspaceId,mutation),/identity mismatch/);
+ });
+
+ it('collects opt-in bounded path IDs using manifest namespaces and Windows case rules',()=>{
+  const rootA='file:///C:/Workspace/A',rootB='file:///C:/Workspace/B';
+  const a=verificationMutationManifestPath('src/File.ts',rootA,2);
+  const b=verificationMutationManifestPath('src/File.ts',rootB,2);
+  assert.equal(a,`@${hashContent(rootA).slice(0,12)}/src/File.ts`);assert.notEqual(a,b);
+  assert.equal(verificationMutationManifestPath('src/File.ts',rootA,1),'src/File.ts');
+  assert.equal(verificationMutationPathId(a,'win32'),verificationMutationPathId(a.toLowerCase(),'win32'));
+  assert.notEqual(verificationMutationPathId(a,'posix'),verificationMutationPathId(a.toLowerCase(),'posix'));
+  assert.throws(()=>verificationMutationPathId('src/ghp_'+'A'.repeat(36),'posix'));
+  const observer=new VerificationMutationObserver('win32');observer.start();
+  observer.observeFileEvent(a);observer.observeDocumentChange(a.toLowerCase());observer.observeFileEvent(b);
+  const mutations=observer.stop(),paths=mutations.paths!;
+  assert.equal(paths.coverage,'observed-only');assert.equal(paths.entries.length,2);
+  assert.deepEqual(paths.entries.find(row=>row.id===verificationMutationPathId(a,'win32')),
+   {id:verificationMutationPathId(a,'win32'),fileEvents:1,documentChanges:1});
+  assert.ok(!JSON.stringify(mutations).includes('src/File.ts')&&!JSON.stringify(mutations).includes('Workspace'));
+  validateVerificationEvidence({schemaVersion:1,runId:randomUUID(),workspaceId:hashContent('workspace'),mutations});
+ });
+
+ it('marks truncated or unrepresentable path observations incomplete and rejects inconsistent evidence',()=>{
+  const observer=new VerificationMutationObserver('posix');observer.start();
+  for(let i=0;i<=MAX_VERIFICATION_MUTATION_PATHS;i++)observer.observeFileEvent(`src/${i}.ts`);
+  observer.observeDocumentChange('../outside');observer.observeDocumentChange();
+  const mutations=observer.stop();assert.equal(mutations.coverage,'observed-only');
+  assert.equal(mutations.paths?.coverage,'incomplete');assert.equal(mutations.paths?.entries.length,MAX_VERIFICATION_MUTATION_PATHS);
+  const evidence={schemaVersion:1,runId:randomUUID(),workspaceId:hashContent('workspace'),mutations};
+  validateVerificationEvidence(evidence);
+  assert.throws(()=>validateVerificationEvidence({...evidence,mutations:{...mutations,paths:{...mutations.paths,coverage:'observed-only'}}}));
+  const first=mutations.paths!.entries[0]!;
+  assert.throws(()=>validateVerificationEvidence({...evidence,mutations:{...mutations,paths:{...mutations.paths,entries:[first,first]}}}));
+  assert.throws(()=>validateVerificationEvidence({...evidence,mutations:{...mutations,paths:{...mutations.paths,entries:[{...first,fileEvents:100_000}]}}}));
+  const base={id:'test',label:'Test',program:process.execPath,args:[],cwd:'.',timeoutMs:5000};
+  assert.throws(()=>parseVerificationProfiles([{...base,evidence:{mutationPaths:true}}]),/evidence/);
+  assert.equal(parseVerificationProfiles([{...base,evidence:{mutations:true,mutationPaths:true}}])[0]?.evidence?.mutationPaths,true);
+ });
+
+ it('drops path IDs when workspace or exclusion context changes during a run',()=>{
+  const observer=new VerificationMutationObserver('posix');observer.start();
+  observer.observeFileEvent('src/previous.ts');observer.markIncomplete();observer.observeDocumentChange('src/now-excluded.ts');
+  const mutations=observer.stop();assert.equal(mutations.coverage,'incomplete');assert.equal(mutations.paths?.coverage,'incomplete');
+  assert.deepEqual(mutations.paths?.entries,[]);assert.equal(mutations.fileEvents,1);assert.equal(mutations.documentChanges,1);
  });
 
  it('rejects non-string evidence fields even when they coerce to valid labels',()=>{

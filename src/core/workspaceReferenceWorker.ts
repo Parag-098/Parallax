@@ -17,6 +17,7 @@ async function read():Promise<void>{
   const references=await reconstructWorkspaceAt(store,request.sessionId,request.sequence,{validateRestorePaths:true,
    shouldReadContent:()=>false,maxFiles:request.bounds.maxFiles??WORKSPACE_REFERENCE_MAX_FILES,
    maxSnapshotBytes:request.bounds.maxSnapshotBytes,maxEvents:request.bounds.maxEvents??100_000,requireCompleteInventory:true,
+   projectSnapshotPathBytes:WORKSPACE_REFERENCE_MAX_PATH_BYTES,
    onAnchor:snapshot=>{
     const omitted=snapshot.omittedPaths??[];
     omittedPaths=omitted.filter(file=>{try{if(file.length>4096)return false;assertSafeRestorePath(file);return true;}catch{return false;}});

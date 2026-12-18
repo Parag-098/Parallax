@@ -1,5 +1,41 @@
 # Feature: Verification Recorder
 
+## Real historical-copy window acceptance
+
+The separate `scripts/lkw-window-acceptance.cjs` harness opens a real second
+VS Code window using an isolated user-data directory, extensions directory,
+temporary workspace and temporary directory. It loads the built source
+extension with a test-only driver. No VSIX is packaged. The driver runs a
+safe Node verification profile in the origin workspace, opens the verified
+historical copy through the production locator, and checks the target marker,
+file content and recording refusal. It edits only the disposable copy. The
+harness checks that history and verification records remain unchanged, closes
+the target window, runs the production cleanup command from the origin and
+checks that the tracked copy was removed. The test uses a loopback debugging
+port to verify the two-window and one-window transitions.
+
+This passed on Windows with VS Code 1.150.0. Build the extension and set
+`PARALLAX_VSCODE_EXECUTABLE` to the absolute path of the VS Code executable
+before running the harness. For example, in PowerShell
+
+```powershell
+npm run build:extension
+$env:PARALLAX_VSCODE_EXECUTABLE = 'C:\Program Files\Microsoft VS Code\Code.exe'
+node scripts/lkw-window-acceptance.cjs
+```
+
+The harness requires a graphical VS Code environment and Node.js. It uses
+test-only UI responses for confirmation and does not validate manual dialog
+interaction or other operating systems.
+
+## Multi-root working-state comparison and recovery
+
+The locator compares complete linked passing endpoints across up to 64 local workspace roots. Root namespaces use the same URI hashes as recording and inventory. A link must match the current root count, session, workspace and recorded fingerprint. Missing links, unknown namespaces, collisions, incomplete history and changed exclusions suppress path details or recovery. The isolated copy command remains limited to one root.
+
+Recovery uses the existing grouped preview, confirmation, pre-state capture and journal. Before reading historical content, it checks the original bounded event prefix and baseline, verifies the endpoint fingerprint, and rejects visible files whose rename lineage crossed an excluded path. The lineage check requires at most 5,000 events and files. The recovery preview also bounds subsequent events to 5,000. Unrecorded and excluded files remain untouched. Multi-root recovery requires trusted local roots and active recording. Paths are resolved to their current root by the recorded namespace and revalidated before writes.
+
+The focused locator tests cover root identity, mismatched links and namespace boundaries, and excluded rename origins. Interactive multi-root Extension Host recovery and platform-specific filesystem behavior remain unverified.
+
 - **Status:** Partial.
 - **Related architecture:** [Verification records and Causal Rewind](../../ARCHITECTURE.md#12-verification-records-and-causal-rewind)
 
@@ -109,7 +145,11 @@ Set `"evidence": {"junitReport": true}` and include exactly one `{parallaxReport
 
 JUnit evidence adds a new basis value to the evidence sidecar. Older Parallax versions may reject that sidecar until upgraded. The underlying verification history remains readable. Preserve a copy before opening the same storage with an older version.
 
-The optional `"mutations": true` setting counts delivered VS Code file and document change callbacks during the verification window. Counts may include duplicate notifications and do not establish which process changed a file. Watchers can miss or coalesce changes, including changes reverted between endpoint scans. Zero callbacks never proves that the workspace stayed unchanged. Subscription failures and the 100,000-callback cap mark coverage incomplete. No paths or document contents are stored in this evidence.
+The optional `"mutations": true` setting counts delivered VS Code file and document change callbacks during the verification window. Counts may include duplicate notifications and do not establish which process changed a file. Watchers can miss or coalesce changes, including changes reverted between endpoint scans. Zero callbacks never proves that the workspace stayed unchanged. Subscription failures and the 100,000-callback cap mark coverage incomplete. No raw paths or document contents are stored in this evidence.
+
+For per-path counts, also set `"mutationPaths": true` in the same evidence object. This requires `mutations: true`. The sidecar stores at most 500 SHA-256 path IDs with separate file-notification and document-change counts. IDs hash the versioned, validated manifest-relative path, including the URI-derived root namespace for multiple roots. Windows IDs use the filesystem path comparison rules for case folding; distinct paths in a case-sensitive Windows directory can therefore share an ID. POSIX IDs preserve case. Path IDs can be guessed from known paths and should be treated as sensitive local metadata. They are not cryptographic proof of a particular writer or of file contents. Notifications for deleted files, directories, or files outside the eligible text manifest may lack a corresponding current manifest entry.
+
+The path coverage becomes incomplete when the path limit is reached or a delivered path cannot be represented. A workspace or exclusion change discards collected IDs and stops further path collection for that run. The total callback counts remain available. Existing count-only records remain readable. Older Parallax versions may reject the additive path field until upgraded.
 
 Environment evidence fingerprints the extension host's OS platform, architecture, OS release, and Node version at the two endpoints. It does not identify the tested program's runtime or capture environment variables. Matching fingerprints do not establish identical dependencies or execution environments.
 
@@ -169,6 +209,14 @@ This slice is additive: an extension upgrade does not rewrite old history. Users
 ## Historical copy tracking
 
 The Last Known Working State preview tracks its temporary copy in the extension's local global storage using a revisioned file. The first access imports any older global-state value. Windows compare the revision before publishing or clearing tracking, so a stale operation cannot clear a newer record. The previous global-state value is retained for older extension versions. Avoid using an older version to manage copies created by this version.
+
+### Multi-root preview materialization
+
+The bounded multi-root materializer verifies the workspace identity, passing run, endpoint links, original history lineage and current exclusions before reading historical content. It limits the manifest to 5,000 files, each file to 10 MiB and the total to 64 MiB. It rejects unsafe paths, filesystem aliases, missing or corrupt content and credential-like text when secret detection is enabled.
+
+It creates separate root folders and a relative VS Code workspace file under a marked temporary directory. The returned copy is editable and has no security sandbox. The caller must obtain confirmation before materializing, track the marker before opening, suppress Parallax recording in the preview and use guarded cleanup. Original workspace paths are never written. Cancellation is checked between operations, and failed cleanup reports the generated directory for recovery.
+
+The real-window test runs with an isolated VS Code profile. Build the extension, set `PARALLAX_VSCODE_EXECUTABLE` to the absolute VS Code executable path, and run `node scripts/lkw-multiroot-window-acceptance.cjs`. Set `PARALLAX_LKW_BUILD_DIR` to use an alternate compiled output directory. The test opens the generated multi-root workspace, verifies recording is blocked, edits only the copy, closes it, and checks cleanup and unchanged source files and history. Workspace trust is disabled in the disposable profile.
 
 Tracking writes take a short exclusive directory lock. If a host crashes during a write, close all Parallax windows before inspecting the extension global storage. Remove an abandoned `lkw-preview-v1.lock` directory only after confirming no host is using it. Preserve `lkw-preview-v1.json` so the cleanup command can validate the tracked copy.
 

@@ -1,5 +1,6 @@
 import { reclaimDeadWriterLock } from './reclaimWriterLock';
 import { publishDurableSidecar } from './durableSidecar';
+import { assertHistoryActivityWritable } from './historyLinkedActivityWriter';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
@@ -78,7 +79,13 @@ export class TerminalActivityStore {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
 
-  constructor(private readonly root: string, readonly workspaceId: string, limits: TerminalActivityStoreLimits = {}) {
+  static forHistory(historyRoot:string,workspaceId:string,limits:TerminalActivityStoreLimits={}):TerminalActivityStore {
+    if(!path.isAbsolute(historyRoot))throw new Error('Invalid terminal history location');
+    const root=path.resolve(historyRoot);return new TerminalActivityStore(path.join(root,'black-box'),workspaceId,limits,root);
+  }
+
+  constructor(private readonly root: string, readonly workspaceId: string, limits: TerminalActivityStoreLimits = {},
+    private readonly historyRoot?:string) {
     if (!HASH.test(workspaceId)) throw new Error('Invalid terminal activity workspace identity');
     this.file = path.join(root, 'terminal-events-v1.jsonl');
     this.lockFile = `${this.file}.lock`;
@@ -190,8 +197,12 @@ export class TerminalActivityStore {
     const serialized = JSON.stringify(entry);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_ENTRY_BYTES) throw new Error('Terminal activity record exceeds its size limit');
     await this.serialize(() => this.withFileLock(async () => {
+      await assertHistoryActivityWritable(this.historyRoot,this.workspaceId);
       const raw = await this.readRaw();
       const entries = this.parseEntries(raw);
+      const start=entry.kind==='started'?entry:entries.find((row):row is TerminalActivityStarted=>row.kind==='started'&&row.runId===entry.runId);
+      const authorized=async()=>{await assertHistoryActivityWritable(this.historyRoot,this.workspaceId,start?.sessionId);return true;};
+      await authorized();
       entries.push(entry);
       summarizeTerminalActivity(entries);
       const contentFor = (rows: readonly TerminalActivityEntry[]): string => rows.length ? `${rows.map(row => JSON.stringify(row)).join('\n')}\n` : '';
@@ -203,7 +214,7 @@ export class TerminalActivityStore {
       if (!entries.some(row => row.runId === entry.runId)) throw new Error('Terminal activity limits cannot retain this run');
       summarizeTerminalActivity(entries);
       const content = contentFor(entries);
-      await publishDurableSidecar(this.file, content);
+      await publishDurableSidecar(this.file, content, this.historyRoot?authorized:undefined);
     }));
   }
 

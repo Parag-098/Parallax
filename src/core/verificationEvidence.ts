@@ -7,6 +7,7 @@ import { containsLikelySecret } from './secretDetection';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 import { ProcessVerificationResult, runVerificationProcess, VerificationCancellationToken, VerificationProfile } from './verificationExecution';
 import { parseJunitVerificationReport } from './junitEvidence';
+import { MAX_VERIFICATION_MUTATION_PATHS, verificationMutationPathId, VerificationPathCase } from './verificationMutationPath';
 
 export interface VerificationEvidence {
  schemaVersion:1; runId:string; workspaceId:string;
@@ -17,6 +18,8 @@ export interface VerificationEvidence {
 
 export interface VerificationMutationEvidence {
  basis:'vscode-file-events';coverage:'observed-only'|'incomplete';fileEvents:number;documentChanges:number;
+ paths?:{basis:'sha256-manifest-path-v1';pathCase:VerificationPathCase;coverage:'observed-only'|'incomplete';
+  entries:{id:string;fileEvents:number;documentChanges:number}[]};
 }
 
 /** File identifiers must remain integers even on filesystems with 64-bit IDs. */
@@ -31,19 +34,39 @@ export class VerificationMutationObserver {
  private incomplete=false;
  private fileEvents=0;
  private documentChanges=0;
+ private pathIncomplete=false;
+ private pathsInvalidated=false;
+ private readonly paths=new Map<string,{id:string;fileEvents:number;documentChanges:number}>();
+ constructor(private readonly pathCase?:VerificationPathCase){}
  start():void{if(this.started){this.incomplete=true;return;}this.started=true;this.active=true;}
- observeFileEvent():void{this.observe('file');}
- observeDocumentChange():void{this.observe('document');}
- markIncomplete():void{this.incomplete=true;}
- private observe(kind:'file'|'document'):void{
+ observeFileEvent(manifestPath?:string):void{this.observe('file',manifestPath);}
+ observeDocumentChange(manifestPath?:string):void{this.observe('document',manifestPath);}
+ markIncomplete():void{
+  this.incomplete=true;this.pathsInvalidated=true;this.paths.clear();
+ }
+ private observe(kind:'file'|'document',manifestPath?:string):void{
   if(!this.active)return;
   if(this.fileEvents+this.documentChanges>=100_000){this.incomplete=true;return;}
   if(kind==='file')this.fileEvents++;else this.documentChanges++;
+  if(this.pathCase&&!this.pathsInvalidated){
+   try{
+    if(manifestPath===undefined)throw new Error('Missing path');
+    const id=verificationMutationPathId(manifestPath,this.pathCase);
+    let row=this.paths.get(id);
+    if(!row){if(this.paths.size>=MAX_VERIFICATION_MUTATION_PATHS){this.pathIncomplete=true;return;}
+     row={id,fileEvents:0,documentChanges:0};this.paths.set(id,row);}
+    if(kind==='file')row.fileEvents++;else row.documentChanges++;
+   }catch{this.pathIncomplete=true;}
+  }
  }
  stop():VerificationMutationEvidence{
   if(!this.active)this.incomplete=true;
   this.active=false;
-  return{basis:'vscode-file-events',coverage:this.started&&!this.incomplete?'observed-only':'incomplete',fileEvents:this.fileEvents,documentChanges:this.documentChanges};
+  const coverage=this.started&&!this.incomplete?'observed-only':'incomplete';
+  return{basis:'vscode-file-events',coverage,fileEvents:this.fileEvents,documentChanges:this.documentChanges,
+   ...(this.pathCase?{paths:{basis:'sha256-manifest-path-v1' as const,pathCase:this.pathCase,
+    coverage:coverage==='incomplete'||this.pathIncomplete?'incomplete' as const:'observed-only' as const,
+    entries:[...this.paths.values()].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).map(row=>({...row}))}}:{})};
  }
 }
 
@@ -63,7 +86,19 @@ export function validateVerificationEvidence(value:unknown):asserts value is Ver
  if(value.tests!==undefined){const tests=value.tests;if(!object(tests)||!keys(tests,['basis','complete','cases'])||typeof tests.basis!=='string'||!['configured-jest-json','configured-junit-xml'].includes(tests.basis)||typeof tests.complete!=='boolean'||!Array.isArray(tests.cases)||tests.cases.length>5000)throw new Error('Invalid test evidence');
   const seen=new Set<string>();for(const item of tests.cases){if(!object(item)||!keys(item,['id','status'])||!hash(item.id)||typeof item.id!=='string'||seen.has(item.id)||typeof item.status!=='string'||!['passed','failed','pending','todo','unknown'].includes(item.status))throw new Error('Invalid test evidence case');seen.add(item.id);}
  }
- if(value.mutations!==undefined){const m=value.mutations;if(!object(m)||!keys(m,['basis','coverage','fileEvents','documentChanges'])||m.basis!=='vscode-file-events'||typeof m.coverage!=='string'||!['observed-only','incomplete'].includes(m.coverage)||typeof m.fileEvents!=='number'||typeof m.documentChanges!=='number'||!Number.isSafeInteger(m.fileEvents)||!Number.isSafeInteger(m.documentChanges)||m.fileEvents<0||m.documentChanges<0||m.fileEvents+m.documentChanges>100_000)throw new Error('Invalid mutation evidence');}
+ if(value.mutations!==undefined){const m=value.mutations;if(!object(m)||!keys(m,['basis','coverage','fileEvents','documentChanges','paths'])||m.basis!=='vscode-file-events'||typeof m.coverage!=='string'||!['observed-only','incomplete'].includes(m.coverage)||typeof m.fileEvents!=='number'||typeof m.documentChanges!=='number'||!Number.isSafeInteger(m.fileEvents)||!Number.isSafeInteger(m.documentChanges)||m.fileEvents<0||m.documentChanges<0||m.fileEvents+m.documentChanges>100_000)throw new Error('Invalid mutation evidence');
+  if(m.paths!==undefined){const p=m.paths;if(!object(p)||!keys(p,['basis','pathCase','coverage','entries'])||p.basis!=='sha256-manifest-path-v1'||
+   (p.pathCase!=='win32'&&p.pathCase!=='posix')||(p.coverage!=='observed-only'&&p.coverage!=='incomplete')||
+   m.coverage==='incomplete'&&p.coverage!=='incomplete'||!Array.isArray(p.entries)||p.entries.length>MAX_VERIFICATION_MUTATION_PATHS)throw new Error('Invalid mutation path evidence');
+   let files=0,docs=0,previous='';
+   for(const row of p.entries){if(!object(row)||!keys(row,['id','fileEvents','documentChanges'])||!hash(row.id)||typeof row.id!=='string'||row.id<=previous||
+    typeof row.fileEvents!=='number'||typeof row.documentChanges!=='number'||!Number.isSafeInteger(row.fileEvents)||!Number.isSafeInteger(row.documentChanges)||
+    row.fileEvents<0||row.documentChanges<0||row.fileEvents+row.documentChanges<1)throw new Error('Invalid mutation path entry');
+    previous=row.id;files+=row.fileEvents;docs+=row.documentChanges;
+   }
+   if(files>m.fileEvents||docs>m.documentChanges||p.coverage==='observed-only'&&(files!==m.fileEvents||docs!==m.documentChanges))throw new Error('Inconsistent mutation path counts');
+  }
+ }
 }
 
 /** Describes the extension host only. No environment variable values are read. */

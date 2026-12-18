@@ -6,7 +6,7 @@ import * as os from 'os';
 import { Checkpoint, HistoryEvent, Session, Snapshot } from './model';
 import { hashContent } from './content';
 import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
-import { projectSnapshotFiles, SnapshotFileProjection, UnsupportedSnapshotProjection } from './snapshotFileProjection';
+import { projectSnapshotFiles, SnapshotFileProjection, UnsupportedSnapshotProjection, UnsortedSnapshotProjection } from './snapshotFileProjection';
 
 /** Zero disables the quota. Invalid values fail closed instead of disabling it. */
 export function contentQuotaBytes(value:unknown):number{
@@ -20,10 +20,14 @@ export interface HistoryCatalogPage<T> { items:T[]; hasMore:boolean; complete:bo
 interface CatalogRow { timestamp:number; id:string; }
 interface CatalogBucket { cursor?:string; complete:boolean; overflow:boolean; rows:CatalogRow[]; sourceStamp?:string; }
 interface CatalogState { schemaVersion:1; fingerprint:string; sessions:CatalogBucket; checkpoints:CatalogBucket; }
+interface CatalogRequest { subscribers:Set<()=>boolean>; result:Promise<unknown>; }
 
 const eventKinds=new Set(['create','modify','delete','rename','save','checkpoint','session-start','session-end','workspace-baseline','git-commit','git-checkout','git-head','snapshot']);
 const maxSnapshotBytes=256*1024*1024;
 const maxSnapshotReadBytes=256*1024*1024;
+// Non-streamable legacy JSON may use the full parser only within this smaller
+// bound and through the same identity-checked handle as the streaming reader.
+const maxLegacyProjectionBytes=8*1024*1024;
 const maxValidatedContentCache=10_000;
 // Publication only. Existing history remains readable under its existing limits.
 // The recorder accepts text files up to 10 MiB; this generous ceiling bounds
@@ -33,6 +37,10 @@ function* snapshotContentHashes(files:Record<string,string>):Generator<string>{
  for(const name in files)if(Object.prototype.hasOwnProperty.call(files,name))yield files[name]!;
 }
 const maxSnapshotCandidates=128;
+// A migration call advances a bounded batch. Legacy discovery already scans the
+// directory, so larger batches avoid repeating that scan for every 32 records.
+const catalogMigrationBatchSize=512;
+const catalogMigrationReadConcurrency=16;
 function validRelativePath(value:unknown):value is string{return typeof value==='string'&&value.length>0&&!value.includes('\\')&&!value.startsWith('/')&&!value.split('/').some(part=>part==='..'||part==='');}
 function parseEvent(line:string):HistoryEvent{const value=JSON.parse(line) as Partial<HistoryEvent>;if(value.schemaVersion!==1||typeof value.id!=='string'||typeof value.workspaceId!=='string'||typeof value.sessionId!=='string'||!Number.isSafeInteger(value.sequence)||!Number.isFinite(value.timestamp)||typeof value.kind!=='string'||!eventKinds.has(value.kind))throw new Error('Invalid persisted event record');if(value.path!==undefined&&!validRelativePath(value.path)||value.oldPath!==undefined&&!validRelativePath(value.oldPath))throw new Error('Invalid persisted event path');if(value.contentHash!==undefined&&!/^[a-f0-9]{64}$/.test(value.contentHash)||value.previousHash!==undefined&&!/^[a-f0-9]{64}$/.test(value.previousHash))throw new Error('Invalid persisted content reference');return value as HistoryEvent;}
 
@@ -64,6 +72,10 @@ export async function assertHistoryImportComplete(root:string,allowPendingMerge=
  }
 }
 export class HistoryStore {
+ private readonly catalogRequests=new Map<string,CatalogRequest>();
+ private catalogMigrationTail:Promise<void>=Promise.resolve();
+ private activeCatalogReads=0;
+ private readonly catalogReadWaiters:Array<()=>void>=[];
  private queue: Promise<unknown> = Promise.resolve();
  private contentBytes?:number;
  private validatingImport=false;
@@ -157,16 +169,23 @@ export class HistoryStore {
  /** Only the selected references are retained for canonical snapshots. */
  async *projectedSnapshotCandidates(sessionId:string,throughSequence:number,requestedPath:string,select:(sequence:number)=>Promise<ReadonlySet<string>>,
   maxTotalBytes=maxSnapshotReadBytes,maxCandidates=maxSnapshotCandidates,maxFiles=Number.MAX_SAFE_INTEGER):AsyncGenerator<SnapshotFileProjection>{
+  yield* this.snapshotFileProjections(sessionId,throughSequence,requestedPath,select,maxTotalBytes,maxCandidates,maxFiles);
+ }
+ /** Project a complete manifest without materializing its JSON text or object. */
+ async *workspaceSnapshotCandidates(sessionId:string,throughSequence:number,maxTotalBytes:number|undefined,maxFiles:number,maxPathBytes:number):AsyncGenerator<SnapshotFileProjection>{
+  yield* this.snapshotFileProjections(sessionId,throughSequence,undefined,async()=>undefined,maxTotalBytes,maxSnapshotCandidates,maxFiles,maxPathBytes);
+ }
+ private async *snapshotFileProjections(sessionId:string,throughSequence:number,requestedPath:string|undefined,select:(sequence:number)=>Promise<ReadonlySet<string>|undefined>,
+  maxTotalBytes=maxSnapshotReadBytes,maxCandidates=maxSnapshotCandidates,maxFiles=Number.MAX_SAFE_INTEGER,maxPathBytes=Number.MAX_SAFE_INTEGER):AsyncGenerator<SnapshotFileProjection>{
   const candidates=await this.snapshotCandidateNames(sessionId,throughSequence,maxTotalBytes,maxCandidates,maxFiles);let bytesRead=0;
   for(const candidate of candidates){
    const remaining=maxTotalBytes-bytesRead;if(remaining<=0)break;
    let selecting=false;
-   const selectValidated=async():Promise<ReadonlySet<string>>=>{
+   const selectValidated=async():Promise<ReadonlySet<string>|undefined>=>{
     selecting=true;const wanted=await select(candidate.sequence);selecting=false;return wanted;
    };
    try{
     const file=path.join(this.root,candidate.name);
-    try{
      const before=await fs.lstat(file,{bigint:true});
      if(!before.isFile()||before.isSymbolicLink()||before.size>BigInt(remaining))throw new Error('Snapshot is not a bounded regular file');
      assertStableStorageIdentity(before);
@@ -182,27 +201,49 @@ export class HistoryStore {
        while(offset<size){const buffer=Buffer.allocUnsafe(Math.min(64*1024,size-offset)),read=await handle.read(buffer,0,buffer.length,offset);
         if(!read.bytesRead)throw new Error('Snapshot changed during read');offset+=read.bytesRead;yield buffer.subarray(0,read.bytesRead);}
       };
-      projected=await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,new Set([requestedPath]),maxFiles);
+      let legacyUnsorted=false,legacySnapshot:Snapshot|undefined;
+      const project=async(wanted:ReadonlySet<string>|undefined):Promise<SnapshotFileProjection>=>{
+       if(!legacySnapshot){
+        try{
+         if(legacyUnsorted)return await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,wanted,maxFiles,true,maxPathBytes);
+         try{return await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,wanted,maxFiles,false,maxPathBytes);}
+         catch(error){
+          if(!(error instanceof UnsortedSnapshotProjection))throw error;
+          legacyUnsorted=true;
+          return await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,wanted,maxFiles,true,maxPathBytes);
+         }
+        }catch(error){
+         if(!(error instanceof UnsupportedSnapshotProjection)||size>maxLegacyProjectionBytes)throw error;
+         const bytes=Buffer.alloc(size);let offset=0;
+         for await(const chunk of chunks()){bytes.set(chunk,offset);offset+=chunk.length;}
+         const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+         const files=value&&typeof value==='object'&&!Array.isArray(value)?(value as {files?:unknown}).files:undefined;
+         if(!files||typeof files!=='object'||Array.isArray(files)||Object.keys(files).length>maxFiles||
+          !this.validSnapshot(value,sessionId,candidate.sequence)||value.sequence!==candidate.sequence)
+          throw new Error('Invalid legacy snapshot');
+         legacySnapshot=value;
+        }
+       }
+       const files=new Map<string,string>();
+       let pathBytes=0;
+       for(const name in legacySnapshot!.files)if(Object.prototype.hasOwnProperty.call(legacySnapshot!.files,name)&&(!wanted||wanted.has(name))){
+        if(!wanted&&(pathBytes+=Buffer.byteLength(name,'utf8'))>maxPathBytes)throw new Error('Snapshot exceeds the path byte limit');
+        files.set(name,legacySnapshot!.files[name]!);
+       }
+       return{sequence:candidate.sequence,files,inventoryComplete:legacySnapshot!.inventoryComplete,
+        omittedPaths:legacySnapshot!.omittedPaths,omissionsTruncated:legacySnapshot!.omissionsTruncated};
+      };
+      projected=await project(requestedPath===undefined?undefined:new Set([requestedPath]));
       // Validate the snapshot before scanning the event tail. Rename endpoints
       // may require a second pass through the same validated file.
       const wanted=await selectValidated();
-      if([...wanted].some(name=>name!==requestedPath))
-       projected=await projectSnapshotFiles(chunks(),sessionId,candidate.sequence,wanted,maxFiles);
+      if(wanted&&[...wanted].some(name=>name!==requestedPath))
+       projected=await project(wanted);
       const after=await handle.stat({bigint:true}),located=await fs.lstat(file,{bigint:true});
       if(!sameStableStorageIdentity(opened,after)||!sameStableStorageIdentity(opened,located)||located.isSymbolicLink()||
        after.size!==opened.size||after.mtimeNs!==opened.mtimeNs||after.ctimeNs!==opened.ctimeNs)throw new Error('Snapshot changed during read');
      }finally{await handle.close();}
      yield projected;
-    }catch(error){
-     if(selecting)throw error;
-     if(!(error instanceof UnsupportedSnapshotProjection))throw error;
-     const value=await this.readSnapshotJson(file,remaining,()=>undefined);
-     if(!this.validSnapshot(value,sessionId,throughSequence)||value.sequence!==candidate.sequence||Object.keys(value.files).length>maxFiles)continue;
-     const wanted=await selectValidated();
-     const files=new Map<string,string>();
-     for(const name in value.files)if(Object.prototype.hasOwnProperty.call(value.files,name)&&wanted.has(name))files.set(name,value.files[name]!);
-     yield{sequence:value.sequence,files};
-    }
    }catch(error){
     // A failed event-tail scan cannot be repaired by retrying every older anchor.
     if(selecting)throw error;
@@ -211,6 +252,72 @@ export class HistoryStore {
   }
  }
  private catalogRoot():string{return path.join(this.root,'catalog-v1');}
+ /** Share identical work while keeping cancellation independent for each caller. */
+ private async catalogRequest<T>(key:string,action:(cancelled:()=>boolean)=>Promise<T>,isCancelled?:()=>boolean):Promise<T|undefined>{
+  if(isCancelled?.())return undefined;
+  let request=this.catalogRequests.get(key);
+  if(!request){
+   const subscribers=new Set<()=>boolean>();
+   const cancelled=()=>subscribers.size===0||[...subscribers].every(check=>check());
+   const result=Promise.resolve().then(()=>cancelled()?undefined:action(cancelled));
+   request={subscribers,result};this.catalogRequests.set(key,request);
+   const current=request;
+   const remove=()=>{if(this.catalogRequests.get(key)===current)this.catalogRequests.delete(key);};
+   void result.then(remove,remove);
+  }
+  const subscriber=()=>isCancelled?.()===true;request.subscribers.add(subscriber);
+  let timer:NodeJS.Timeout|undefined;
+  try{
+   if(!isCancelled)return await request.result as T|undefined;
+   return await new Promise<T|undefined>((resolve,reject)=>{
+    timer=setInterval(()=>{if(subscriber())resolve(undefined);},25);
+    request!.result.then(value=>resolve(subscriber()?undefined:value as T|undefined),reject);
+   });
+  }finally{
+   if(timer)clearInterval(timer);
+   request.subscribers.delete(subscriber);
+   // A new caller should start fresh after all previous callers cancel.
+   if(request.subscribers.size===0&&this.catalogRequests.get(key)===request)this.catalogRequests.delete(key);
+  }
+ }
+ /** Bound source metadata reads across overlapping catalog requests for this store. */
+ private async readCatalogMetadata(file:string):Promise<unknown>{
+  if(this.activeCatalogReads>=catalogMigrationReadConcurrency)
+   await new Promise<void>(resolve=>this.catalogReadWaiters.push(resolve));
+  else this.activeCatalogReads++;
+  try{return await this.readBoundedJson(file);}
+  finally{const next=this.catalogReadWaiters.shift();if(next)next();else this.activeCatalogReads--;}
+ }
+ private async catalogPageRequest<T extends object>(key:string,action:(cancelled:()=>boolean)=>Promise<HistoryCatalogPage<T>>,
+  isCancelled?:()=>boolean):Promise<HistoryCatalogPage<T>>{
+  const page=await this.catalogRequest(key,action,isCancelled);
+  if(!page)return{items:[],hasMore:true,complete:false};
+  return{...page,items:page.items.map(item=>({...item})),...(page.nextCursor?{nextCursor:{...page.nextCursor}}:{})};
+ }
+ private validateCatalogPage(kind:'session'|'checkpoint',limit:number,before?:HistoryCatalogCursor):void{
+  if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&
+   (!Number.isFinite(before.timestamp)||before.timestamp<0||typeof before.id!=='string'||!/^[-\w]{1,128}$/.test(before.id)))
+   throw new Error(`Invalid ${kind} catalog page`);
+ }
+ async sessionsPage(limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Session>>{
+  this.validateCatalogPage('session',limit,before);
+  const cursor=before?{...before}:undefined;
+  return this.catalogPageRequest(JSON.stringify(['sessions',limit,cursor?.timestamp,cursor?.id]),
+   cancelled=>this.sessionsPageUnshared(limit,cursor,cancelled),isCancelled);
+ }
+ async checkpointsPage(limit=200,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{
+  this.validateCatalogPage('checkpoint',limit,before);
+  const cursor=before?{...before}:undefined;
+  return this.catalogPageRequest(JSON.stringify(['checkpoints',limit,cursor?.timestamp,cursor?.id]),
+   cancelled=>this.checkpointsPageUnshared(limit,cursor,cancelled),isCancelled);
+ }
+ async sessionCheckpointsPage(sessionId:string,limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{
+  if(typeof sessionId!=='string'||!/^[\w-]{1,128}$/.test(sessionId))throw new Error('Invalid session checkpoint catalog page');
+  this.validateCatalogPage('checkpoint',limit,before);
+  const cursor=before?{...before}:undefined;
+  return this.catalogPageRequest(JSON.stringify(['session-checkpoints',sessionId,limit,cursor?.timestamp,cursor?.id]),
+   cancelled=>this.sessionCheckpointsPageUnshared(sessionId,limit,cursor,cancelled),isCancelled);
+ }
  private catalogStatePath():string{return path.join(this.catalogRoot(),'state.json');}
  private emptyCatalogState():CatalogState{const state:CatalogState={schemaVersion:1,fingerprint:'',sessions:{complete:false,overflow:false,rows:[]},checkpoints:{complete:false,overflow:false,rows:[]}};state.fingerprint=this.catalogFingerprint(state);return state;}
  private async catalogSourceStamp(maxEntries=100_000,isCancelled?:()=>boolean):Promise<string>{
@@ -253,7 +360,14 @@ export class HistoryStore {
  private async saveCatalogState(state:CatalogState):Promise<void>{state.fingerprint=this.catalogFingerprint(state);await this.atomic(this.catalogStatePath(),JSON.stringify(state));}
  private async readCatalogState():Promise<CatalogState>{const fallback=this.emptyCatalogState();try{const value=await this.readBoundedJson(this.catalogStatePath(),512*1024) as CatalogState;const validBucket=(bucket:CatalogBucket):boolean=>!!bucket&&typeof bucket.complete==='boolean'&&typeof bucket.overflow==='boolean'&&(bucket.cursor===undefined||typeof bucket.cursor==='string')&&(bucket.sourceStamp===undefined||typeof bucket.sourceStamp==='string')&&Array.isArray(bucket.rows)&&bucket.rows.length<=1000&&bucket.rows.every((row,index)=>!!row&&typeof row==='object'&&typeof row.id==='string'&&/^[\w-]{1,128}$/.test(row.id)&&Number.isFinite(row.timestamp)&&row.timestamp>=0&&row.timestamp<=8_640_000_000_000_000&&(index===0||bucket.rows[index-1]!.timestamp>row.timestamp||bucket.rows[index-1]!.timestamp===row.timestamp&&bucket.rows[index-1]!.id<row.id))&&new Set(bucket.rows.map(row=>row.id)).size===bucket.rows.length;if(value.schemaVersion!==1||typeof value.fingerprint!=='string'||!validBucket(value.sessions)||!validBucket(value.checkpoints)||value.fingerprint!==this.catalogFingerprint(value))return fallback;return value;}catch{return fallback;}}
  private insertCatalogRow(state:CatalogState,kind:'sessions'|'checkpoints',timestamp:number,id:string):void{if(!Number.isFinite(timestamp)||timestamp<0||timestamp>8_640_000_000_000_000||!/^[\w-]{1,128}$/.test(id))return;const rows=state[kind].rows,existing=rows.findIndex(row=>row.id===id);if(existing>=0){if(rows[existing]!.timestamp===timestamp)return;rows.splice(existing,1);}rows.push({timestamp,id});rows.sort((a,b)=>b.timestamp-a.timestamp||(a.id<b.id?-1:a.id>b.id?1:0));if(rows.length>1000){rows.length=1000;state[kind].overflow=true;}}
- private async withCatalogLock<T>(wait:boolean,action:()=>Promise<T>):Promise<T|undefined>{
+ private insertMigratedCatalogRows(state:CatalogState,kind:'sessions'|'checkpoints',incoming:CatalogRow[]):void{
+  const bucket=state[kind],byId=new Map(bucket.rows.map(row=>[row.id,row]));
+  for(const row of incoming)if(Number.isFinite(row.timestamp)&&row.timestamp>=0&&row.timestamp<=8_640_000_000_000_000&&/^[\w-]{1,128}$/.test(row.id))byId.set(row.id,row);
+  const rows=[...byId.values()].sort((a,b)=>b.timestamp-a.timestamp||(a.id<b.id?-1:a.id>b.id?1:0));
+  if(rows.length>1000)bucket.overflow=true;
+  bucket.rows=rows.slice(0,1000);
+ }
+ private async withCatalogLock<T>(wait:boolean,action:()=>Promise<T>,isCancelled?:()=>boolean):Promise<T|undefined>{
   this.assertWritable();
   await fs.mkdir(this.catalogRoot(),{recursive:true});
   const lockPath=path.join(this.catalogRoot(),'catalog.lock'),reclaimPath=`${lockPath}.reclaim`,token=randomUUID(),host=os.hostname(),attempts=wait?500:1,delay=()=>new Promise<void>(resolve=>setTimeout(resolve,10));
@@ -264,6 +378,7 @@ export class HistoryStore {
   const removeOwnedFile=async(file:string,expectedToken:string):Promise<void>=>{try{const current=JSON.parse(await fs.readFile(file,'utf8')) as {token?:string};if(current.token===expectedToken)await fs.unlink(file);}catch{/* A competing process already recovered the claim. */}};
   let acquired=false;
   for(let attempt=0;attempt<attempts;attempt++){
+   if(isCancelled?.())return undefined;
    if(await fs.access(reclaimPath).then(()=>true,()=>false)){const recovered=await this.reclaimOrphanedCatalogClaim(reclaimPath,host);if(!recovered&&attempt+1<attempts)await delay();continue;}
    let lockHandle:Awaited<ReturnType<typeof fs.open>>|undefined;
    try{
@@ -298,18 +413,77 @@ export class HistoryStore {
  private async writeCatalogEntry(kind:'sessions'|'checkpoints',timestamp:number,id:string):Promise<void>{const saved=await this.withCatalogLock(true,async()=>{const state=await this.readCatalogState();this.insertCatalogRow(state,kind,timestamp,id);await this.saveCatalogState(state);return true;});if(!saved)throw new Error('Could not update Parallax catalog index');}
  private async invalidateCatalog(kind:'sessions'|'checkpoints',stale?:CatalogRow):Promise<void>{await this.withCatalogLock(true,async()=>{const state=await this.readCatalogState();state[kind].cursor=undefined;state[kind].complete=false;state[kind].sourceStamp=undefined;if(stale)state[kind].rows=state[kind].rows.filter(row=>row.id!==stale.id);await this.saveCatalogState(state);});}
  private async nextLegacyCatalogNames(kind:'sessions'|'checkpoints',cursor:string|undefined,limit:number,isCancelled?:()=>boolean):Promise<string[]|undefined>{const prefix=kind==='sessions'?'session-':'checkpoint-',suffix='.json',keep:string[]=[];let scanned=0,directory;try{directory=await fs.opendir(this.root);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return[];throw error;}try{for await(const entry of directory){if(isCancelled?.()||++scanned>100_000)return undefined;const name=entry.name;if(!entry.isFile()||!name.startsWith(prefix)||!name.endsWith(suffix)||cursor!==undefined&&name<=cursor)continue;let low=0,high=keep.length;while(low<high){const middle=(low+high)>>1;if(keep[middle]!<name)low=middle+1;else high=middle;}keep.splice(low,0,name);if(keep.length>limit+1)keep.pop();}}finally{await directory.close().catch(()=>undefined);}return keep;}
- private async migrateCatalogBatch(kind:'sessions'|'checkpoints',limit=32,isCancelled?:()=>boolean):Promise<boolean>{
+ private async migrateCatalogBatch(kind:'sessions'|'checkpoints',limit=catalogMigrationBatchSize,isCancelled?:()=>boolean):Promise<boolean>{
+  return await this.catalogRequest('migration:'+kind,cancelled=>{
+   const result=this.catalogMigrationTail.then(()=>cancelled()?false:this.performCatalogMigrationBatch(kind,limit,cancelled));
+   this.catalogMigrationTail=result.then(()=>undefined,()=>undefined);
+   return result;
+  },isCancelled)??false;
+ }
+ private async performCatalogMigrationBatch(kind:'sessions'|'checkpoints',limit:number,isCancelled:()=>boolean):Promise<boolean>{
   await fs.mkdir(this.catalogRoot(),{recursive:true});
   let initial=await this.readCatalogState(),initialBucket=initial[kind];const sourceStamp=await this.catalogSourceStamp(100_000,isCancelled);
   if(!sourceStamp)return false;
   if(initialBucket.complete&&initialBucket.sourceStamp===sourceStamp)return true;
   const sourceChangedSinceCursor=initialBucket.sourceStamp!==undefined&&initialBucket.sourceStamp!==sourceStamp;
-  if(sourceChangedSinceCursor||initialBucket.complete){await this.withCatalogLock(true,async()=>{const state=await this.readCatalogState(),current=state[kind];if((current.complete||current.sourceStamp!==undefined)&&current.sourceStamp!==sourceStamp){current.cursor=undefined;current.complete=false;current.sourceStamp=undefined;await this.saveCatalogState(state);}});initial=await this.readCatalogState();initialBucket=initial[kind];}
-  const scanStamp=sourceStamp,names=await this.nextLegacyCatalogNames(kind,initialBucket.cursor,limit,isCancelled);if(!names||isCancelled?.())return false;const migrated:CatalogRow[]=[];
-  for(const name of names.slice(0,limit)){if(isCancelled?.())return false;try{const value=await this.readBoundedJson(path.join(this.root,name)) as Session|Checkpoint;if(kind==='sessions'){const session=value as Session;if(session.id===name.slice('session-'.length,-'.json'.length)&&session.workspaceId===this.workspaceId&&Number.isFinite(session.startedAt))migrated.push({timestamp:session.startedAt,id:session.id});}else{const checkpoint=value as Checkpoint;if(checkpoint.id===name.slice('checkpoint-'.length,-'.json'.length)&&checkpoint.workspaceId===this.workspaceId&&typeof checkpoint.sessionId==='string'&&Number.isFinite(checkpoint.timestamp)&&Number.isSafeInteger(checkpoint.sequence)&&checkpoint.sequence>=0)migrated.push({timestamp:checkpoint.timestamp,id:checkpoint.id});}}catch{/* Corrupt source rows remain unavailable as before. */}}
-  if(isCancelled?.())return false;const endStamp=await this.catalogSourceStamp(100_000,isCancelled);if(!endStamp)return false;const committed=await this.withCatalogLock(true,async()=>{const state=await this.readCatalogState(),current=state[kind];if(current.complete&&current.sourceStamp===endStamp)return true;if(current.cursor!==initialBucket.cursor)return current.complete;for(const row of migrated)this.insertCatalogRow(state,kind,row.timestamp,row.id);if(scanStamp!==endStamp){current.cursor=undefined;current.complete=false;current.sourceStamp=endStamp;}else{if(names.length>0)current.cursor=names[Math.min(limit,names.length)-1];current.complete=names.length<=limit;current.sourceStamp=endStamp;}await this.saveCatalogState(state);return current.complete;});return committed??(await this.readCatalogState())[kind].complete;
+  if(sourceChangedSinceCursor||initialBucket.complete){
+   await this.withCatalogLock(true,async()=>{
+    if(isCancelled?.())return;
+    const state=await this.readCatalogState(),current=state[kind];
+    if((current.complete||current.sourceStamp!==undefined)&&current.sourceStamp!==sourceStamp){
+     current.cursor=undefined;current.complete=false;current.sourceStamp=undefined;
+     if(!isCancelled())await this.saveCatalogState(state);
+    }
+   },isCancelled);
+   if(isCancelled?.())return false;
+   initial=await this.readCatalogState();initialBucket=initial[kind];
+  }
+  const scanStamp=sourceStamp,names=await this.nextLegacyCatalogNames(kind,initialBucket.cursor,limit,isCancelled);
+  if(!names||isCancelled?.())return false;
+  const migrated:CatalogRow[]=[];
+  // Read only a small number of metadata files at a time. Cancellation never
+  // publishes a partially read batch.
+  for(let offset=0;offset<Math.min(names.length,limit);offset+=catalogMigrationReadConcurrency){
+   if(isCancelled?.())return false;
+   const batch=await Promise.all(names.slice(offset,Math.min(offset+catalogMigrationReadConcurrency,limit)).map(async name=>{
+    try{
+     const value=await this.readCatalogMetadata(path.join(this.root,name)) as Session|Checkpoint;
+     if(kind==='sessions'){
+      const session=value as Session;
+      if(session.id===name.slice('session-'.length,-'.json'.length)&&session.workspaceId===this.workspaceId&&Number.isFinite(session.startedAt))
+       return{timestamp:session.startedAt,id:session.id};
+     }else{
+      const checkpoint=value as Checkpoint;
+      if(checkpoint.id===name.slice('checkpoint-'.length,-'.json'.length)&&checkpoint.workspaceId===this.workspaceId&&
+       typeof checkpoint.sessionId==='string'&&Number.isFinite(checkpoint.timestamp)&&Number.isSafeInteger(checkpoint.sequence)&&checkpoint.sequence>=0)
+       return{timestamp:checkpoint.timestamp,id:checkpoint.id};
+     }
+    }catch{/* Corrupt source rows remain unavailable as before. */}
+    return undefined;
+   }));
+   for(const row of batch)if(row)migrated.push(row);
+  }
+  if(isCancelled?.())return false;
+  const endStamp=await this.catalogSourceStamp(100_000,isCancelled);if(!endStamp)return false;
+  const committed=await this.withCatalogLock(true,async()=>{
+   if(isCancelled?.())return false;
+   const state=await this.readCatalogState(),current=state[kind];
+   if(current.complete&&current.sourceStamp===endStamp)return true;
+   // Another host may have advanced or reset the same cursor while we read.
+   if(current.cursor!==initialBucket.cursor||current.sourceStamp!==initialBucket.sourceStamp||current.complete!==initialBucket.complete)
+    return current.complete;
+   this.insertMigratedCatalogRows(state,kind,migrated);
+   if(scanStamp!==endStamp){current.cursor=undefined;current.complete=false;current.sourceStamp=endStamp;}
+   else{
+    if(names.length>0)current.cursor=names[Math.min(limit,names.length)-1];
+    current.complete=names.length<=limit;current.sourceStamp=endStamp;
+   }
+     if(isCancelled())return false;
+     await this.saveCatalogState(state);return current.complete;
+  },isCancelled);
+  return committed??false;
  }
- private async catalogCandidates(kind:'sessions'|'checkpoints',limit:number,before?:{timestamp:number;id:string},isCancelled?:()=>boolean):Promise<{rows:CatalogRow[];complete:boolean;hasMore:boolean;sourceStamp:string}>{
+ private async catalogCandidates(kind:'sessions'|'checkpoints',limit:number,before?:{timestamp:number;id:string},isCancelled?:()=>boolean):Promise<{rows:CatalogRow[];complete:boolean;hasMore:boolean;sourceStamp:string;values?:(Session|Checkpoint)[]}>{
   const state=await this.readCatalogState(),catalog=state[kind];
   if(isCancelled?.())return{rows:[],complete:false,hasMore:true,sourceStamp:''};
   const sourceStamp=await this.catalogSourceStamp(100_000,isCancelled),candidates=catalog.rows.filter(row=>!before||row.timestamp<before.timestamp||row.timestamp===before.timestamp&&row.id>before.id);
@@ -320,7 +494,9 @@ export class HistoryStore {
    const page=kind==='sessions'?await this.readOnlySessionsPage(limit,before,isCancelled):await this.readOnlyCheckpointsPage(limit,before,isCancelled);
    const stable=!isCancelled?.()&&sourceStamp===await this.catalogSourceStamp(100_000,isCancelled);
    const rows=page.items.map(item=>({id:item.id,timestamp:'startedAt' in item?item.startedAt:item.timestamp}));
-   return{rows,complete:page.complete&&stable,hasMore:page.hasMore||!stable,sourceStamp};
+   // The authoritative scan has already read and validated these records.
+   // Reuse them instead of opening each returned file a second time.
+   return{rows,values:page.items,complete:page.complete&&stable,hasMore:page.hasMore||!stable,sourceStamp};
   }
   return{rows:candidates.slice(0,limit),complete:catalog.complete&&catalog.sourceStamp===sourceStamp,
    hasMore:candidates.length>limit||catalog.overflow&&candidates.length===limit,sourceStamp};
@@ -679,8 +855,8 @@ export class HistoryStore {
   try{const stat=await handle.stat();let index=await this.eventIndex(sessionId);const candidate=[...index].reverse().find(entry=>entry.sequence<=afterSequence);let position=candidate?.offset??0;
    if(candidate){const check=Buffer.alloc(64*1024);const read=await handle.read(check,0,check.length,position);const line=check.subarray(0,read.bytesRead).toString('utf8').split('\n',1)[0]!;try{if(parseEvent(line).sequence!==candidate.sequence)throw new Error('Invalid event index offset');}catch{index=await this.scanEventIndex(handle);const repaired=[...index].reverse().find(entry=>entry.sequence<=afterSequence);position=repaired?.offset??0;}}
    const result:HistoryEvent[]=[];let carry=Buffer.alloc(0),bytesRead=0;const chunkSize=64*1024;
-   while(position<stat.size){if(bytesRead>64*1024*1024)throw new Error('Historical reconstruction range exceeds the 64 MiB safety limit');const size=Math.min(chunkSize,stat.size-position),buffer=Buffer.alloc(size);const read=await handle.read(buffer,0,size,position);if(!read.bytesRead)break;position+=read.bytesRead;bytesRead+=read.bytesRead;const data=Buffer.concat([carry,buffer.subarray(0,read.bytesRead)]);let start=0;for(let i=0;i<data.length;i++)if(data[i]===10){if(i>start){const event=parseEvent(data.subarray(start,i).toString('utf8'));if(event.sessionId!==sessionId)throw new Error('Session event index mismatch');if(event.sequence>throughSequence)return result;if(event.sequence>afterSequence)result.push(event);if(result.length>maxEvents)throw new Error(`Historical reconstruction exceeds ${maxEvents} events; create or use a snapshot`);}start=i+1;}carry=Buffer.from(data.subarray(start));if(result.length&&result.at(-1)!.sequence>=throughSequence)break;}
-   if(carry.length){try{const event=parseEvent(carry.toString('utf8'));if(event.sequence>afterSequence&&event.sequence<=throughSequence)result.push(event);}catch{/* Ignore only an incomplete trailing record. */}}
+   while(position<stat.size){if(bytesRead>64*1024*1024)throw new Error('Historical reconstruction range exceeds the 64 MiB safety limit');const size=Math.min(chunkSize,stat.size-position),buffer=Buffer.alloc(size);const read=await handle.read(buffer,0,size,position);if(!read.bytesRead)break;position+=read.bytesRead;bytesRead+=read.bytesRead;const data=Buffer.concat([carry,buffer.subarray(0,read.bytesRead)]);let start=0;for(let i=0;i<data.length;i++)if(data[i]===10){if(i>start){const event=parseEvent(data.subarray(start,i).toString('utf8'));if(event.sessionId!==sessionId||event.workspaceId!==this.workspaceId)throw new Error('Historical event belongs to another workspace or session');if(event.sequence>throughSequence)return result;if(event.sequence>afterSequence)result.push(event);if(result.length>maxEvents)throw new Error(`Historical reconstruction exceeds ${maxEvents} events; create or use a snapshot`);}start=i+1;}carry=Buffer.from(data.subarray(start));if(result.length&&result.at(-1)!.sequence>=throughSequence)break;}
+   if(carry.length){let event:HistoryEvent|undefined;try{event=parseEvent(carry.toString('utf8'));}catch{/* Ignore only an incomplete trailing record. */}if(event){if(event.sessionId!==sessionId||event.workspaceId!==this.workspaceId)throw new Error('Historical event belongs to another workspace or session');if(event.sequence>afterSequence&&event.sequence<=throughSequence){result.push(event);if(result.length>maxEvents)throw new Error(`Historical reconstruction exceeds ${maxEvents} events; create or use a snapshot`);}}}
    return result;
   }finally{await handle.close();}
  }
@@ -709,8 +885,8 @@ export class HistoryStore {
   const hasMore=items.length>limit;if(hasMore)items.pop();
   const last=items.at(-1);return{items,hasMore,complete,...(last?{nextCursor:{timestamp:last.startedAt,id:last.id}}:{})};
  }
- async getSession(id:string):Promise<Session|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readBoundedJson(path.join(this.root,`session-${id}.json`)) as Session;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.startedAt)&&value.startedAt>=0&&value.startedAt<=8_640_000_000_000_000&&(value.endedAt===undefined||Number.isFinite(value.endedAt))?value:undefined;}catch{return undefined;}}
- async sessionsPage(limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Session>>{if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))throw new Error('Invalid session catalog page');await this.ensure();if(this.readOnly)return this.readOnlySessionsPage(limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};await this.migrateCatalogBatch('sessions',32,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const found=await this.catalogCandidates('sessions',limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const items:Session[]=[];let complete=found.complete;for(const row of found.rows){if(isCancelled?.())return{items:[],hasMore:true,complete:false};const session=await this.getSession(row.id);if(!session||session.startedAt!==row.timestamp){complete=false;await this.invalidateCatalog('sessions',row);continue;}items.push(session);}if(complete&&found.sourceStamp!==await this.catalogSourceStamp(100_000,isCancelled))complete=false;items.sort((a,b)=>b.startedAt-a.startedAt||(a.id<b.id?-1:a.id>b.id?1:0));const hasMore=found.hasMore||found.rows.length>items.length;const last=items.at(-1);return{items,hasMore,complete,nextCursor:last?{timestamp:last.startedAt,id:last.id}:undefined};}
+ async getSession(id:string):Promise<Session|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readCatalogMetadata(path.join(this.root,`session-${id}.json`)) as Session;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.startedAt)&&value.startedAt>=0&&value.startedAt<=8_640_000_000_000_000&&(value.endedAt===undefined||Number.isFinite(value.endedAt))?value:undefined;}catch{return undefined;}}
+ private async sessionsPageUnshared(limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Session>>{if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))throw new Error('Invalid session catalog page');await this.ensure();if(this.readOnly)return this.readOnlySessionsPage(limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};await this.migrateCatalogBatch('sessions',catalogMigrationBatchSize,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const found=await this.catalogCandidates('sessions',limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};if(found.values){const items=found.values as Session[];const last=items.at(-1);return{items,hasMore:found.hasMore,complete:found.complete,...(last?{nextCursor:{timestamp:last.startedAt,id:last.id}}:{})};}const items:Session[]=[];let complete=found.complete;for(const row of found.rows){if(isCancelled?.())return{items:[],hasMore:true,complete:false};const session=await this.getSession(row.id);if(!session||session.startedAt!==row.timestamp){complete=false;await this.invalidateCatalog('sessions',row);continue;}items.push(session);}if(complete&&found.sourceStamp!==await this.catalogSourceStamp(100_000,isCancelled))complete=false;items.sort((a,b)=>b.startedAt-a.startedAt||(a.id<b.id?-1:a.id>b.id?1:0));const hasMore=found.hasMore||found.rows.length>items.length;const last=items.at(-1);return{items,hasMore,complete,nextCursor:last?{timestamp:last.startedAt,id:last.id}:undefined};}
  /** Read a bounded search window with at most one full authoritative fallback scan. */
  private async catalogWindow<T>(maximum:number,first:(limit:number)=>Promise<HistoryCatalogPage<T>>,
   scan:(limit:number)=>Promise<HistoryCatalogPage<T>>,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<T>>{
@@ -733,7 +909,7 @@ export class HistoryStore {
    limit=>this.readOnlyCheckpointsPage(limit,undefined,isCancelled),isCancelled);
  }
  async checkpoint(sessionId: string, name: string, sequence: number): Promise<Checkpoint> { return this.serialize(async()=>{await this.assertRecorderOwnership(); if(!/^[\w-]{1,128}$/.test(sessionId)||typeof name!=='string'||name.length>4096||!Number.isSafeInteger(sequence)||sequence<0)throw new Error('Invalid checkpoint metadata');const c: Checkpoint={ id: randomUUID(), sessionId, workspaceId:this.workspaceId, timestamp:Date.now(), sequence, name };await this.atomic(path.join(this.root,`checkpoint-${c.id}.json`),JSON.stringify(c));await this.writeCatalogEntry('checkpoints',c.timestamp,c.id).catch(()=>undefined);return c; }); }
- async getCheckpoint(id:string):Promise<Checkpoint|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readBoundedJson(path.join(this.root,`checkpoint-${id}.json`)) as Checkpoint;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.timestamp)&&value.timestamp>=0&&Number.isSafeInteger(value.sequence)&&value.sequence>=0&&typeof value.name==='string'&&/^[\w-]{1,128}$/.test(value.sessionId)?value:undefined;}catch{return undefined;}}
+ async getCheckpoint(id:string):Promise<Checkpoint|undefined>{if(!/^[\w-]{1,128}$/.test(id))return undefined;await this.ensure();try{const value=await this.readCatalogMetadata(path.join(this.root,`checkpoint-${id}.json`)) as Checkpoint;return value.id===id&&value.workspaceId===this.workspaceId&&Number.isFinite(value.timestamp)&&value.timestamp>=0&&Number.isSafeInteger(value.sequence)&&value.sequence>=0&&typeof value.name==='string'&&/^[\w-]{1,128}$/.test(value.sessionId)?value:undefined;}catch{return undefined;}}
  private async readOnlyCheckpointsPage(limit:number,before?:HistoryCatalogCursor,isCancelled?:()=>boolean,sessionId?:string):Promise<HistoryCatalogPage<Checkpoint>>{
   const items:Checkpoint[]=[],pending:string[]=[];let complete=true,count=0;
   const compare=(a:Checkpoint,b:Checkpoint):number=>b.timestamp-a.timestamp||(a.id<b.id?-1:a.id>b.id?1:0);
@@ -758,12 +934,12 @@ export class HistoryStore {
   const hasMore=items.length>limit;if(hasMore)items.pop();
   const last=items.at(-1);return{items,hasMore,complete,...(last?{nextCursor:{timestamp:last.timestamp,id:last.id}}:{})};
  }
- async sessionCheckpointsPage(sessionId:string,limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{
+ private async sessionCheckpointsPageUnshared(sessionId:string,limit=100,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{
   if(!/^[\w-]{1,128}$/.test(sessionId)||!Number.isSafeInteger(limit)||limit<1||limit>1000||
    before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))
    throw new Error('Invalid session checkpoint catalog page');
   await this.ensure();if(isCancelled?.())return{items:[],hasMore:true,complete:false};
-  if(!this.readOnly)await this.migrateCatalogBatch('checkpoints',32,isCancelled);
+  if(!this.readOnly)await this.migrateCatalogBatch('checkpoints',catalogMigrationBatchSize,isCancelled);
   if(isCancelled?.())return{items:[],hasMore:true,complete:false};
   const stamp=await this.catalogSourceStamp(100_000,isCancelled),bucket=(await this.readCatalogState()).checkpoints;
   if(!stamp)return{items:[],hasMore:true,complete:false};
@@ -787,7 +963,7 @@ export class HistoryStore {
   if(stamp!==await this.catalogSourceStamp(100_000,isCancelled))return{...page,complete:false};
   return page;
  }
- async checkpointsPage(limit=200,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))throw new Error('Invalid checkpoint catalog page');await this.ensure();if(this.readOnly)return this.readOnlyCheckpointsPage(limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};await this.migrateCatalogBatch('checkpoints',32,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const found=await this.catalogCandidates('checkpoints',limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const items:Checkpoint[]=[];let complete=found.complete;for(const row of found.rows){if(isCancelled?.())return{items:[],hasMore:true,complete:false};const checkpoint=await this.getCheckpoint(row.id);if(!checkpoint||checkpoint.timestamp!==row.timestamp){complete=false;await this.invalidateCatalog('checkpoints',row);continue;}items.push(checkpoint);}if(complete&&found.sourceStamp!==await this.catalogSourceStamp(100_000,isCancelled))complete=false;items.sort((a,b)=>b.timestamp-a.timestamp||(a.id<b.id?-1:a.id>b.id?1:0));const hasMore=found.hasMore||found.rows.length>items.length;const last=items.at(-1);return{items,hasMore,complete,nextCursor:last?{timestamp:last.timestamp,id:last.id}:undefined};}
+ private async checkpointsPageUnshared(limit=200,before?:HistoryCatalogCursor,isCancelled?:()=>boolean):Promise<HistoryCatalogPage<Checkpoint>>{if(!Number.isSafeInteger(limit)||limit<1||limit>1000||before&&(!Number.isFinite(before.timestamp)||before.timestamp<0||!/^[-\w]{1,128}$/.test(before.id)))throw new Error('Invalid checkpoint catalog page');await this.ensure();if(this.readOnly)return this.readOnlyCheckpointsPage(limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};await this.migrateCatalogBatch('checkpoints',catalogMigrationBatchSize,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};const found=await this.catalogCandidates('checkpoints',limit,before,isCancelled);if(isCancelled?.())return{items:[],hasMore:true,complete:false};if(found.values){const items=found.values as Checkpoint[];const last=items.at(-1);return{items,hasMore:found.hasMore,complete:found.complete,...(last?{nextCursor:{timestamp:last.timestamp,id:last.id}}:{})};}const items:Checkpoint[]=[];let complete=found.complete;for(const row of found.rows){if(isCancelled?.())return{items:[],hasMore:true,complete:false};const checkpoint=await this.getCheckpoint(row.id);if(!checkpoint||checkpoint.timestamp!==row.timestamp){complete=false;await this.invalidateCatalog('checkpoints',row);continue;}items.push(checkpoint);}if(complete&&found.sourceStamp!==await this.catalogSourceStamp(100_000,isCancelled))complete=false;items.sort((a,b)=>b.timestamp-a.timestamp||(a.id<b.id?-1:a.id>b.id?1:0));const hasMore=found.hasMore||found.rows.length>items.length;const last=items.at(-1);return{items,hasMore,complete,nextCursor:last?{timestamp:last.timestamp,id:last.id}:undefined};}
  private async checkpointSnapshotSequencesForRetention(sessionId:string,recentNames:Set<string>,eventAnchorName:string|undefined):Promise<Set<number>>{
   const prefix=`snapshot-${sessionId}-`,sequences=new Set<number>(),directory=await fs.opendir(this.root);
   try{

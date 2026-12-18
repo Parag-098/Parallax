@@ -335,9 +335,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/verificationManifest.ts](../src/core/verificationManifest.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/verificationExecution.ts](../src/core/verificationExecution.ts), [src/core/windowsJobRunner.ts](../src/core/windowsJobRunner.ts), [src/extension.ts](../src/extension.ts), [src/core/verificationEvidence.ts](../src/core/verificationEvidence.ts), [src/verificationMutationWatch.ts](../src/verificationMutationWatch.ts), [src/core/junitEvidence.ts](../src/core/junitEvidence.ts)
 - **Entry points** Parallax: Run Verification Profile
 - **Tests** [test/verificationManifest.test.ts](../test/verificationManifest.test.ts), [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts), [test/verificationEvidence.test.ts](../test/verificationEvidence.test.ts), [test/junitEvidence.test.ts](../test/junitEvidence.test.ts)
-- **Recorded evidence** Configured verification profiles associate bounded endpoint manifests with results. Opt-in environment fingerprints, configured Jest or JUnit test IDs and statuses, and observed VS Code mutation counts are stored separately. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Configured profiles link bounded endpoint manifests and optional environment, test and delivered mutation evidence. Opt-in hashed per-path counts use manifest namespaces and report incomplete coverage.
 - **Dependencies** VER-001
-- **Remaining work** Arbitrary test observation and mutation attribution remain limited
+- **Remaining work** Arbitrary test runners and authoritative mutation authorship remain unsupported.
 - **Release blocking** Yes
 
 <a id="task-ver-003"></a>
@@ -347,9 +347,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/lastKnownWorkingState.ts](../src/core/lastKnownWorkingState.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Parallax: Locate Last Known Working State
 - **Tests** [test/verification.test.ts](../test/verification.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts)
-- **Recorded evidence** Locate the newest complete passing endpoint state per profile; compare current eligible-file fingerprints and, for a valid reconstructed single-root link, display up to 100 added/removed/modified paths. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Complete linked passing endpoints support bounded path comparisons across local roots. Missing links, invalid lineage and changed exclusions suppress path detail.
 - **Dependencies** VER-002
-- **Remaining work** Expand linked endpoint support and platform checks
+- **Remaining work** Broader platform acceptance remains pending.
 - **Release blocking** Yes
 
 <a id="task-ver-004"></a>
@@ -359,9 +359,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/lastKnownWorkingStatePreview.ts](../src/core/lastKnownWorkingStatePreview.ts), [src/core/causalRewind.ts](../src/core/causalRewind.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Locate Last Known Working State, cleanup command
 - **Tests** [test/causalRewind.test.ts](../test/causalRewind.test.ts), [test/integration/suite/index.ts](../test/integration/suite/index.ts)
-- **Recorded evidence** A matching/stale verified single-root endpoint can be opened via a bounded marked temp copy; Parallax recording is disabled for a recognized copy, with explicit cleanup after closing its window. Activation checks markers only in managed direct-child temp roots and reads only bounded regular non-symlink files. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Verified local single-root and multi-root states support marked temporary previews and guarded recovery. Real Windows isolated VS Code windows validated recording suppression, cleanup and unchanged originals.
 - **Dependencies** VER-003, TIME-001, REC-001
-- **Remaining work** Verify actual second-window lifecycle and multi-root support
+- **Remaining work** Workspace trust and third-party extension behavior remain controlled by VS Code and the user.
 - **Release blocking** Yes
 
 <a id="task-causal-001"></a>
@@ -467,9 +467,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/core/riskAnalysis.ts](../src/core/riskAnalysis.ts), [src/core/riskContent.ts](../src/core/riskContent.ts), [src/core/agentRiskSignals.ts](../src/core/agentRiskSignals.ts), [src/core/migrationRisk.ts](../src/core/migrationRisk.ts), [src/core/secretDetection.ts](../src/core/secretDetection.ts), [src/extension.ts](../src/extension.ts)
 - **Entry points** Parallax: Review Session Risk Signals
 - **Tests** [test/riskAnalysis.test.ts](../test/riskAnalysis.test.ts), [test/riskContent.test.ts](../test/riskContent.test.ts), [test/agentRiskSignals.test.ts](../test/agentRiskSignals.test.ts), [test/migrationRisk.test.ts](../test/migrationRisk.test.ts)
-- **Recorded evidence** Bounded review covers task scope, test removal and execution, and repeated exact failures for explicitly configured repair profiles. Lexical SQL review covers destructive statements, unbounded updates and writable common table expressions. Path and credential heuristics and broader policy coverage remain limited. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Bounded review covers task scope, tests, repeated failures, SQL batches, prohibited npm declarations and introduced credential-like values using verified predecessors.
 - **Dependencies** AGENT-002
-- **Remaining work** Broader migration semantics and policy coverage
+- **Remaining work** Additional language-specific policies and heuristic coverage remain limited.
 - **Release blocking** Yes
 
 <a id="task-exp-001"></a>
@@ -527,9 +527,9 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Source** [src/manage.ts](../src/manage.ts), [src/core/historySessionDeletion.ts](../src/core/historySessionDeletion.ts), [src/core/historyDeletionVerification.ts](../src/core/historyDeletionVerification.ts), [src/core/historyDeletionDiagnostics.ts](../src/core/historyDeletionDiagnostics.ts), [src/core/diagnosticActivity.ts](../src/core/diagnosticActivity.ts), [src/core/verification.ts](../src/core/verification.ts), [src/core/historyDeletionUiPolicy.ts](../src/core/historyDeletionUiPolicy.ts), [src/historyArchive.ts](../src/historyArchive.ts), [src/mergeHistory.ts](../src/mergeHistory.ts), [src/core/localInspection.ts](../src/core/localInspection.ts), [src/core/managedCheckpoint.ts](../src/core/managedCheckpoint.ts), [src/core/managedMemory.ts](../src/core/managedMemory.ts), [src/core/managedExperimentArchive.ts](../src/core/managedExperimentArchive.ts), [src/core/historyArchive.ts](../src/core/historyArchive.ts), [src/core/historyArchiveMerge.ts](../src/core/historyArchiveMerge.ts), [src/core/activeHistoryMerge.ts](../src/core/activeHistoryMerge.ts), [src/core/historyMaintenanceLease.ts](../src/core/historyMaintenanceLease.ts), [src/core/storageCompaction.ts](../src/core/storageCompaction.ts), [src/core/storageGarbageCollection.ts](../src/core/storageGarbageCollection.ts), [src/core/sidecarMaintenanceLease.ts](../src/core/sidecarMaintenanceLease.ts), [src/core/storageIdentity.ts](../src/core/storageIdentity.ts), [src/core/content.ts](../src/core/content.ts), [src/core/genericAgentReports.ts](../src/core/genericAgentReports.ts), [src/core/reclaimWriterLock.ts](../src/core/reclaimWriterLock.ts), [src/core/durableSidecar.ts](../src/core/durableSidecar.ts)
 - **Entry points** Local CLI and VS Code history maintenance
 - **Tests** [test/historySessionDeletion.test.ts](../test/historySessionDeletion.test.ts), [test/memoryPendingMaintenance.test.ts](../test/memoryPendingMaintenance.test.ts), [test/historyDeletionUiPolicy.test.ts](../test/historyDeletionUiPolicy.test.ts), [test/localInspection.test.ts](../test/localInspection.test.ts), [test/managedCheckpoint.test.ts](../test/managedCheckpoint.test.ts), [test/historyArchive.test.ts](../test/historyArchive.test.ts), [test/historyArchiveMerge.test.ts](../test/historyArchiveMerge.test.ts), [test/activeHistoryMerge.test.ts](../test/activeHistoryMerge.test.ts), [test/historyMaintenanceLease.test.ts](../test/historyMaintenanceLease.test.ts), [test/historySidecarArchive.test.ts](../test/historySidecarArchive.test.ts), [test/storageCompaction.test.ts](../test/storageCompaction.test.ts), [test/storageGarbageCollection.test.ts](../test/storageGarbageCollection.test.ts), [test/contentPublication.test.ts](../test/contentPublication.test.ts), [test/genericAgentMaintenance.test.ts](../test/genericAgentMaintenance.test.ts), [test/reclaimWriterLock.test.ts](../test/reclaimWriterLock.test.ts), [test/durableSidecar.test.ts](../test/durableSidecar.test.ts)
-- **Recorded evidence** CLI inspection, selected closed-session export, guarded deletion and restoration of file history, directly event-linked memory notes and validated session-linked verification and diagnostic records, archives, copy compaction and stopped-store merge are available. VS Code also exposes confirmed deletion and restoration. See [task inventory](../TASKS.md) for the full record.
+- **Recorded evidence** Guarded deletion and restoration support linked verification, diagnostics, tasks, terminals, debug activity, causal reports and direct memory notes. Pending maintenance fences protect writers and referenced causal reports.
 - **Dependencies** CORE-003
-- **Remaining work** Deletion with unsupported sidecars and noncooperating writers
+- **Remaining work** Unlinked or unsupported sidecars remain outside the protocol.
 - **Release blocking** Yes
 
 <a id="task-interop-002"></a>
@@ -711,3 +711,13 @@ Task links expand to source paths, entry points, tests, dependencies and remaini
 - **Dependencies** each substantial change
 - **Remaining work** Full release approval awaits remaining product and external gates
 - **Release blocking** Yes
+
+## Closure evidence — 2026-12-19
+
+The 40 criteria retain their existing status until integrated acceptance.
+[The closure queue](REQUIREMENT_CLOSURE.md) records current slices and remaining
+gaps, including streamed workspace reconstruction, batched catalog migration,
+bounded semantic witnesses, historical privacy review, and independent Python
+MCP client validation. Focused Windows and WSL checks cover the new supported
+paths. Cold disk behavior, human accessibility review and external provider
+delivery remain separately scoped.

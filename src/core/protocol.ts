@@ -6,6 +6,7 @@ export function isWebviewMessage(value:unknown):value is Record<string,unknown>{
  if(typeof type!=='string')return false;
  if(type==='refresh')return true;
  if(type==='open-settings')return true;
+ if(type==='browse-checkpoints')return typeof message.sessionId==='string'&&/^[\w-]{1,128}$/.test(message.sessionId);
  if(type==='load-checkpoints'){
   const before=message.before as Record<string,unknown>|undefined;
   return typeof message.sessionId==='string'&&/^[\w-]{1,128}$/.test(message.sessionId)&&Number.isSafeInteger(message.requestId)&&Number(message.requestId)>0&&

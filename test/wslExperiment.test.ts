@@ -55,6 +55,24 @@ describe('WSL causal isolation bridge',()=>{
   assert.equal(resolveWslCausalProfile({...profile,cwd:'subdir'},'Ubuntu'),undefined);
  });
  const distro=process.env.PARALLAX_TEST_WSL_CAUSAL_DISTRO;
+ (process.platform==='win32'&&distro&&process.env.PARALLAX_TEST_WSL_CAUSAL_PYTEST==='1'?it:it.skip)(
+  'isolates selected parameterized pytest nodes in the configured distribution',async function(){
+   this.timeout(120000);
+   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-wsl-pytest-'));
+   const provider=new WslExperimentProvider({distribution:distro!,helperPath:path.resolve('resources/linux-experiment.py'),
+    limits:{diskBytes:64*1024*1024,memoryBytes:256*1024*1024,tasks:16,timeoutMs:15000,maxRuns:2}});
+   const content="import pytest\n@pytest.mark.parametrize('value', [1, 2], ids=['one', 'two'])\ndef test_value(value):\n assert value == 1\n";
+   try{
+    await fs.writeFile(path.join(root,'test_example.py'),content);
+    for(const [parameter,outcome] of [['one','pass'],['two','target-failure']] as const){
+     const input={sourceRoot:root,files:{'test_example.py':hashContent(content)},
+      testId:'test_example.py::test_value['+parameter+']',framework:'pytest' as const,category:'assertion' as const};
+     const result=await provider.run(input,provider.describe(input));
+     assert.equal(result.outcome,outcome,JSON.stringify(result));assert.equal(result.cleanup,'complete');
+     if(outcome==='target-failure')assert.match(result.signature!,/^[a-f0-9]{64}$/);
+    }
+   }finally{await fs.rm(root,{recursive:true,force:true});}
+  });
  (process.platform==='win32'&&distro?it:it.skip)('runs real recorded-profile and isolated outcomes with verified cleanup',async function(){
   this.timeout(120000);
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-wsl-causal-test-'));

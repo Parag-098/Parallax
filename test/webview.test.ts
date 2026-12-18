@@ -1,9 +1,37 @@
 import * as assert from 'assert';
 import * as fs from 'fs/promises';
 import * as path from 'path';
+import { isWebviewMessage } from '../src/core/protocol';
 import { JSDOM } from 'jsdom';
 
 describe('Parallax webview interaction',()=>{
+ it('browses checkpoints from a keyboard-focusable control and opens only a matching session response',async()=>{
+  const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'vscode-webview://test/',runScripts:'outside-only',pretendToBeVisual:true});
+  const {window}=dom,messages:Record<string,unknown>[]=[];
+  Object.assign(window,{acquireVsCodeApi:()=>({postMessage:(message:Record<string,unknown>)=>messages.push(message)})});
+  const send=(data:unknown)=>window.dispatchEvent(new window.MessageEvent('message',{data}));
+  const wait=async(predicate:()=>boolean)=>{const deadline=Date.now()+3000;while(Date.now()<deadline){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,10));}throw new Error('Timed out waiting for checkpoint browser');};
+  try{
+   window.eval(await fs.readFile(path.join(process.cwd(),'media','main.js'),'utf8'));
+   await wait(()=>messages.some(message=>message.type==='refresh'));
+   send({type:'history',events:[],sessions:[{id:'s1',startedAt:1}],checkpoints:[],viewedSessionId:'s1',recording:false});
+   await wait(()=>!![...window.document.querySelectorAll('button')].find(button=>button.textContent==='Browse all checkpoints'));
+   const button=[...window.document.querySelectorAll('button')].find(button=>button.textContent==='Browse all checkpoints')!;
+   assert.ok(button.tabIndex>=0);button.focus();assert.equal(window.document.activeElement,button);
+   // JSDOM does not synthesize the native button click for Enter.
+   button.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));button.click();
+   const request=messages.find(message=>message.type==='browse-checkpoints');
+   assert.ok(request);assert.equal(request.sessionId,'s1');assert.equal(isWebviewMessage(request),true);
+   assert.equal(isWebviewMessage({...request,sessionId:'../escape'}),false);
+   send({type:'browse-checkpoint-selected',sessionId:'other',checkpointId:'cp-old'});
+   send({type:'browse-checkpoint-selected',sessionId:'s1',checkpointId:'../escape'});
+   await new Promise(resolve=>setTimeout(resolve,30));
+   assert.equal(messages.some(message=>message.type==='open-checkpoint'),false);
+   send({type:'browse-checkpoint-selected',sessionId:'s1',checkpointId:'cp-old'});
+   await wait(()=>messages.some(message=>message.type==='open-checkpoint'&&message.checkpointId==='cp-old'));
+   assert.equal(isWebviewMessage(messages.find(message=>message.type==='open-checkpoint')),true);
+  }finally{window.close();}
+ });
  it('shows causal hunk labels and limitations only for the matching investigation',async()=>{
   const dom=new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>',{url:'vscode-webview://test/',runScripts:'outside-only',pretendToBeVisual:true}),messages:Record<string,unknown>[]=[];
   Object.assign(dom.window,{acquireVsCodeApi:()=>({postMessage:(message:Record<string,unknown>)=>messages.push(message)})});

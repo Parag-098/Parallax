@@ -90,6 +90,19 @@ For task capture, a task end without a process-end event is `unknown`; VS Code's
 
 ## Test strategy
 
+The Windows terminal host probe uses an isolated VS Code user-data directory
+and a disposable workspace. On Windows, build the extension and compile tests
+with `npm run build:extension` and `npm run compile-tests`, then run
+`node out/test/integration/runTerminalHost.js`. The runner uses the cached
+VS Code 1.150.0 executable, or the path in `PARALLAX_VSCODE_EXECUTABLE`.
+The probe exercises real PowerShell shell-integration start/end events, default-off
+and disabled capture, stopped recording, two history sessions, reported success
+and failure exit codes, and sidecar metadata redaction. It disposes the terminal
+and stops recording. The probe never reads the shell execution output stream.
+Other shells, missing shell integration, and terminal interruption remain outside
+this host check. VS Code may report a shell-level failure code rather than the
+underlying process's exact exit code.
+
 The unified activity timeline includes recorded Claude Code, Copilot CLI, Cline and Cursor boundaries within the selected session's time range. These remain workspace observations and do not establish session membership or authorship. A provider failure is reported while healthy provider rows remain visible. Refresh reloads boundaries immediately. Cursor pages reuse the bounded view for up to 30 seconds, after which a changed result requires a refresh.
 
 Unit tests cover task and diagnostics sidecar validation, ordering, redaction, bounds, corruption, retention, concurrency, and reopening. The Extension Host covers task capture/redaction and diagnostic collection capture, default-off setting, severity counts, excluded URI suppression, and omission of diagnostic fields. Webview tests cover task filters/navigation and diagnostic exact-session/severity/unavailable-state handling. The diagnostic reader and renderer limit the selected-session page to 100 rows. Actual webview rendering after restart, diagnostic cancellation during host shutdown, and workspace mutation remain unverified. Workspace fingerprints belong to the separate Verification Recorder and are not part of either activity sidecar.

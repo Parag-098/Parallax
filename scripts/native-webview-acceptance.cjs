@@ -86,6 +86,24 @@ async function main() {
   await frame.getByRole('button', {name:'Start recording',exact:true}).click();
   await until(async () => (await frame.locator('body').innerText()).includes('Recording'), 'recording state');
   await until(async () => (await frame.locator('body').innerText()).includes('Workspace baseline'), 'session baseline').catch(async e=>{console.error('Frame state',await frame.locator('body').innerText());console.error('Profile',temp);throw e;});
+  await page.keyboard.press('Control+Shift+P');
+  await page.locator('.quick-input-widget input').waitFor();
+  await page.keyboard.type('Parallax: Create Checkpoint');
+  await sleep(700);
+  await page.keyboard.press('Enter');
+  await until(async()=>await page.locator('.quick-input-widget input').count()&&
+   await page.locator('.quick-input-widget input').inputValue()==='','checkpoint name input');
+  await page.keyboard.type('Accessibility checkpoint');
+  await page.keyboard.press('Enter');
+  await sleep(500);
+  await frame.getByRole('button',{name:'Refresh history'}).click();
+  await until(async()=> (await frame.locator('body').innerText()).includes('Accessibility checkpoint'),'checkpoint in sidebar');
+  const browse=frame.getByRole('button',{name:'Browse all checkpoints'});
+  await browse.focus();
+  await page.keyboard.press('Enter');
+  await until(async()=> (await page.locator('.quick-input-list').innerText()).includes('Accessibility checkpoint'),'checkpoint browser');
+  await page.keyboard.press('Enter');
+  await until(async()=>await frame.getByRole('combobox',{name:'Checkpoint file'}).count(),'selected checkpoint files');
   await page.keyboard.press('Control+p');
   await page.locator('.quick-input-widget input').waitFor();
   await page.keyboard.type('example.ts');

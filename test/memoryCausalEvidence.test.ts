@@ -13,6 +13,7 @@ import { HistoryStore } from '../src/core/store';
 import { manageMemory } from '../src/core/managedMemory';
 import { LocalInspection, loadInspectionConfig } from '../src/core/localInspection';
 import type { RegressionInvestigation } from '../src/core/regressionInvestigation';
+import { createCausalFixtureSession } from './causalSessionFixture';
 
 describe('causal-linked development notes', () => {
   it('validates reports for confirmed management and read-only inspection', async () => {
@@ -21,7 +22,7 @@ describe('causal-linked development notes', () => {
     const config = { directory, workspaceId, patterns: [], rootPrefixes: [] };
     try {
       const reports = new CausalResultStore(directory, workspaceId);
-      const investigation = { fingerprint: hashContent('investigation'), sessionId: randomUUID(),
+      const investigation = { fingerprint: hashContent('investigation'), sessionId: await createCausalFixtureSession(directory,workspaceId),
         passingRunId: randomUUID(), failingRunId: randomUUID(),
         changes: [{id:hashContent('change'),path:'private/hidden.ts',kind:'modified'}] } as unknown as RegressionInvestigation;
       await reports.add(investigation, { status: 'inconclusive', units: [], observations: [], cleanup: 'complete' },
@@ -64,7 +65,9 @@ describe('causal-linked development notes', () => {
       await fs.writeFile(file,'{broken');
       assert.equal(await resolve(evidence),false);
       await fs.writeFile(file,bytes);
-      await reports.remove(report.id);
+      await assert.rejects(reports.remove(report.id),/referenced/);
+      // Simulate external loss to verify read-only inspection filters stale evidence.
+      await fs.unlink(file);
       assert.equal(await resolve(evidence), false);
       await assert.rejects(manageMemory(config, 'add', draft, preview.confirmation), /unavailable/);
       const stale = await inspection.execute('memory');

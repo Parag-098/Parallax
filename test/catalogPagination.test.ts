@@ -10,6 +10,29 @@ import { collectCatalogPages } from '../src/core/catalogTraversal';
 import { searchHistory } from '../src/core/historySearch';
 
 describe('bounded catalog pagination',()=>{
+ it('reuses authoritative legacy page records without reading returned rows twice',async()=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-catalog-reuse-'));
+  try{
+   for(let i=0;i<40;i++){
+    const id='s'+i,checkpoint='c'+i;
+    await fs.writeFile(path.join(root,'session-'+id+'.json'),JSON.stringify({id,workspaceId:'workspace',startedAt:i}));
+    await fs.writeFile(path.join(root,'checkpoint-'+checkpoint+'.json'),JSON.stringify({
+     id:checkpoint,workspaceId:'workspace',sessionId:id,sequence:1,name:checkpoint,timestamp:i}));
+   }
+   const store=new HistoryStore(root,'workspace');
+   // Exercise the authoritative fallback independently of the migration batch size.
+   (store as unknown as {migrateCatalogBatch:()=>Promise<boolean>}).migrateCatalogBatch=async()=>false;
+   let sessionReads=0,checkpointReads=0;
+   const getSession=store.getSession.bind(store),getCheckpoint=store.getCheckpoint.bind(store);
+   store.getSession=async id=>{sessionReads++;return getSession(id);};
+   store.getCheckpoint=async id=>{checkpointReads++;return getCheckpoint(id);};
+   const sessions=await store.sessionsPage(5),checkpoints=await store.checkpointsPage(5);
+   assert.equal(sessions.complete,true);assert.equal(checkpoints.complete,true);
+   assert.deepEqual(sessions.items.map(item=>item.id),['s39','s38','s37','s36','s35']);
+   assert.deepEqual(checkpoints.items.map(item=>item.id),['c39','c38','c37','c36','c35']);
+   assert.equal(sessionReads,40);assert.equal(checkpointReads,40);
+  }finally{await fs.rm(root,{recursive:true,force:true});}
+ });
  it('reads legacy rows concurrently within a fixed bound and preserves cursor order',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-catalog-workers-'));
   try{

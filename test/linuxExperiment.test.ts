@@ -8,11 +8,14 @@ describe('Python experiment targets',()=>{
   it('accepts bounded unittest, pytest and doctest identifiers',()=>{
     validateExperimentTarget({testId:'test_module.Case.test_value',category:'assertion'});
     validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value',category:'error',framework:'pytest'});
+    validateExperimentTarget({testId:'tests/test_example.py::TestGroup::test_value[case-1]',category:'assertion',framework:'pytest'});
     validateExperimentTarget({testId:'example.py',category:'assertion',framework:'doctest'});
     for(const testId of ['../example.py','tests/example.py','-v','example.py::test_value','example'])
       assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'doctest'}));
     for(const testId of ['../test_example.py::test_value','/test_example.py::test_value',
-      'tests//test_example.py::test_value','test_example.py::test_value[one]','-q','test_example.py'])
+      'tests//test_example.py::test_value','test_example.py::test_value[../one]','test_example.py::test_value[]',
+      'test_example.py::test_value[sk-12345678901234567890]','test_example.py::test_value[github_pat_ABCDEFGHIJKLMNOPQRST]',
+      'test_example.py::test_value[xoxb-1234567890]','-q','test_example.py'])
       assert.throws(()=>validateExperimentTarget({testId,category:'assertion',framework:'pytest'}));
     assert.throws(()=>validateExperimentTarget({testId:'test_example.py::test_value',category:'assertion'}));
   });

@@ -14,7 +14,7 @@ import { summarizeDevelopmentSession } from './developmentSummary';
 import { deriveDevelopmentKnowledge, deriveProjectKnowledge } from './developmentKnowledge';
 import { compareHistoricalStates } from './historicalStateComparison';
 import { measureWorkspaceStorage } from './workspaceOverview';
-import { createMemoryCausalResolver, createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys } from './developmentMemoryEvidence';
+import { createMemoryActivityResolver, createMemoryCausalResolver, createMemoryTaskResolver, memoryEventKey, visibleMemoryEventKeys } from './developmentMemoryEvidence';
 import { latestPassingState } from './lastKnownWorkingState';
 import { ExperimentWorkspaceManager } from './experimentWorkspaces';
 import { auditContentStorage } from './contentStorageAudit';
@@ -314,9 +314,11 @@ export class LocalInspection {
        .filter(e=>e.kind!=='event'||!invalidSessions.has(e.sessionId)),this.config.patterns,this.config.rootPrefixes,isCancelled);
       let runs:Awaited<ReturnType<VerificationStore['runs']>>|undefined;
       const resolveTask=createMemoryTaskResolver(this.store,true);
+      const resolveActivity=createMemoryActivityResolver(this.store,true);
       const resolveCausal=createMemoryCausalResolver(this.store,this.config.patterns,this.config.rootPrefixes,true);
       const resolve=async(e:MemoryEvidence):Promise<boolean>=>{
         if(e.kind==='task')return resolveTask(e);
+        if(e.kind==='terminal'||e.kind==='debug')return resolveActivity(e);
         if(e.kind==='causal')return resolveCausal(e);
         if(e.kind==='verification'){
           const dir=path.join(this.config.directory,'verification');

@@ -67,6 +67,11 @@ File transition triggers classify recorded creates, modifications, deletions and
 
 While recording, select a visible file event and choose **Bookmark this point**. Enter a short name to save a checkpoint at that event's sequence. The host verifies the event identity and its visible origin using the current exclusions. Bookmarks currently require a complete provenance prefix within the first 5,000 events. They appear in the session's checkpoint list. A bookmark in an older session has no event added to that closed session.
 
+**Browse all checkpoints** opens a session-scoped picker with pages of up to
+100 checkpoints. Next and previous navigate without retaining the entire
+catalog. Selecting a checkpoint uses the existing validated checkpoint jump
+and file browser. An incomplete or changing catalog requires a retry.
+
 Names are stored locally and checked for likely credentials. Cancelling the name prompt changes no history. A full checkpoint is refused when its reconstructed paths include currently excluded files. Snapshot validation checks the active policy between content reads and before publication. A failed snapshot prevents checkpoint creation. A saved checkpoint whose timeline event fails is reported with its identifier.
 
 **Parallax: Summarize Development Session** reports recorded counts and linked verification observations. **Parallax: Summarize Development Day** scans up to 200 sessions and 5,000 events for a local calendar day, reports incomplete coverage and offers navigation to up to 100 recent observations. Verification counts use the run start date. Counts describe observed activity and do not estimate productivity.

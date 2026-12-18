@@ -2,7 +2,7 @@ import { HistoryEvent } from './model';
 
 export type RiskSeverity = 'info' | 'warning' | 'high';
 export type ConfiguredRiskSeverity = RiskSeverity | 'off';
-export type RiskRuleId = 'mass-deletion' | 'large-change-set' | 'test-removal' | 'dependency-manifest-change' | 'security-sensitive-path-change' | 'migration-path-change' | 'migration-destructive-sql' | 'secret-exposure';
+export type RiskRuleId = 'mass-deletion' | 'large-change-set' | 'test-removal' | 'dependency-manifest-change' | 'dependency-policy' | 'security-sensitive-path-change' | 'migration-path-change' | 'migration-destructive-sql' | 'secret-exposure';
 
 export interface RiskAnalysisPolicy {
   massDeletionThreshold: number;
@@ -41,6 +41,7 @@ export const DEFAULT_RISK_ANALYSIS_POLICY: RiskAnalysisPolicy = {
     'large-change-set': 'warning',
     'test-removal': 'warning',
     'dependency-manifest-change': 'info',
+    'dependency-policy': 'warning',
     'security-sensitive-path-change': 'warning',
     'migration-path-change': 'warning',
     'migration-destructive-sql': 'warning',
@@ -53,6 +54,7 @@ const rules: readonly RiskRuleId[] = [
   'large-change-set',
   'test-removal',
   'dependency-manifest-change',
+  'dependency-policy',
   'security-sensitive-path-change',
   'migration-path-change',
   'migration-destructive-sql',
@@ -114,6 +116,7 @@ export function analyzeSessionRiskSignals(
   secretExposureEventIds: ReadonlySet<string> = new Set<string>(),
   isPathVisible: (path: string) => boolean = () => true,
   destructiveMigrationEventIds:ReadonlySet<string> = new Set<string>(),
+  prohibitedDependencyEventIds:ReadonlySet<string> = new Set<string>(),
 ): RiskSignal[] {
   if (!Array.isArray(events) || !/^[a-f0-9]{64}$/.test(workspaceId) || !/^[\w-]{1,128}$/.test(sessionId)) {
     throw new Error('Invalid risk analysis context');
@@ -176,6 +179,15 @@ export function analyzeSessionRiskSignals(
     ));
   }
 
+  const prohibitedChanges=fileEvents.filter(event=>event.path?.split('/').at(-1)==='package.json'&&
+    !!event.contentHash&&prohibitedDependencyEventIds.has(event.id));
+  if(policy.severities['dependency-policy']!=='off'&&prohibitedChanges.length){
+    signals.push(makeSignal('dependency-policy',policy.severities['dependency-policy'],
+      'Prohibited dependency declaration',
+      `${prohibitedChanges.length} recorded manifest version(s) contain a newly observed or changed declaration on the configured prohibited package list.`,
+      'Review the linked manifest changes against the project dependency policy. Transitive dependencies are outside this check.',prohibitedChanges));
+  }
+
   const securityChanges = fileEvents.filter(event => touchedPaths(event).some(isSecuritySensitivePath));
   if (policy.severities['security-sensitive-path-change'] !== 'off' && securityChanges.length) {
     signals.push(makeSignal(
@@ -199,7 +211,7 @@ export function analyzeSessionRiskSignals(
   if(policy.severities['migration-destructive-sql']!=='off'&&destructiveMigrationEvents.length){
     signals.push(makeSignal('migration-destructive-sql',policy.severities['migration-destructive-sql'],
       'Potentially destructive migration SQL',
-      `${destructiveMigrationEvents.length} changed SQL version(s) contain a potentially destructive statement. The heuristic cannot determine deployment impact or whether the statement is newly introduced.`,
+      `${destructiveMigrationEvents.length} recorded SQL version(s) contain a potentially destructive batch newly observed or changed relative to available prior versions. The heuristic cannot determine deployment impact.`,
       'Review the migration and its rollback plan against the target database before deployment.',destructiveMigrationEvents));
   }
 

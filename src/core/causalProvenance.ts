@@ -43,22 +43,27 @@ export async function assertCausalEndpointProvenance(history:HistoryStore,sessio
   }
   for(const event of events.slice(2)){
     check();
+    if(!['create','modify','save','delete','rename'].includes(event.kind))continue;
+    if(event.kind!=='rename'&&event.oldPath!==undefined)throw new Error('Unexpected causal old path');
     if(event.kind==='rename'){
       if(!event.oldPath||!event.path)throw new Error('Incomplete causal rename');
       const oldVisible=visible(event.oldPath),newVisible=visible(event.path),prior=state.get(event.oldPath);
       if(!prior)throw new Error('Causal rename source is unavailable');
+      if(event.contentHash&&event.contentHash!==prior.hash||event.previousHash&&event.previousHash!==prior.hash)
+        throw new Error('Causal rename version is unavailable');
       state.delete(event.oldPath);
       state.set(event.path,{hash:prior.hash,visible:prior.visible&&oldVisible&&newVisible});
       continue;
     }
-    if(!event.path)continue;
+    if(!event.path)throw new Error('Incomplete causal file event');
     const allowed=visible(event.path),prior=state.get(event.path);
     if(event.kind==='delete'){state.delete(event.path);continue;}
     if(event.contentHash){
       validHash(event.contentHash);
       if(!prior&&event.kind!=='create')throw new Error('Causal file origin is unavailable');
+      if(event.previousHash&&prior?.hash!==event.previousHash)throw new Error('Causal previous version is unavailable');
       state.set(event.path,{hash:event.contentHash,visible:allowed&&(prior?.visible??true)});
-    }
+    }else throw new Error('Causal file content is unavailable');
     if(state.size>5000)throw new Error('Causal endpoint exceeds its file limit');
   }
   const aliases=new Set<string>(),files:[string,string][]=[];

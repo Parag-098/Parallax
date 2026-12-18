@@ -11,6 +11,7 @@ import { inspectBundle, prepareBundle, readBundleFile, writeNewBundle } from '..
 import { createVerificationState, VerificationStore } from '../src/core/verification';
 import { randomUUID } from 'crypto';
 import { renderReproductionReport } from '../src/core/reproductionReport';
+import { TaskActivityStore } from '../src/core/taskActivity';
 
 const exec=promisify(execFile);
 describe('portable reproduction bundles',()=>{
@@ -70,6 +71,30 @@ describe('portable reproduction bundles',()=>{
     await assert.rejects(prepareBundle(f.inspection,f.config,f.selection,{instructions:[instruction]}),/Unsafe/);
    const tampered=JSON.parse(bytes.toString()) as {verification:{status:string;result:string}[]};
    tampered.verification[0]!.result='failed';assert.throws(()=>inspectBundle(Buffer.from(JSON.stringify(tampered)),f.config));
+  }finally{await f.close();}
+ });
+ it('exports only explicitly linked completed task metadata in v3',async()=>{
+  const f=await fixture();
+  try{
+   const sessionId=f.selection[0]!.sessionId,runId=randomUUID(),other=randomUUID(),unlinked=randomUUID();
+   const tasks=new TaskActivityStore(path.join(f.directory,'black-box'),f.workspaceId);
+   for(const [id,linked] of [[runId,sessionId],[other,randomUUID()],[unlinked,undefined]] as const){
+    await tasks.append({schemaVersion:1,kind:'started',runId:id,workspaceId:f.workspaceId,
+     ...(linked?{sessionId:linked}:{}),taskCategory:'npm',startedAt:100});
+    await tasks.append({schemaVersion:1,kind:'completed',runId:id,workspaceId:f.workspaceId,endedAt:110,durationMs:10,outcome:'passed',exitCode:0});
+   }
+   const {bytes,summary}=await prepareBundle(f.inspection,f.config,f.selection,{taskRunIds:[runId]});
+   assert.equal(summary.schemaVersion,3);
+   assert.deepEqual(summary.tasks,[{runId,sessionId,category:'npm',startedAt:100,endedAt:110,outcome:'passed'}]);
+   assert.deepEqual(inspectBundle(bytes,f.config),summary);
+   assert.ok(!bytes.toString().includes('exitCode'));
+   assert.ok(renderReproductionReport(summary).includes('Linked task observations'));
+   await assert.rejects(prepareBundle(f.inspection,f.config,f.selection,{taskRunIds:[other]}),/task evidence/);
+   await assert.rejects(prepareBundle(f.inspection,f.config,f.selection,{taskRunIds:[unlinked]}),/unavailable/);
+   await assert.rejects(prepareBundle(f.inspection,f.config,f.selection,{taskRunIds:[runId,runId]}),/selection/);
+   const tampered=JSON.parse(bytes.toString()) as {tasks:Record<string,unknown>[]};
+   tampered.tasks[0]!.command='sensitive';
+   assert.throws(()=>inspectBundle(Buffer.from(JSON.stringify(tampered)),f.config),/fields/);
   }finally{await f.close();}
  });
  it('refuses content carried across an excluded rename even when a later snapshot contains it',async()=>{

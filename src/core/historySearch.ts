@@ -1,6 +1,9 @@
 import { isExcluded } from './excludes';
 import { Checkpoint, EventKind, HistoryEvent, Session } from './model';
 import { HistoryStore } from './store';
+import { createHash } from 'crypto';
+import type { HistoryCatalogCursor } from './store';
+import { createHistoricalPathVisibility } from './historicalPathAccess';
 
 export const DEFAULT_HISTORY_SEARCH_SEQUENCE_LIMIT = 25_000;
 export const DEFAULT_HISTORY_SEARCH_RESULT_LIMIT = 5_000;
@@ -28,6 +31,7 @@ export interface HistorySearchResult {
 }
 export interface HistorySearchOptions {
  excludePatterns?:string[];
+ multiRootPrefixes?:string[];
  maxSequenceSlots?:number;
  maxResults?:number;
  batchSize?:number;
@@ -187,3 +191,114 @@ export async function searchHistory(store:HistoryStore,input:string,options:Hist
 }
 
 function matchesSessionForScope(session:Session,clauses:HistorySearchClause[]):boolean{return clauses.every(clause=>clause.field!=='session'||contains(session.id,clause.value));}
+
+/** Host-only continuation. It contains no serializable history or query data. */
+export interface HistorySearchCursor { readonly kind:'history-search-cursor'; }
+export interface ResumableHistoryPage {
+ results:HistorySearchResult[]; nextCursor?:HistorySearchCursor; incomplete:boolean; scannedSequenceSlots:number;
+}
+interface ResumableHistoryState {
+ store:HistoryStore; fingerprint:string; phase:'sessions'|'checkpoints';
+ sessionCursor?:HistoryCatalogCursor; checkpointCursor?:HistoryCatalogCursor;
+ sessionQueue:Session[]; checkpointQueue:Checkpoint[];
+ sessionsDone:boolean; checkpointsDone:boolean; incomplete:boolean;
+ active?:{session:Session; first:number; next:number};
+}
+const historyCursors=new WeakMap<HistorySearchCursor,ResumableHistoryState>();
+function issuedCursor(state:ResumableHistoryState):HistorySearchCursor{
+ const cursor=Object.freeze({kind:'history-search-cursor' as const});historyCursors.set(cursor,state);return cursor;
+}
+function cursorAdvances(previous:HistoryCatalogCursor|undefined,next:HistoryCatalogCursor|undefined):boolean{
+ return !!next&&Number.isFinite(next.timestamp)&&next.timestamp>=0&&/^[-\w]{1,128}$/.test(next.id)&&
+  (!previous||next.timestamp<previous.timestamp||next.timestamp===previous.timestamp&&next.id>previous.id);
+}
+
+/** Traverse authoritative catalogs and event positions in bounded, resumable slices.
+ * Results are ordered within each slice. Catalog and event changes can make coverage
+ * incomplete; the cursor never escapes the extension host or persists to disk.
+ */
+export async function searchHistoryPage(store:HistoryStore,input:string,options:HistorySearchOptions={},
+ cursor?:HistorySearchCursor):Promise<ResumableHistoryPage>{
+ const query=parseHistorySearchQuery(input),patterns=(options.excludePatterns??[]).filter(value=>typeof value==='string'&&value.length<=4096).slice(0,256);
+ const prefixes=options.multiRootPrefixes??[],visible=createHistoricalPathVisibility(patterns,prefixes);
+ const fingerprint=createHash('sha256').update(JSON.stringify([input,patterns,prefixes])).digest('hex');
+ const prior=cursor?historyCursors.get(cursor):undefined;
+ if(cursor&&(!prior||prior.store!==store||prior.fingerprint!==fingerprint))throw new Error('History search continuation is no longer valid');
+ const state:ResumableHistoryState=prior?{...prior,sessionQueue:[...prior.sessionQueue],checkpointQueue:[...prior.checkpointQueue],
+  active:prior.active?{...prior.active}:undefined}:{store,fingerprint,phase:'sessions',sessionQueue:[],checkpointQueue:[],
+   sessionsDone:query.clauses.some(c=>c.field==='checkpoint'),checkpointsDone:!query.clauses.every(c=>c.field!=='path'&&(c.field!=='kind'||c.value==='checkpoint')),incomplete:false};
+ const slots=boundedOption(options.maxSequenceSlots,DEFAULT_HISTORY_SEARCH_SEQUENCE_LIMIT,1,DEFAULT_HISTORY_SEARCH_SEQUENCE_LIMIT);
+ const limit=boundedOption(options.maxResults,HISTORY_SEARCH_DISPLAY_PAGE_SIZE,1,HISTORY_SEARCH_DISPLAY_PAGE_SIZE);
+ const batch=boundedOption(options.batchSize,DEFAULT_BATCH_SIZE,1,1000);
+ const results:HistorySearchResult[]=[];let scannedSequenceSlots=0,scannedEvents=0,catalogRows=0;
+ const add=(r:HistorySearchResult)=>results.push(r);
+ const consider=(event:HistoryEvent,session:Session)=>{
+  if(event.workspaceId!==store.workspaceId||event.sessionId!==session.id){state.incomplete=true;return;}
+  scannedEvents++;const raw=[event.path,event.oldPath].filter((value):value is string=>!!value);
+  const paths=raw.every(visible)?raw:[];
+  if(paths.length===0&&!!(event.path||event.oldPath)||!matchesEvent(event,session,paths,query.clauses))return;
+  const displayPath=paths[0];add({type:'event',sessionId:event.sessionId,sequence:event.sequence,timestamp:event.timestamp,
+   title:clip(`${event.kind}${displayPath?` · ${displayPath}`:''}`),detail:clip(displayPath&&paths.length>1?`Also observed at ${paths[1]}`:event.name??event.id)});
+ };
+ while(results.length<limit&&scannedSequenceSlots<slots&&catalogRows<200){
+  throwIfCancelled(options);
+  if(state.phase==='sessions'){
+   if(state.active){
+    const active=state.active;
+    if(active.next<active.first){state.active=undefined;continue;}
+    const upper=active.next,lower=Math.max(active.first,upper-Math.min(batch,slots-scannedSequenceSlots)+1);
+    const events=lower===0?await store.eventsBetween(active.session.id,0,upper,Math.max(1,upper)):
+     await store.eventsBetween(active.session.id,lower-1,upper,upper-lower+1);
+    throwIfCancelled(options);
+    if(lower===0){const zero=(await store.eventPage(active.session.id,1,1))[0];throwIfCancelled(options);if(zero?.sequence===0)events.unshift(zero);}
+    const bySequence=new Map(events.map(event=>[event.sequence,event]));
+    while(active.next>=lower&&results.length<limit){
+     const event=bySequence.get(active.next);if(event)consider(event,active.session);else state.incomplete=true;
+     active.next--;scannedSequenceSlots++;
+    }
+    options.onProgress?.({scannedEvents,scannedSequenceSlots});continue;
+   }
+   if(!state.sessionQueue.length&&!state.sessionsDone){
+    const page=await store.sessionsPage(100,state.sessionCursor,options.isCancelled);throwIfCancelled(options);
+    state.incomplete||=!page.complete;
+    if(page.hasMore&&!cursorAdvances(state.sessionCursor,page.nextCursor)){state.incomplete=true;state.sessionsDone=true;continue;}
+    else{state.sessionCursor=page.nextCursor;state.sessionsDone=!page.hasMore;}
+    state.sessionQueue.push(...page.items);if(!state.sessionQueue.length){if(!state.sessionsDone){state.incomplete=true;state.sessionsDone=true;}continue;}
+   }
+   const session=state.sessionQueue.shift();
+   if(!session){state.phase='checkpoints';continue;}
+   catalogRows++;
+   if(!validSession(session,store.workspaceId)||!matchesSessionForScope(session,query.clauses))continue;
+   const first=await store.firstEvent(session.id);throwIfCancelled(options);
+   const last=first?(await store.eventPage(session.id,Number.MAX_SAFE_INTEGER,1))[0]:undefined;throwIfCancelled(options);
+   if(first&&last&&first.sessionId===session.id&&last.sessionId===session.id&&first.workspaceId===store.workspaceId&&
+    last.workspaceId===store.workspaceId&&first.sequence>=0&&last.sequence>=first.sequence){
+    if(first.sequence>1)state.incomplete=true;
+    state.active={session,first:first.sequence,next:last.sequence};
+   }
+   else if(first||last)state.incomplete=true;
+   if(matchesSession(session,query.clauses))add({type:'session',sessionId:session.id,sequence:state.active?.next??0,
+    timestamp:session.startedAt,title:`Session · ${new Date(session.startedAt).toLocaleString()}`,detail:clip(session.id)});
+   continue;
+  }
+  if(!state.checkpointQueue.length&&!state.checkpointsDone){
+   const page=await store.checkpointsPage(100,state.checkpointCursor,options.isCancelled);throwIfCancelled(options);
+   state.incomplete||=!page.complete;
+   if(page.hasMore&&!cursorAdvances(state.checkpointCursor,page.nextCursor)){state.incomplete=true;state.checkpointsDone=true;continue;}
+   else{state.checkpointCursor=page.nextCursor;state.checkpointsDone=!page.hasMore;}
+   state.checkpointQueue.push(...page.items);if(!state.checkpointQueue.length){if(!state.checkpointsDone){state.incomplete=true;state.checkpointsDone=true;}continue;}
+  }
+  const checkpoint=state.checkpointQueue.shift();
+  if(!checkpoint)break;
+  catalogRows++;const session=await store.getSession(checkpoint.sessionId);throwIfCancelled(options);
+  if(!session||!validSession(session,store.workspaceId)||!validCheckpoint(checkpoint,store.workspaceId,new Map([[session.id,session]]))){state.incomplete=true;continue;}
+  if(matchesCheckpoint(checkpoint,session,query.clauses))add({type:'checkpoint',sessionId:checkpoint.sessionId,sequence:checkpoint.sequence,
+   timestamp:checkpoint.timestamp,title:clip(checkpoint.name),detail:`Checkpoint · ${session.id.slice(0,8)}`});
+ }
+ throwIfCancelled(options);
+ if(state.active&&state.active.next<state.active.first)state.active=undefined;
+ const more=!!state.active||state.phase==='sessions'&&(!state.sessionsDone||state.sessionQueue.length>0)||
+  !state.checkpointsDone||state.checkpointQueue.length>0;
+ return{results:results.sort(compareResults),scannedSequenceSlots,incomplete:state.incomplete,
+  ...(more?{nextCursor:issuedCursor(state)}:{})};
+}

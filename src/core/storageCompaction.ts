@@ -29,6 +29,7 @@ import type { RegressionInvestigation } from './regressionInvestigation';
 import { assertManualTaskHistory, inspectManualTaskRecords, ManualTaskMaintenanceRow } from './manualTaskMaintenance';
 import type { Checkpoint, HistoryEvent } from './model';
 import type { HistoryStore } from './store';
+import { validateNote } from './developmentMemory';
 
 const HASH = /^[a-f0-9]{64}$/;
 const MARKER = '.parallax-history-import-incomplete';
@@ -132,7 +133,8 @@ const readFile = readCompactionFile;
 
 /** Copy-only compaction for a closed, file-history-only store. Unknown domains fail closed. */
 async function plan(config: InspectionConfig, output: string, cancelled: () => boolean, outputCreated = false,
- maintenanceCheck?:()=>Promise<void>, copySidecars=false, sidecarWriter?:HistoryStore,catalogLocked=false): Promise<Plan & { references:Set<string>; parentIdentity:{dev:bigint;ino:bigint} }> {
+ maintenanceCheck?:()=>Promise<void>, copySidecars=false, sidecarWriter?:HistoryStore,catalogLocked=false,
+ deletionMemoryValidation=false): Promise<Plan & { references:Set<string>; parentIdentity:{dev:bigint;ino:bigint} }> {
  const root = config.directory;
  if (!path.isAbsolute(root) || !HASH.test(config.workspaceId) || !path.isAbsolute(output) ||
      !same(path.resolve(output), output) || !same(await fs.realpath(root), root))
@@ -216,8 +218,8 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
   }
  }
  if(copySidecars&&sidecarNames.length&&(!sidecarWriter||sidecarData)){
-  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:true,verificationEvidence:true,
-   causal:names.includes('causal-results-v1'),taskEvidence:names.includes('black-box')},cancelled,!sidecarWriter,sidecarWriter);
+  const prepared=await prepareHistorySidecarArchive(config,{verification:true,memory:!deletionMemoryValidation,verificationEvidence:true,
+   causal:names.includes('causal-results-v1'),taskEvidence:!deletionMemoryValidation&&names.includes('black-box')},cancelled,!sidecarWriter,sidecarWriter);
   const envelope=JSON.parse(prepared.bytes.toString('utf8')) as {verification:{entries:unknown[];links:unknown[];evidence:unknown[]}|null;memory:unknown[]|null;omitted:{verification:number;memory:number}};
   inspectHistorySidecarArchive(prepared.bytes,config,config.workspaceId);
   if(envelope.omitted.verification||envelope.omitted.memory)throw new Error('Sidecar records cannot be copied without loss');
@@ -240,7 +242,12 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
     const expected=dir==='memory-v1'?envelope.memory??[]:
      child==='verification-v1.jsonl'?envelope.verification?.entries??[]:
      child==='verification-history-links-v1.jsonl'?envelope.verification?.links??[]:envelope.verification?.evidence??[];
-    if(dir==='memory-v1'?JSON.stringify(rows[0])!==text||!expected.some(row=>object(row)&&row.id+'.json'===child&&JSON.stringify(row)===text):
+    if(dir==='memory-v1'&&deletionMemoryValidation){
+     // The deletion planner validates selected references against its locked
+     // activity and history inventory before publishing any mutation.
+     const note=validateNote(rows[0],config.workspaceId,child.slice(0,-5));
+     if(JSON.stringify(note)!==text)throw new Error('Noncanonical memory note');
+    }else if(dir==='memory-v1'?JSON.stringify(rows[0])!==text||!expected.some(row=>object(row)&&row.id+'.json'===child&&JSON.stringify(row)===text):
      canonical(rows)!==text||canonical(rows)!==canonical(expected))
      throw new Error('Sidecar contains unvalidated or changed records');
     for(const row of rows){
@@ -252,7 +259,7 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
    const after=await fs.lstat(full,{bigint:true});
    if(after.dev!==info.dev||after.ino!==info.ino||!after.isDirectory()||after.isSymbolicLink())throw new Error('Sidecar directory changed');
   }
-  if(memoryCount!==(envelope.memory?.length??0)||
+  if(!deletionMemoryValidation&&memoryCount!==(envelope.memory?.length??0)||
    (envelope.verification?.entries.length&&!present.has('verification/verification-v1.jsonl'))||
    (envelope.verification?.links.length&&!present.has('verification/verification-history-links-v1.jsonl'))||
    (envelope.verification?.evidence.length&&!present.has('verification/verification-evidence-v1.jsonl')))
@@ -624,9 +631,9 @@ async function plan(config: InspectionConfig, output: string, cancelled: () => b
 
 /** Inventory for a maintenance operation while its shared recorder lease is held. */
 export async function inspectClosedStorage(config:InspectionConfig,quarantine:string,exists:boolean,
- checkLease:()=>Promise<void>,cancelled:()=>boolean=()=>false,sidecarWriter?:HistoryStore,catalogLocked=false){
+ checkLease:()=>Promise<void>,cancelled:()=>boolean=()=>false,sidecarWriter?:HistoryStore,catalogLocked=false,deletionMemoryValidation=false){
  await checkLease();
- return plan(config,quarantine,cancelled,exists,checkLease,!!sidecarWriter,sidecarWriter,catalogLocked);
+ return plan(config,quarantine,cancelled,exists,checkLease,!!sidecarWriter,sidecarWriter,catalogLocked,deletionMemoryValidation);
 }
 
 export async function compactStorage(config: InspectionConfig, output: string, confirmation?: string,

@@ -36,7 +36,7 @@ describe('historical semantic binding evidence',()=>{
   const excludedResult=historicalSemanticBindings({...before,...excluded},{...after,...excluded},'lib/src/core.ts');
   assert.equal(excludedResult.status,'bounded');assert.deepEqual(excludedResult.entries,[]);
  });
- it('withholds cross-project evidence for references and indirect targets',()=>{
+ it('withholds cross-project evidence for references and dependent targets',()=>{
   const files={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
    'lib/core.ts':'export function value() { return 1; }',
    'lib/dependency.ts':'export const n = 1;',
@@ -45,13 +45,98 @@ describe('historical semantic binding evidence',()=>{
    {'app/tsconfig.json':'{"references":[{"path":"../lib"}]}'},
    {'app/tsconfig.json':'{"compilerOptions":{"rootDir":"."}}'},
    {'lib/core.ts':"import { n } from './dependency'; export function value() { return n; }"},
-   {'lib/core.ts':"export type Value = import('./dependency').N; export function value() { return 1; }"},
-   {'app/barrel.ts':"export { value } from '../lib/core';",'app/use.ts':"import { value } from './barrel';"}
+   {'lib/core.ts':"export type Value = import('./dependency').N; export function value() { return 1; }"}
   ];
   for(const extra of cases){
    const input={...files,...extra};
    assert.deepEqual(historicalSemanticBindings(input,input,'lib/core.ts').entries,[]);
   }
+ });
+ it('follows explicit re-exports inside an independently configured consumer project',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':
+   '{"compilerOptions":{"baseUrl":".","paths":{"@lib":["../lib/core"]}}}',
+   'lib/core.ts':'export interface Old { value: number }',
+   'app/inner.ts':"export type { Old as Inner } from '@lib';",
+   'app/barrel.ts':"export type { Inner as Public } from './inner';",
+   'app/use.ts':"import type { Public as Local } from './barrel';"};
+  const after={...before,'lib/core.ts':'export interface New { value: number }',
+   'app/inner.ts':"export type { New as Inner } from '@lib';"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/use.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+  const badImport={...before,'app/use.ts':"import { Public as Local } from './barrel';"};
+  const invalid=historicalSemanticBindings(badImport,{...after,'app/use.ts':badImport['app/use.ts']},'lib/core.ts');
+  assert.equal(invalid.status,'incomplete');assert.deepEqual(invalid.entries,[]);
+  for(const barrel of ["export * from './inner';","export { Public } from './barrel';",
+   "export type { Inner as Public } from './inner'; export type { Inner as Public } from './inner';"]){
+   const unsupported=historicalSemanticBindings({...before,'app/barrel.ts':barrel},{...after,'app/barrel.ts':barrel},'lib/core.ts');
+   assert.deepEqual(unsupported.entries,[]);
+  }
+ });
+ it('follows unique wildcard exports across a project boundary and preserves type-only edges',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
+   'lib/core.ts':'export class Old { value = 1; }',
+   'app/inner.ts':"export * from '../lib/core';",
+   'app/barrel.ts':"export type * from './inner';",
+   'app/use.ts':"import type { Old as Local } from './barrel';"};
+  const after={...before,'lib/core.ts':'export class New { value = 1; }',
+   'app/use.ts':"import type { New as Local } from './barrel';"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'bounded');assert.equal(result.entries[0]?.consumer,'app/use.ts');
+  assert.equal(result.entries[0]?.relation,'rename-candidate');
+  const invalid=historicalSemanticBindings({...before,'app/use.ts':"import { Old as Local } from './barrel'; new Local();"},
+   {...after,'app/use.ts':"import { New as Local } from './barrel'; new Local();"},'lib/core.ts');
+  assert.equal(invalid.status,'incomplete');assert.deepEqual(invalid.entries,[]);
+ });
+ it('withholds wildcard conflicts, unresolved sources, cycles and overlong chains',()=>{
+  const before={'core.ts':'export function oldName() { return 1; }',
+   'other.ts':'export function oldName() { return 2; }',
+   'a.ts':"export * from './core';",'b.ts':"export * from './a';",
+   'use.ts':"import { oldName as run } from './b';"};
+  const after={...before,'core.ts':'export function newName() { return 1; }',
+   'other.ts':'export function newName() { return 2; }','use.ts':"import { newName as run } from './b';"};
+  assert.equal(historicalSemanticBindings(before,after,'core.ts').entries[0]?.relation,'rename-candidate');
+  const bad:Record<string,string>[]=[
+   {'b.ts':"export * from './a'; export * from './other';"},
+   {'b.ts':"export * from './a'; export const oldName = 3; export const newName = 4;"},
+   {'b.ts':"export * from './a'; export * from './missing';"},
+   {'a.ts':"export * from './b';",'b.ts':"export * from './a';"},
+   {'b.ts':"export * as namespace from './a';"}
+  ];
+  for(const changes of bad){
+   const result=historicalSemanticBindings({...before,...changes},{...after,...changes},'core.ts');
+   assert.deepEqual(result.entries,[],JSON.stringify(changes));
+  }
+  const long={'c.ts':"export * from './b';",'d.ts':"export * from './c';",'e.ts':"export * from './d';",
+   'use.ts':"import { oldName as run } from './e';"};
+  const longAfter={...long,'use.ts':"import { newName as run } from './e';"};
+  assert.deepEqual(historicalSemanticBindings({...before,...long},{...after,...longAfter},'core.ts').entries,[]);
+ });
+ it('marks conflicting cross-project barrel declarations incomplete',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
+   'lib/core.ts':'export function foo() { return 1; }',
+   'app/barrel.ts':"export { foo as publicName } from '../lib/core'; export const publicName = 2;",
+   'app/use.ts':"import { publicName } from './barrel'; publicName();"};
+  const after={...before,'lib/core.ts':'export function bar() { return 1; }',
+   'app/barrel.ts':"export { bar as publicName } from '../lib/core'; export const publicName = 2;"};
+  const result=historicalSemanticBindings(before,after,'lib/core.ts');
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+ });
+ it('marks implicit cross-project directory index resolution incomplete',()=>{
+  const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{}',
+   'lib/index.ts':'export function foo() { return 1; }',
+   'app/barrel.ts':"export { foo as publicName } from '../lib';",
+   'app/use.ts':"import { publicName } from './barrel'; publicName();"};
+  const after={...before,'lib/index.ts':'export function bar() { return 1; }',
+   'app/barrel.ts':"export { bar as publicName } from '../lib';"};
+  const result=historicalSemanticBindings(before,after,'lib/index.ts');
+  assert.equal(result.status,'incomplete');assert.deepEqual(result.entries,[]);
+  const explicit=historicalSemanticBindings({...before,'app/barrel.ts':before['app/barrel.ts'].replace("'../lib'","'../lib/index'")},
+   {...after,'app/barrel.ts':after['app/barrel.ts'].replace("'../lib'","'../lib/index'")},'lib/index.ts');
+  assert.equal(explicit.status,'bounded');assert.equal(explicit.entries[0]?.relation,'rename-candidate');
+  const mixed=historicalSemanticBindings({...before,'app/direct.ts':"import { foo as run } from '../lib/index';"},
+   {...after,'app/direct.ts':"import { bar as run } from '../lib/index';"},'lib/index.ts');
+  assert.equal(mixed.status,'incomplete');assert.equal(mixed.entries[0]?.consumer,'app/direct.ts');
  });
  it('checks cross-project explicit path aliases and inherited wildcard mappings',()=>{
   const before={'lib/tsconfig.json':'{}','app/tsconfig.json':'{"extends":"../tsconfig.base.json"}',
@@ -191,7 +276,7 @@ describe('historical semantic binding evidence',()=>{
    }
   }
  });
- it('bounds explicit re-export chains and withholds cycles, wildcards and conflicting exports',()=>{
+ it('bounds re-export chains and withholds cycles and conflicting exports',()=>{
   const chain=(name:string):Record<string,string>=>({
    'core.ts':'export function '+name+'() { return 1; }',
    'a.ts':"export { "+name+" as a } from './core';",
@@ -205,7 +290,7 @@ describe('historical semantic binding evidence',()=>{
   assert.equal(historicalSemanticBindings(before,after,'core.ts').entries[0]?.relation,'rename-candidate');
   const unsupported:Record<string,string>[]=[
    {'use.ts':"import { e as run } from './e';"},
-   {'b.ts':"export * from './a';"},
+   {'b.ts':"export * from './a'; export * from './a';"},
    {'b.ts':"export { c as b } from './c';"},
    {'b.ts':"export { a as b } from './a'; export { a as b } from './a';"}
   ];

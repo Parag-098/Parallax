@@ -168,3 +168,7 @@ Named-only configurations without a canonical `tsconfig.json` leave project memb
 Dependency graphs and impact references also resolve inherited aliases when one canonical project includes every recorded TypeScript source as a root, with at most 75 files and 1 MiB of source text. JavaScript sources, multiple projects and unresolved membership retain the conservative fallback.
 
 Development notes can also link saved causal experiment reports. See [causal-linked notes](memory-causal-evidence.md) for validation, archive behavior and limitations.
+
+Completed terminal runs and debug boundaries can also be linked locally.
+See [activity-linked notes](memory-activity-evidence.md) for validation and
+archive limitations.

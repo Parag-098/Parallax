@@ -338,6 +338,9 @@ def test_teardown(broken_teardown):
 class TestGroup:
     def test_pass(self):
         pass
+@pytest.mark.parametrize('value', [1, 2], ids=['one', 'two'])
+def test_parameter(value):
+    assert value == 1
 """
     with tempfile.TemporaryDirectory(prefix='parallax-pytest-check-') as root:
         data = fixture.encode()
@@ -362,6 +365,8 @@ class TestGroup:
             return answer
         assert run('test_pass')['outcome'] == 'pass'
         assert run('TestGroup::test_pass')['outcome'] == 'pass'
+        assert run('test_parameter[one]')['outcome'] == 'pass'
+        assert run('test_parameter[two]')['outcome'] == 'target-failure'
         first, second = run('test_assertion'), run('test_assertion')
         assert first['outcome'] == 'target-failure' and first['signature'] == second['signature'], (first, second)
         assert run('test_assertion', 'error')['outcome'] == 'other-failure'
@@ -374,7 +379,10 @@ class TestGroup:
         result = subprocess.run(['/usr/bin/python3', '-I', HELPER], input=json.dumps(bad),
                                 text=True, capture_output=True, timeout=20)
         assert result.returncode == 0 and json.loads(result.stdout)['outcome'] == 'other-failure'
-        for target in ('../test_example.py::test_pass', 'test_example.py::test_pass[x]', '-q'):
+        for target in ('../test_example.py::test_pass', 'test_example.py::test_pass[../x]',
+                       'test_example.py::test_pass[sk-12345678901234567890]',
+                       'test_example.py::test_pass[github_pat_ABCDEFGHIJKLMNOPQRST]',
+                       'test_example.py::test_pass[xoxb-1234567890]', '-q'):
             try:
                 module.validate(dict(base, nonce=uuid.uuid4().hex, testId=target, category='assertion'))
                 raise AssertionError('unsafe pytest target accepted')

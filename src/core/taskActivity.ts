@@ -1,5 +1,6 @@
 import { reclaimDeadWriterLock } from './reclaimWriterLock';
 import { publishDurableSidecar } from './durableSidecar';
+import { assertHistoryActivityWritable } from './historyLinkedActivityWriter';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
@@ -158,7 +159,13 @@ export class TaskActivityStore {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
 
-  constructor(private readonly root: string, readonly workspaceId: string, limits: TaskActivityStoreLimits = {}) {
+  static forHistory(historyRoot:string,workspaceId:string,limits:TaskActivityStoreLimits={}):TaskActivityStore {
+    if(!path.isAbsolute(historyRoot))throw new Error('Invalid task history location');
+    const root=path.resolve(historyRoot);return new TaskActivityStore(path.join(root,'black-box'),workspaceId,limits,root);
+  }
+
+  constructor(private readonly root: string, readonly workspaceId: string, limits: TaskActivityStoreLimits = {},
+    private readonly historyRoot?:string) {
     if (!HASH.test(workspaceId)) throw new Error('Invalid task activity workspace identity');
     this.file = path.join(root, 'task-events-v1.jsonl');
     this.lockFile = `${this.file}.lock`;
@@ -270,8 +277,12 @@ export class TaskActivityStore {
     const serialized = JSON.stringify(entry);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_ENTRY_BYTES) throw new Error('Task activity record exceeds its size limit');
     await this.serialize(() => this.withFileLock(async () => {
+      await assertHistoryActivityWritable(this.historyRoot,this.workspaceId);
       const raw = await this.readRaw();
       const entries = this.parseEntries(raw);
+      const start=entry.kind==='started'?entry:entries.find((row):row is TaskActivityStarted=>row.kind==='started'&&row.runId===entry.runId);
+      const authorized=async()=>{await assertHistoryActivityWritable(this.historyRoot,this.workspaceId,start?.sessionId);return true;};
+      await authorized();
       entries.push(entry);
       summarizeTaskActivity(entries);
       const contentFor = (rows: readonly TaskActivityEntry[]): string => rows.length ? `${rows.map(row => JSON.stringify(row)).join('\n')}\n` : '';
@@ -283,7 +294,7 @@ export class TaskActivityStore {
       if (!entries.some(row => row.runId === entry.runId)) throw new Error('Task activity limits cannot retain this run');
       summarizeTaskActivity(entries);
       const content = contentFor(entries);
-      await publishDurableSidecar(this.file, content);
+      await publishDurableSidecar(this.file, content, this.historyRoot?authorized:undefined);
     }));
   }
 

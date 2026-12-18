@@ -13,6 +13,7 @@ import { createVerificationState, VerificationStore } from '../src/core/verifica
 import { TaskActivityStore } from '../src/core/taskActivity';
 import { createMemoryTaskResolver } from '../src/core/developmentMemoryEvidence';
 import { CausalResultStore } from '../src/core/causalResults';
+import { verificationMutationPathId } from '../src/core/verificationMutationPath';
 import { createFileCausalChangePlan, deriveCausalHunks } from '../src/core/causalChangePlan';
 import { buildRegressionInvestigation } from '../src/core/regressionInvestigation';
 import { importHistorySidecarArchive, inspectHistorySidecarArchive, prepareHistorySidecarArchive,
@@ -105,7 +106,9 @@ describe('opt-in history sidecar archives',()=>{
   const store=new VerificationStore(path.join(source,'verification'),workspaceId);
   const evidence={schemaVersion:1 as const,runId,workspaceId,environment:{basis:'extension-host' as const,before:hashContent('host'),after:hashContent('host')},
    tests:{basis:'configured-jest-json' as const,complete:true,cases:[{id:hashContent('test identity'),status:'passed' as const}]},
-   mutations:{basis:'vscode-file-events' as const,coverage:'observed-only' as const,fileEvents:1,documentChanges:0}};
+   mutations:{basis:'vscode-file-events' as const,coverage:'observed-only' as const,fileEvents:1,documentChanges:0,
+    paths:{basis:'sha256-manifest-path-v1' as const,pathCase:'posix' as const,coverage:'observed-only' as const,
+     entries:[{id:verificationMutationPathId('src/example.ts','posix'),fileEvents:1,documentChanges:0}]}}};
   await store.appendEvidence(evidence);
   const old=await prepareHistorySidecarArchive(config,{verification:true,memory:false});
   assert.equal(old.summary.schemaVersion,2);assert.equal(old.summary.verification?.evidence,undefined);

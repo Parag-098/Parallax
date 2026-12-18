@@ -1,0 +1,6 @@
+{
+  "workload": "16 linear synthetic changes, one culprit",
+  "manual": { "calls": 11, "milliseconds": 0.0909, "culprit": "change-11" },
+  "causal": { "calls": 18, "milliseconds": 1.4302, "units": ["change-11"] },
+  "bisect": { "calls": 4, "milliseconds": 898.7787, "revision": 11 }
+}

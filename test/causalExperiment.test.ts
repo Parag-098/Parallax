@@ -87,4 +87,21 @@ describe('causal experiment controls',()=>{
       await assertCausalEndpointProvenance(store,session.id,4,createVerificationState({'src/a.py':b},true,0),[]);
     }finally{await fs.rm(root,{recursive:true,force:true});}
   });
+  it('does not establish causal lineage from metadata content or hashless edits',async()=>{
+    const root=await fs.mkdtemp(path.join(os.tmpdir(),'parallax-causal-metadata-'));
+    try{
+      const workspaceId=hashContent('workspace'),store=new HistoryStore(root,workspaceId),session=await store.startSession();
+      const a=await store.storeContent('a'),b=await store.storeContent('b');
+      const common={schemaVersion:1 as const,workspaceId,sessionId:session.id,timestamp:1};
+      await store.append({...common,id:'start',sequence:1,kind:'session-start'},1000);
+      await store.append({...common,id:'base',sequence:2,kind:'workspace-baseline'},1000);
+      await store.snapshot(session.id,2,{'src/a.py':a,'private/b.py':b},true);
+      await store.append({...common,id:'metadata',sequence:3,kind:'checkpoint',path:'src/a.py',contentHash:b},1000);
+      await assert.rejects(assertCausalEndpointProvenance(store,session.id,3,
+        createVerificationState({'src/a.py':b},true,0),['private/**']),/excluded|match/);
+      await store.append({...common,id:'unknown',sequence:4,kind:'modify',path:'src/a.py'},1000);
+      await assert.rejects(assertCausalEndpointProvenance(store,session.id,4,
+        createVerificationState({'src/a.py':a},true,0),['private/**']),/unavailable/);
+    }finally{await fs.rm(root,{recursive:true,force:true});}
+  });
 });

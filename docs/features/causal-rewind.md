@@ -3,6 +3,11 @@
 - Status: Partial
 - Architecture: [ADR 0005](../architecture/decisions/0005-causal-experiment-isolation.md)
 
+The [synthetic search comparison](../benchmarks/causal-variants.md) measures
+manual sequential inspection, the minimizer and Git bisect on one linear
+fixture. Real test execution costs and interacting changes require separate
+evaluation.
+
 ## Scope
 
 Parallax compares compatible passing and failing verification records and identifies file-level changes between their linked historical endpoints. This comparison describes observed differences. A controlled experiment can test whether a subset reproduces the selected failure under the available provider. The result is evidence about the tested files and conditions, and cannot establish a unique root cause.

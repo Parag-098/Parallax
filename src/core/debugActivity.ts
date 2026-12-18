@@ -1,5 +1,6 @@
 import { reclaimDeadWriterLock } from './reclaimWriterLock';
 import { publishDurableSidecar } from './durableSidecar';
+import { assertHistoryActivityWritable } from './historyLinkedActivityWriter';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import * as os from 'os';
@@ -34,7 +35,13 @@ export class DebugActivityStore {
   private readonly maxEntries: number;
   private readonly maxBytes: number;
 
-  constructor(private readonly root: string, readonly workspaceId: string, limits: DebugActivityStoreLimits = {}) {
+  static forHistory(historyRoot:string,workspaceId:string,limits:DebugActivityStoreLimits={}):DebugActivityStore {
+    if(!path.isAbsolute(historyRoot))throw new Error('Invalid debug history location');
+    const root=path.resolve(historyRoot);return new DebugActivityStore(path.join(root,'black-box'),workspaceId,limits,root);
+  }
+
+  constructor(private readonly root: string, readonly workspaceId: string, limits: DebugActivityStoreLimits = {},
+    private readonly historyRoot?:string) {
     if (!path.isAbsolute(root)||!HASH.test(workspaceId)) throw new Error('Invalid debug activity workspace identity');
     this.maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
     this.maxBytes = limits.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -168,6 +175,7 @@ export class DebugActivityStore {
     if (Buffer.byteLength(serialized, 'utf8') > MAX_RECORD_BYTES) throw new Error('Debug activity record exceeds its size limit');
     return this.serialize(async()=>await this.withRoot(true,(directory,check)=>this.withFileLock(directory,check,async () => {
       await check();if(authorized&&!await authorized())return false;
+      await assertHistoryActivityWritable(this.historyRoot,this.workspaceId,observation.sessionId);
       const entries = this.parseEntries(await this.readRaw(directory));
       if (entries.some(item => item.observationId === observation.observationId)) throw new Error('Duplicate debug activity observation');
       entries.push(observation);
@@ -175,7 +183,7 @@ export class DebugActivityStore {
       const contentFor = (rows: readonly DebugObservation[]): string => rows.length ? `${rows.map(row => JSON.stringify(row)).join('\n')}\n` : '';
       while (entries.length > this.maxEntries || Buffer.byteLength(contentFor(entries), 'utf8') > this.maxBytes) entries.shift();
       if (!entries.some(item => item.observationId === observation.observationId)) throw new Error('Debug activity limits cannot retain this observation');
-      const allowed=async()=>{await check();return authorized?await authorized():true;};
+      const allowed=async()=>{await check();await assertHistoryActivityWritable(this.historyRoot,this.workspaceId,observation.sessionId);return authorized?await authorized():true;};
       if(!await allowed())return false;
       return publishDurableSidecar(path.join(directory,'debug-observations-v1.jsonl'),contentFor(entries),allowed);
     }))??false);

@@ -63,7 +63,7 @@ Selecting an event, checkpoint, or session result focuses the timeline on the ma
 - If an event result's sequence (including legacy sequence zero) or another positive result sequence is no longer present when selected, the timeline keeps its current position and reports that the historical position is unavailable.
 - A query reads up to 5,000 session records and 5,000 checkpoint records, scans at most 25,000 sequence slots across those sessions, prioritizes newer sessions and newer sequence ranges, retains up to 5,000 ordered result records, and reveals them in 200-result UI pages. The UI labels results incomplete when migration, concurrent changes or a bound may omit matches.
 - Date filters apply to the scanned portion. An old date may return no matches while the UI reports that older history was not scanned.
-- Cancellation takes effect between storage operations; it cannot interrupt a file read already in progress. Legacy backfill opens at most 32 source metadata records per call and advances a filename cursor; the implementation streams the flat storage directory to discover the next batch, so migration discovery time still grows with the number of root entries. Warm catalog queries read a compact state file and only the requested source page.
+- Cancellation takes effect between storage operations; it cannot interrupt a file read already in progress. Legacy backfill advances a filename cursor by up to 512 source metadata records per batch, with at most 16 concurrent metadata reads per store; the implementation streams the flat storage directory to discover the next batch, so migration discovery time still grows with the number of root entries. Warm catalog queries read a compact state file and only the requested source page.
 - The UI can page through the retained result list without rescanning. It does not continue beyond the 25,000-sequence scan cap or 5,000-result retention cap; narrower filters are needed when either cap is reached.
 
 ## Acceptance criteria
@@ -76,7 +76,7 @@ Selecting an event, checkpoint, or session result focuses the timeline on the ma
 - [x] Search reads only local history and does not require a network connection.
 - [x] A missing or corrupt sparse event index is rebuilt without rewriting event history.
 - [x] Results are revealed in user-driven pages without rescanning, and an in-progress bounded scan can be cancelled between storage reads.
-- [x] A checksummed catalog index is rebuilt from legacy source records in 32-row batches; pages cap source reads, revalidate source-directory changes, and expose incomplete migration/overflow coverage.
+- [x] A checksummed catalog index is rebuilt from legacy source records in batches of up to 512 rows; pages cap source reads, revalidate source-directory changes, and expose incomplete migration/overflow coverage.
 - [x] A reproducible 25,000-slot fixture records query latency and retained heap use. Snapshot retention also streams checkpoint metadata and snapshot filenames; a 1,200-checkpoint fixture verifies newest-20, current-write, event-anchor, and checkpoint-anchor preservation plus stale cleanup. Maintenance scans remain linear in store entries and skip pruning when the event prefix cannot be validated safely.
 
 ## Test strategy
@@ -102,3 +102,22 @@ The sidebar loads sessions in 100-row pages through **Load older sessions**, ret
 Metadata search traverses up to 5,000 session rows and 5,000 checkpoint rows. Results still report truncation when a catalog or event limit is reached. Content search traverses up to 3,000 catalog sessions before applying its separate 100-session processing limit. Incomplete or stale indexes and pages beyond the 1,000-row index head use a bounded read-only directory scan of authoritative records. Directory scans stop at 100,000 entries and may fail on larger stores. Concurrent directory changes make the result incomplete. The scan can be expensive for large stores.
 
 Metadata searches open event bounds on demand and stop opening older event streams once the scan budget is exhausted. Checkpoint-only queries skip event streams, while path and non-checkpoint-kind queries skip the checkpoint catalog. The Windows 5,000-session fixture measured 1.95 seconds for an older-session metadata query after the catalog traversal improvement, compared with 9.58 seconds previously. These are local fixture measurements.
+
+## Resumable search
+
+The VS Code search commands offer a continuation for the next bounded slice.
+Metadata traversal continues through session and checkpoint catalog pages and
+event positions. Content traversal scans forward within each session to retain
+visible path provenance across slices. Results are sorted within each slice.
+The host holds opaque cursors bound to the store, query and visibility policy;
+changing the workspace or policy requires a new search. A continuation does not
+recover pruned data or establish provenance for missing history. Legacy
+catalogs may still report incomplete coverage.
+# Catalog paging
+
+When an index is incomplete or its 1,000-row head is exhausted, paging scans
+the authoritative session or checkpoint metadata. The page reuses the
+validated records from that scan, avoiding a second read of each returned
+file. Catalog source stamps still detect concurrent changes. The fallback
+remains bounded to 100,000 directory entries and can require a full scan per
+page.

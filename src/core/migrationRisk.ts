@@ -3,7 +3,7 @@ import { isMigrationLikePath } from './riskAnalysis';
 
 /** Only SQL files under recognized migration paths are inspected. */
 export function isMigrationSqlCandidate(event:HistoryEvent):boolean{
- return (event.kind==='create'||event.kind==='modify'||event.kind==='save')&&!!event.contentHash&&
+ return (event.kind==='create'||event.kind==='modify'||event.kind==='save')&&
   typeof event.path==='string'&&event.path.toLowerCase().endsWith('.sql')&&isMigrationLikePath(event.path);
 }
 

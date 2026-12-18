@@ -15,6 +15,7 @@ import { VerificationStore, createVerificationState } from '../../../src/core/ve
 import { inventoryWorkspace } from '../../../src/core/inventory';
 import { watchVerificationMutations } from '../../../src/verificationMutationWatch';
 import { verificationProfileFingerprint } from '../../../src/core/verificationExecution';
+import { verificationMutationManifestPath, verificationMutationPathId } from '../../../src/core/verificationMutationPath';
 import { restoreTemporaryPath } from '../../../src/core/restore';
 import { reconstructAt, reconstructWorkspaceAt } from '../../../src/core/reconstruct';
 import { containsLikelySecret } from '../../../src/core/secretDetection';
@@ -552,7 +553,7 @@ async function exerciseVerificationCommand(root:vscode.Uri,storage:string):Promi
    const changes=vscode.workspace.onDidChangeTextDocument(event=>{if(event.document.uri.toString()===document.uri.toString()&&event.contentChanges.length)deliveredChanges++;});
    const mutationProfile={id:'integration-mutation-probe',label:'Mutation evidence probe',program:program!,
     args:['-e',`const fs=require('fs'),[started,release]=process.argv.slice(1);fs.writeFileSync(started,'ready');const timer=setInterval(()=>{if(fs.existsSync(release))clearInterval(timer);},25);`,startedMarker,releaseMarker],
-    cwd:'.',timeoutMs:20000,evidence:{mutations:true}};
+    cwd:'.',timeoutMs:20000,evidence:{mutations:true,mutationPaths:true}};
    await updateGlobalSetting('verificationProfiles',[mutationProfile]);
    const mutationErrors:string[]=[];
    const running=withVerificationUiStubs(()=>Promise.resolve(vscode.commands.executeCommand('parallax.runVerification')),
@@ -575,7 +576,11 @@ async function exerciseVerificationCommand(root:vscode.Uri,storage:string):Promi
    assert.strictEqual(mutationRun.before.fingerprint,mutationRun.after?.fingerprint,'the transient change returns to the original endpoint');
    assert.strictEqual(mutationRun.stateRelation,'incomplete','observed changes prevent an exact-state claim');
    const evidence=await verificationStore.evidence(mutationRun.runId);
-   assert.ok(evidence?.mutations&&evidence.mutations.documentChanges>=2,`delivered document changes are recorded without paths: ${JSON.stringify(evidence?.mutations)}`);
+   assert.ok(evidence?.mutations&&evidence.mutations.documentChanges>=2,`delivered document changes are recorded without raw paths: ${JSON.stringify(evidence?.mutations)}`);
+   const manifestPath=verificationMutationManifestPath(path.relative(root.fsPath,mutationFile).replace(/\\/g,'/'),root.toString(),vscode.workspace.workspaceFolders?.length??0);
+   const id=verificationMutationPathId(manifestPath,process.platform==='win32'?'win32':'posix');
+   assert.ok(evidence?.mutations?.paths?.entries.some(row=>row.id===id&&row.documentChanges>=2),'the observed document matches its hashed manifest path ID');
+   assert.ok(!JSON.stringify(evidence.mutations).includes(path.basename(mutationFile)),'mutation evidence omits the raw path');
   }finally{await Promise.all([mutationFile,startedMarker,releaseMarker].map(file=>fs.unlink(file).catch(()=>undefined)));}
   const rootFolder=vscode.workspace.getWorkspaceFolder(root);assert.ok(rootFolder);
   const watcherDescriptor=Object.getOwnPropertyDescriptor(vscode.workspace,'createFileSystemWatcher');

@@ -118,7 +118,7 @@ function validateNote(value:unknown,workspaceId:string):asserts value is Develop
  if(typeof n.id!=='string'||!UUID.test(n.id)||n.workspaceId!==workspaceId||!Number.isSafeInteger(n.createdAt)||n.createdAt<0||
   n.category!==undefined&&!MEMORY_CATEGORIES.includes(n.category)||n.decision!==undefined&&!object(n.decision)||
   typeof n.text!=='string'||privateText(n.text)||n.decision&&Object.values(n.decision).some(v=>typeof v!=='string'||privateText(v))||
-  n.schemaVersion!==(n.evidence?.kind==='causal'?6:n.evidence?.kind==='task'?5:n.evidence?.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined)?4:n.decision?3:n.category?2:1)||Buffer.byteLength(JSON.stringify(n),'utf8')>16*1024)
+  n.schemaVersion!==(n.evidence?.kind==='terminal'||n.evidence?.kind==='debug'?7:n.evidence?.kind==='causal'?6:n.evidence?.kind==='task'?5:n.evidence?.kind==='event'&&(n.evidence.file!==undefined||n.evidence.checkpointId!==undefined)?4:n.decision?3:n.category?2:1)||Buffer.byteLength(JSON.stringify(n),'utf8')>16*1024)
   throw new Error('Invalid or private archived memory');
  const draft=validateMemoryDraft(workspaceId,{text:n.text,evidence:n.evidence,...(n.category?{category:n.category}:{}),...(n.decision?{decision:n.decision}:{})});
  if(draft.text!==n.text)throw new Error('Noncanonical archived memory');

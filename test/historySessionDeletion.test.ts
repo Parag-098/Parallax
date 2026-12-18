@@ -8,8 +8,15 @@ import { HistoryStore, snapshotHash } from '../src/core/store';
 import { DevelopmentMemoryStore } from '../src/core/developmentMemory';
 import { createVerificationState, VerificationStore } from '../src/core/verification';
 import { DiagnosticActivityStore, DiagnosticObservation } from '../src/core/diagnosticActivity';
+import { TaskActivityStore } from '../src/core/taskActivity';
+import { TerminalActivityStore } from '../src/core/terminalActivity';
+import { DebugActivityStore } from '../src/core/debugActivity';
 import { deleteHistorySessions, initializeDeletionCatalogLock, restoreDeletedHistory } from '../src/core/historySessionDeletion';
 import { createMaintenanceFixtureDirectory, maintenanceFixtureParent } from './maintenanceFixture';
+import { CausalResultStore } from '../src/core/causalResults';
+import { buildRegressionInvestigation } from '../src/core/regressionInvestigation';
+import { createFileCausalChangePlan } from '../src/core/causalChangePlan';
+import { hashContent } from '../src/core/content';
 
 describe('closed session deletion',function(){
  this.timeout(120000);
@@ -63,11 +70,181 @@ describe('closed session deletion',function(){
    coverage:'observed-only',fileEvents:1,documentChanges:0}});
   return {store,runId};
  }
+ async function causalSession(){
+  const history=new HistoryStore(root,workspaceId);await history.acquireWriterLease();
+  let sessionId:string;
+  const initial=hashContent('initial\n'),changed=hashContent('changed\n');
+  try{
+   const session=await history.startSession();sessionId=session.id;
+   await history.storeContent('initial\n');await history.storeContent('changed\n');
+   const append=async(sequence:number,kind:'session-start'|'workspace-baseline'|'modify'|'session-end',extra:object={})=>
+    history.append({schemaVersion:1,id:randomUUID(),workspaceId,sessionId,sequence,timestamp:Date.now(),kind,...extra},100);
+   await append(1,'session-start');await append(2,'workspace-baseline',{metadata:{files:'1',complete:'true'}});
+   await history.snapshot(sessionId,2,{'src/a.ts':initial},true);
+   await append(3,'modify',{path:'src/a.ts',previousHash:initial,contentHash:changed});
+   await append(4,'session-end');await history.endSession(session);
+  }finally{await history.releaseWriterLease();}
+  const verification=VerificationStore.forHistory(root,workspaceId),profileFingerprint=hashContent('profile');
+  let failed='';
+  for(const [result,sequence,content,startedAt] of [['passed',2,initial,30],['failed',3,changed,50]] as const){
+   const runId=randomUUID(),state=createVerificationState({'src/a.ts':content},true,0);
+   if(result==='failed')failed=runId;
+   await verification.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId,profileId:'unit',profileFingerprint,startedAt,before:state});
+   await verification.append({schemaVersion:1,kind:'completed',runId,workspaceId,profileId:'unit',endedAt:startedAt+10,durationMs:10,
+    result,exitCode:result==='passed'?0:1,after:state,stateRelation:'exact'});
+   for(const phase of ['before','after'] as const)await verification.appendHistoryLink({schemaVersion:1,kind:'endpoint-link',
+    workspaceId,runId,phase,sessionId,sequence,rootCount:1,fingerprint:state.fingerprint,linkedAt:startedAt});
+  }
+  const investigation=await buildRegressionInvestigation(new HistoryStore(root,workspaceId,true),verification,failed,[]);
+  const causal=new CausalResultStore(root,workspaceId),before=new Set((await causal.list()).reports.map(report=>report.id));
+  await causal.add(investigation,{status:'inconclusive',units:[],observations:[],cleanup:'complete'},createFileCausalChangePlan(investigation));
+  const report=(await causal.list()).reports.find(row=>!before.has(row.id));assert.ok(report);
+  const note=await new DevelopmentMemoryStore(root,workspaceId).add('Review causal evidence',{kind:'causal',reportId:report.id},async()=>true,'experiment');
+  return {sessionId,investigation,report,note,causal};
+ }
+ test('deletes and restores only validated causal reports and directly linked notes',async()=>{
+  const a=await causalSession(),b=await causalSession();
+  const memory=new DevelopmentMemoryStore(root,workspaceId);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(preview.causalReports,[a.report.id]);assert.deepEqual(preview.memoryNotes,[a.note.id]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual((await a.causal.list()).reports.map(row=>row.id),[b.report.id]);
+  assert.deepEqual((await memory.list()).notes.map(row=>row.id),[b.note.id]);
+  await assert.rejects(a.causal.add(a.investigation,{status:'inconclusive',units:[],observations:[],cleanup:'complete'},
+   createFileCausalChangePlan(a.investigation)),/session was deleted/);
+  const restore=await restoreDeletedHistory(config,backup);assert.deepEqual(restore.causalReports,[a.report.id]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await a.causal.list()).reports.map(row=>row.id)),new Set([a.report.id,b.report.id]));
+  assert.deepEqual(new Set((await memory.list()).notes.map(row=>row.id)),new Set([a.note.id,b.note.id]));
+ });
+ test('refuses unknown causal notes and forged backed-up reports',async()=>{
+  const a=await causalSession(),memory=new DevelopmentMemoryStore(root,workspaceId);
+  const unknown=await memory.add('Unknown report',{kind:'causal',reportId:randomUUID()},async()=>true);
+  await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/associate causal memory/);
+  await memory.remove(unknown.id);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  const journalPath=path.join(backup,'journal.json');
+  const journal=JSON.parse(await fs.readFile(journalPath,'utf8')) as {data:{files:{name:string;hash:string;size:number}[]};sha256:string};
+  const entry=journal.data.files.find(file=>file.name==='causal-results-v1/'+a.report.id+'.json')!;
+  const forged=Buffer.from(JSON.stringify({...a.report,fingerprint:'b'.repeat(64)}));
+  const digest=(value:Buffer|string)=>createHash('sha256').update(value).digest('hex');
+  entry.hash=digest(forged);entry.size=forged.length;
+  await fs.writeFile(path.join(backup,'objects',entry.hash),forged);
+  journal.sha256=digest(JSON.stringify(journal.data));await fs.writeFile(journalPath,JSON.stringify(journal));
+  await assert.rejects(restoreDeletedHistory(config,backup),/Invalid|unlinked|causal/i);
+  assert.equal((await a.causal.list()).reports.length,0);assert.equal((await memory.list()).notes.length,0);
+ });
+ test('rejects a causal write queued behind a pending deletion',async()=>{
+  const a=await causalSession(),lock=path.join(root,'causal-results-v1','.write-lock');
+  const pending=path.join(root,'.parallax-history-deletion-pending');
+  await fs.mkdir(lock);const queued=a.causal.add(a.investigation,{status:'inconclusive',units:[],observations:[],cleanup:'complete'},
+   createFileCausalChangePlan(a.investigation));
+  try{
+   await fs.writeFile(pending,'fixture');await fs.rmdir(lock);
+   await assert.rejects(queued,/deletion is pending/);
+  }finally{await fs.rm(pending,{force:true});await fs.rmdir(lock).catch(()=>undefined);}
+  assert.equal((await a.causal.list()).reports.length,1);
+ });
  async function diagnosticFor(sessionId:string):Promise<DiagnosticObservation>{
   const session=await new HistoryStore(root,workspaceId,true).getSession(sessionId);assert.ok(session);
   return {schemaVersion:1,kind:'observation',observationId:randomUUID(),workspaceId,sessionId,
    observedAt:session.startedAt,sampledUris:1,diagnostics:{error:1,warning:0,information:0,hint:0},truncated:false};
  }
+ test('deletes and restores only explicitly linked task, terminal and debug activity',async()=>{
+  const a=await linkedMemorySession('activity a'),b=await linkedMemorySession('activity b');
+  const history=new HistoryStore(root,workspaceId,true),sa=await history.getSession(a.sessionId),sb=await history.getSession(b.sessionId);
+  assert.ok(sa);assert.ok(sb);
+  const tasks=TaskActivityStore.forHistory(root,workspaceId),terminals=TerminalActivityStore.forHistory(root,workspaceId),debug=DebugActivityStore.forHistory(root,workspaceId);
+  const ta=randomUUID(),tb=randomUUID(),unlinked=randomUUID(),terminalA=randomUUID(),terminalB=randomUUID(),debugA=randomUUID(),debugB=randomUUID();
+  for(const [runId,sessionId,startedAt] of [[ta,a.sessionId,sa.startedAt],[tb,b.sessionId,sb.startedAt]] as const){
+   await tasks.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId,taskCategory:'npm',startedAt});
+   const endedAt=runId===ta?sa.endedAt!+1:startedAt;
+   await tasks.append({schemaVersion:1,kind:'completed',runId,workspaceId,endedAt,durationMs:endedAt-startedAt,outcome:'passed',exitCode:0});
+  }
+  await tasks.append({schemaVersion:1,kind:'started',runId:unlinked,workspaceId,taskCategory:'other',startedAt:sa.startedAt});
+  for(const [runId,sessionId,startedAt] of [[terminalA,a.sessionId,sa.startedAt],[terminalB,b.sessionId,sb.startedAt]] as const){
+   await terminals.append({schemaVersion:1,kind:'started',runId,workspaceId,sessionId,startedAt});
+   await terminals.append({schemaVersion:1,kind:'completed',runId,workspaceId,endedAt:runId===terminalA?sa.endedAt!+1:startedAt,exitCode:0});
+  }
+  const debugIds:string[]=[];
+  for(const [runId,sessionId,observedAt] of [[debugA,a.sessionId,sa.startedAt],[debugB,b.sessionId,sb.startedAt]] as const){
+   for(const phase of ['started','terminated'] as const){
+    // Equal timestamps are sorted by ID in the sidecar, so termination can appear first.
+    const observationId=runId===debugB?(phase==='started'?'ffffffff-ffff-4fff-bfff-ffffffffffff':'00000000-0000-4000-8000-000000000000'):randomUUID();
+    if(runId===debugA)debugIds.push(observationId);
+    await debug.append({schemaVersion:1,kind:'boundary',observationId,runId,workspaceId,sessionId,phase,
+     observedAt:runId===debugA&&phase==='terminated'?sa.endedAt!+1:observedAt});}
+  }
+  const memory=new DevelopmentMemoryStore(root,workspaceId),accept=async()=>true;
+  const taskNote=await memory.add('Task evidence',{kind:'task',sessionId:a.sessionId,runId:ta},accept);
+  const terminalNote=await memory.add('Terminal evidence',{kind:'terminal',sessionId:a.sessionId,runId:terminalA},accept);
+  const debugNote=await memory.add('Debug evidence',{kind:'debug',sessionId:a.sessionId,runId:debugA,observationId:debugIds[0]!},accept);
+  const otherNote=await memory.add('Other terminal',{kind:'terminal',sessionId:b.sessionId,runId:terminalB},accept);
+  const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+  assert.deepEqual(new Set(preview.memoryNotes),new Set([taskNote.id,terminalNote.id,debugNote.id]));
+  assert.deepEqual(preview.taskRuns,[ta]);assert.deepEqual(preview.terminalRuns,[terminalA]);
+  assert.deepEqual(preview.debugObservations,debugIds.sort());assert.equal(preview.backupMayContainOtherActivityMetadata,true);
+  await deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation);
+  assert.deepEqual((await memory.list()).notes.map(n=>n.id),[otherNote.id]);
+  assert.deepEqual(new Set((await tasks.runs()).map(run=>run.runId)),new Set([tb,unlinked]));
+  assert.deepEqual((await terminals.runs()).map(run=>run.runId),[terminalB]);
+  assert.deepEqual(new Set((await debug.observations()).map(row=>row.runId)),new Set([debugB]));
+  await assert.rejects(tasks.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,sessionId:a.sessionId,taskCategory:'npm',startedAt:sa.startedAt}),/session was deleted/);
+  await assert.rejects(terminals.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,sessionId:a.sessionId,startedAt:sa.startedAt}),/session was deleted/);
+  await assert.rejects(debug.append({schemaVersion:1,kind:'boundary',observationId:randomUUID(),runId:randomUUID(),workspaceId,sessionId:a.sessionId,phase:'started',observedAt:sa.startedAt}),/session was deleted/);
+  const restore=await restoreDeletedHistory(config,backup);assert.deepEqual(restore.taskRuns,[ta]);
+  await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(new Set((await memory.list()).notes.map(n=>n.id)),new Set([taskNote.id,terminalNote.id,debugNote.id,otherNote.id]));
+  assert.deepEqual(new Set((await tasks.runs()).map(run=>run.runId)),new Set([ta,tb,unlinked]));
+  assert.equal((await terminals.runs()).length,2);assert.equal((await debug.observations()).length,4);
+  const forged=await memory.add('Mismatched evidence',{kind:'terminal',sessionId:a.sessionId,runId:terminalB},accept);
+  await assert.rejects(deleteHistorySessions(config,path.join(temp,'other-backup'),[a.sessionId]),/not linked/);
+  await memory.remove(forged.id);
+ });
+ test('recovers interrupted activity replacement and fences queued writers',async()=>{
+  const a=await linkedMemorySession('activity'),history=new HistoryStore(root,workspaceId,true),s=await history.getSession(a.sessionId);assert.ok(s);
+  const tasks=TaskActivityStore.forHistory(root,workspaceId),start={schemaVersion:1 as const,kind:'started' as const,
+   runId:randomUUID(),workspaceId,sessionId:a.sessionId,taskCategory:'npm' as const,startedAt:s.startedAt};
+  await tasks.append(start);
+  const maintenance=require('../src/core/storageGarbageCollection') as typeof import('../src/core/storageGarbageCollection');
+  const original=maintenance.writeNew,dir=path.join(root,'black-box');
+  Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(args[0]===dir&&args[2]==='task-events-v1.jsonl')throw new Error('injected activity publication failure');
+   return original(...args);
+  }});
+  try{
+   const preview=await deleteHistorySessions(config,backup,[a.sessionId]);
+   await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId],preview.confirmation),/interrupted/);
+  }finally{Object.defineProperty(maintenance,'writeNew',{configurable:true,writable:true,value:original});}
+  await assert.rejects(tasks.append({...start,runId:randomUUID()}),/deletion is pending/);
+  const restore=await restoreDeletedHistory(config,backup);await restoreDeletedHistory(config,backup,restore.confirmation);
+  assert.deepEqual(await tasks.entries(),[start]);
+ });
+ test('refuses malformed, foreign or unlinked activity without creating a backup',async()=>{
+  const a=await linkedMemorySession('activity'),history=new HistoryStore(root,workspaceId,true),s=await history.getSession(a.sessionId);assert.ok(s);
+  const tasks=TaskActivityStore.forHistory(root,workspaceId),start={schemaVersion:1 as const,kind:'started' as const,
+   runId:randomUUID(),workspaceId,sessionId:a.sessionId,taskCategory:'npm' as const,startedAt:s.startedAt};
+  await tasks.append(start);
+  const file=path.join(root,'black-box','task-events-v1.jsonl'),original=await fs.readFile(file,'utf8');
+  for(const bad of [{...start,sessionId:randomUUID()},{...start,workspaceId:'b'.repeat(64)},{...start,command:'private command'}]){
+   await fs.writeFile(file,JSON.stringify(bad)+'\n');await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]));
+  }
+  await fs.writeFile(file,original);await assert.rejects(fs.stat(backup),{code:'ENOENT'});
+ });
+ test('refuses deletion while a task writer holds the shared lock',async()=>{
+  const a=await linkedMemorySession('activity'),history=new HistoryStore(root,workspaceId,true),s=await history.getSession(a.sessionId);assert.ok(s);
+  const tasks=TaskActivityStore.forHistory(root,workspaceId);
+  const durable=require('../src/core/durableSidecar') as typeof import('../src/core/durableSidecar');
+  const original=durable.publishDurableSidecar;let entered!:()=>void,release!:()=>void;
+  const started=new Promise<void>(resolve=>{entered=resolve;}),continueWrite=new Promise<void>(resolve=>{release=resolve;});
+  Object.defineProperty(durable,'publishDurableSidecar',{configurable:true,writable:true,value:async(...args:Parameters<typeof original>)=>{
+   if(path.basename(args[0])==='task-events-v1.jsonl'){entered();await continueWrite;}return original(...args);
+  }});
+  const writing=tasks.append({schemaVersion:1,kind:'started',runId:randomUUID(),workspaceId,sessionId:a.sessionId,taskCategory:'npm',startedAt:s.startedAt});
+  try{await started;await assert.rejects(deleteHistorySessions(config,backup,[a.sessionId]),/Black Box writer/);}
+  finally{release();await writing;Object.defineProperty(durable,'publishDurableSidecar',{configurable:true,writable:true,value:original});}
+ });
  test('deletes and restores only session-linked diagnostics while preserving unrelated rows',async()=>{
   const a=await linkedMemorySession('diagnostics a'),b=await linkedMemorySession('diagnostics b');
   const store=DiagnosticActivityStore.forHistory(root,workspaceId),one=await diagnosticFor(a.sessionId),two=await diagnosticFor(b.sessionId);

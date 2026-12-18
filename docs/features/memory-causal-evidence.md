@@ -8,6 +8,8 @@ Users may attach a development note to a saved causal experiment report in the c
 
 Schema v6 adds the causal reference. Existing note schemas remain readable. The extension, CLI and read-only inspection resolve the reference against the workspace's validated local report. Missing, deleted, corrupt or foreign reports make the note unavailable. Reports and their source paths are not copied into note text.
 
+Explicit report deletion refuses reports referenced by a development note. Remove the linked note first. Unreadable memory also blocks report deletion until it has been inspected and repaired. The deletion guard holds the memory writer lock before the causal writer lock, consistent with sidecar maintenance.
+
 The report must have a validated change plan whose paths are visible under the current exclusions. Legacy reports without a path plan cannot be linked. Likely credential-bearing paths or labels also prevent linking.
 
 History archives include a causal-linked note only when the corresponding validated report is included. Other archives omit the note and count it in the omission summary. Import checks the reference against the archived report set.

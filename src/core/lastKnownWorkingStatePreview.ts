@@ -2,6 +2,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import { constants as fsConstants } from 'fs';
+import { assertStableStorageIdentity, sameStableStorageIdentity } from './storageIdentity';
 
 export const LAST_KNOWN_WORKING_STATE_PREVIEW_MARKER='.parallax-lkw-preview.json';
 export const MAX_LAST_KNOWN_WORKING_STATE_PREVIEW_MARKER_BYTES=1024;
@@ -65,6 +66,41 @@ export async function readLastKnownWorkingStatePreviewMarker(root:string,tempora
   if(!afterMarkerStat.isFile()||afterMarkerStat.isSymbolicLink()||afterMarkerStat.dev!==openedStat.dev||afterMarkerStat.ino!==openedStat.ino||!samePath(path.dirname(afterRoot),realTemporary))return;
   return parseLastKnownWorkingStatePreviewMarker(JSON.parse(buffer.subarray(0,bytesRead).toString('utf8')) as unknown);
  }catch{return;}finally{await handle?.close().catch(()=>undefined);}
+}
+
+/**
+ * Recognize a generated root inside a marked multi-root preview. Passing the
+ * workspace file additionally requires the exact generated workspace path.
+ * A child remains recognized if the workspace file was renamed or removed.
+ */
+export async function readLastKnownWorkingStatePreviewChildMarker(root:string,temporaryDirectory=os.tmpdir(),
+ workspaceFile?:string):Promise<LastKnownWorkingStatePreviewMarker|undefined>{
+ if(typeof root!=='string'||!path.isAbsolute(root)||root.includes('\0'))return;
+ const child=path.resolve(root),parent=path.dirname(child),name=path.basename(child);
+ if(!/^root-[a-f0-9]{12}$/.test(name)||!isManagedLastKnownWorkingStatePreviewRoot(parent,temporaryDirectory))return;
+ const samePath=(left:string,right:string)=>process.platform==='win32'?left.toLowerCase()===right.toLowerCase():left===right;
+ const expectedWorkspace=path.join(parent,'Parallax.code-workspace');
+ if(workspaceFile!==undefined&&(typeof workspaceFile!=='string'||!path.isAbsolute(workspaceFile)||
+  !samePath(path.resolve(workspaceFile),expectedWorkspace)))return;
+ try{
+  const [parentBefore,childBefore,workspaceBefore,realParent,realChild,realTemporary]=await Promise.all([
+   fs.lstat(parent,{bigint:true}),fs.lstat(child,{bigint:true}),workspaceFile===undefined?undefined:fs.lstat(expectedWorkspace,{bigint:true}),
+   fs.realpath(parent),fs.realpath(child),fs.realpath(temporaryDirectory)
+  ]);
+  if(!parentBefore.isDirectory()||parentBefore.isSymbolicLink()||!childBefore.isDirectory()||childBefore.isSymbolicLink()||
+   workspaceBefore&&(!workspaceBefore.isFile()||workspaceBefore.isSymbolicLink())||!samePath(path.dirname(realParent),realTemporary)||
+   !samePath(realChild,path.join(realParent,name)))return;
+  assertStableStorageIdentity(parentBefore);assertStableStorageIdentity(childBefore);if(workspaceBefore)assertStableStorageIdentity(workspaceBefore);
+  const marker=await readLastKnownWorkingStatePreviewMarker(parent,temporaryDirectory);
+  if(!marker)return;
+  const [parentAfter,childAfter,workspaceAfter]=await Promise.all([
+   fs.lstat(parent,{bigint:true}),fs.lstat(child,{bigint:true}),workspaceFile===undefined?undefined:fs.lstat(expectedWorkspace,{bigint:true})
+  ]);
+  if(!parentAfter.isDirectory()||parentAfter.isSymbolicLink()||!childAfter.isDirectory()||childAfter.isSymbolicLink()||
+   workspaceAfter&&(!workspaceAfter.isFile()||workspaceAfter.isSymbolicLink())||!sameStableStorageIdentity(parentBefore,parentAfter)||
+   !sameStableStorageIdentity(childBefore,childAfter)||workspaceBefore&&(!workspaceAfter||!sameStableStorageIdentity(workspaceBefore,workspaceAfter)))return;
+  return marker;
+ }catch{return;}
 }
 
 export function workspaceRecordingEnabled(configuredEnabled:boolean,isHistoricalPreview:boolean):boolean{

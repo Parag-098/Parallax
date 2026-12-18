@@ -9,6 +9,30 @@ Parallax can create named independent local copies of a selected, verified histo
 
 These manual copies are ordinary directories with the current user's permissions. They have no execution isolation. The separate Linux provider used by Causal Rewind has its own launch requirements and never runs a command in a manual workspace.
 
+## Explicit Codex launch
+
+From the trusted local source workspace, choose **Manage Experiment Workspaces**,
+select an active copy and choose **Launch Codex in copy**. Select the native
+Codex executable, enter a task and review the executable, copy path and task
+before confirming. The launch uses the documented
+[Codex CLI exec interface](https://developers.openai.com/codex/cli/reference/)
+with an explicit working directory, requested workspace-write sandbox and
+ephemeral session. Codex uses the user's configuration and rules. The copy need not be a
+Git repository. No shell command string is constructed.
+
+Codex may send source and the task to its model provider. Authentication and
+provider access are the user's responsibility. The task may appear in process
+arguments and terminal output is visible in the terminal. Sandbox enforcement
+depends on the installed Codex version and platform. The managed copy is an
+ordinary directory and does not provide a security boundary. Close the terminal
+to stop the run. No changes are merged automatically. Parallax does not capture
+the output or infer authorship. The user must review changes before merging.
+
+The launch validates the selected executable and copy again after confirmation.
+Executable publisher identity and actual provider delivery require user
+verification. The focused tests check argument construction and rejection
+behavior without invoking a model.
+
 ## Lifecycle
 
 The extension stores up to eight copies under its global storage directory. Each copy has a versioned ownership marker and a separate record with the source workspace, verification run, endpoint fingerprint, creation time, and original file references. Source materialization requires a complete single-root endpoint, verified content, visible provenance, and current exclusion and credential checks. The initial copy is verified against the endpoint manifest. A marker reserves its own filename.

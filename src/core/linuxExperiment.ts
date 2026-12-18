@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import * as path from 'path';
+import { containsLikelySecret } from './secretDetection';
 
 export interface LinuxExperimentLimits {
   diskBytes:number;
@@ -63,7 +64,7 @@ export function createLinuxTerminationGuard(child:Pick<ChildProcess,'kill'>,onSt
 
 const HASH=/^[a-f0-9]{64}$/;
 const TEST=/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}$/;
-const PYTEST=/^(?:[A-Za-z_][A-Za-z0-9_-]*\/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}$/;
+const PYTEST=/^(?:[A-Za-z_][A-Za-z0-9_-]*\/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}(?:\[[A-Za-z0-9_.-]{1,32}\])?$/;
 const DOCTEST=/^[A-Za-z_][A-Za-z0-9_]*\.py$/;
 const digest=(value:unknown):string=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function checkLimits(l:LinuxExperimentLimits):void {
@@ -81,7 +82,7 @@ export function validateExperimentTarget(target:LinuxExperimentTarget):void {
   const framework=target.framework??'unittest';
   if(typeof target.testId!=='string'||target.testId.length>256||
     !(framework==='unittest'?TEST.test(target.testId):framework==='pytest'?PYTEST.test(target.testId):framework==='doctest'&&DOCTEST.test(target.testId))||
-    !['assertion','error'].includes(target.category))throw new Error('Invalid Python test target');
+    !['assertion','error'].includes(target.category)||framework==='pytest'&&containsLikelySecret(target.testId))throw new Error('Invalid Python test target');
 }
 
 /**

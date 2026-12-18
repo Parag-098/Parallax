@@ -29,6 +29,7 @@ export function renderReproductionReport(bundle:BundleSummary,verification:reado
   ...(bundle.instructions?.length?['## Selected reproduction instructions',...bundle.instructions.map((line,i)=>`${i+1}. ${safe(line)}`),'']:[]),
   '## Selected historical files',...bundle.entries.map(entry=>`- ${safe(entry.path)} · sequence ${entry.sequence} · SHA-256 ${entry.contentHash}`),
   '', '## Verification observations',...(runs.length?runs:['No verification observations supplied.']),
+  ...(bundle.tasks?.length?['','## Linked task observations',...bundle.tasks.map(task=>`- ${safe(task.category)} · ${safe(task.outcome)} · session ${safe(task.sessionId)}`)]:[]),
   '', '## Sanitized failure log',...(log?['```text',log,'```']:['Add a reviewed, sanitized log if available.']),
   '', '## Environment','Add relevant platform and runtime versions. Review all text and files before sharing.','',
  ].join('\n');

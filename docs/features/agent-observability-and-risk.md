@@ -158,6 +158,19 @@ Set the machine-scoped `parallax.riskSignals.repairProfileIds` to explicitly sel
 
 ## Migration SQL advisory
 
-The explicit session review can inspect recorded SQL versions under recognized migration paths. It flags statement forms including DROP TABLE, DROP COLUMN, DROP SCHEMA, DROP DATABASE, TRUNCATE and DELETE FROM. It also flags UPDATE statements with SET and no top-level WHERE. A nested WHERE does not limit the outer update. This is a conservative lexical signal, and joins or dialect-specific syntax can affect its precision. Comments, quoted strings and quoted identifiers are skipped. MySQL line comments and SQL Server GO batch separators are recognized. Common WITH-prefixed statements and transaction lines are also inspected. This lexical advisory can miss dialect-specific or dynamically generated SQL. A changed version may contain a statement that was already present. The rule does not establish deployment impact or reversibility.
+The explicit session review can inspect recorded SQL versions under recognized migration paths. It flags statement forms including DROP TABLE, DROP COLUMN, DROP SCHEMA, DROP DATABASE, TRUNCATE and DELETE FROM. It also flags UPDATE statements with SET and no top-level WHERE. A nested WHERE does not limit the outer update. This is a conservative lexical signal, and joins or dialect-specific syntax can affect its precision. Comments, quoted strings and quoted identifiers are skipped. MySQL line comments and SQL Server GO batch separators are recognized. Common WITH-prefixed statements and transaction lines are also inspected. This lexical advisory can miss dialect-specific or dynamically generated SQL. The review compares batches with the verified predecessor to identify newly introduced destructive forms. See [Migration change review](migration-change-review.md) for limits. The rule does not establish deployment impact or reversibility.
 
 The machine-scoped `parallax.riskSignals.migrationSqlSeverity` setting controls the rule. Reads require current visible original lineage, verify content hashes and use the existing 500-blob, 2 MiB per blob and 32 MiB aggregate limits. Incomplete syntax, missing provenance or exhausted bounds are reported as incomplete coverage. Results contain event references and paths only.
+
+## Credential change review
+
+The explicit risk review compares recognized credential fingerprints between
+verified visible file versions. An unchanged recognized value in an edited file
+does not generate a new exposure signal. A changed key block or newly added
+recognized value can generate one. When a predecessor cannot be established,
+the current version remains an advisory exposure and coverage is incomplete.
+
+The review reads at most 128 distinct blobs, 2 MiB per blob and 8 MiB in total.
+Fingerprints remain in memory and are never included in the result. Malformed
+key blocks, read failures and exhausted limits make coverage incomplete.
+Pattern detection remains heuristic and can miss credentials.

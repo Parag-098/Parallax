@@ -4,6 +4,8 @@ import { createHistoricalPathVisibility } from './historicalPathAccess';
 import { HistoryEvent, Session } from './model';
 import { HistorySearchCancelledError, HistorySearchClause, parseHistorySearchQuery } from './historySearch';
 import { HistoryStore } from './store';
+import { createHash } from 'crypto';
+import type { HistoryCatalogCursor } from './store';
 
 export const HISTORICAL_CONTENT_SEQUENCE_LIMIT=25_000;
 export const HISTORICAL_CONTENT_BLOB_LIMIT=500;
@@ -157,4 +159,167 @@ export async function searchHistoricalContent(store:HistoryStore,input:string,op
  }
  if(matched>resultLimit){truncated=true;limitReached.add('results');}
  checkCancelled(options);return{results,scannedSequenceSlots,scannedEvents,blobsRead,bytesRead,skippedBlobs,truncated,limitReached:[...limitReached]};
+}
+
+/** Opaque host-only continuation. No source text or cursor is persisted. */
+export interface ContentSearchCursor { readonly kind:'content-search-cursor'; }
+export interface ResumableContentPage extends HistoricalContentSearchPage { nextCursor?:ContentSearchCursor; }
+interface ContentTraversal {
+ store:HistoryStore; fingerprint:string; catalog?:HistoryCatalogCursor; catalogDone:boolean; incomplete:boolean;
+ queue:Session[];
+ active?:{
+  session:Session; next:number; last:number; previous:number; started:boolean;
+  safePaths:Set<string>;
+  baseline?:{event:HistoryEvent; entries:[string,string][]; index:number};
+ };
+}
+const contentCursors=new WeakMap<ContentSearchCursor,ContentTraversal>();
+function contentCursor(state:ContentTraversal):ContentSearchCursor{
+ const cursor=Object.freeze({kind:'content-search-cursor' as const});contentCursors.set(cursor,state);return cursor;
+}
+function nextCatalogCursor(previous:HistoryCatalogCursor|undefined,next:HistoryCatalogCursor|undefined):boolean{
+ return !!next&&Number.isFinite(next.timestamp)&&next.timestamp>=0&&/^[\w-]{1,128}$/.test(next.id)&&
+  (!previous||next.timestamp<previous.timestamp||next.timestamp===previous.timestamp&&next.id>previous.id);
+}
+
+/** Scan forward within each session so visible-path provenance survives page
+ * boundaries. Later snapshots never seed provenance. Catalog traversal is
+ * ordered by session start and results are ordered within each returned slice.
+ */
+export async function searchHistoricalContentPage(store:HistoryStore,input:string,options:HistoricalContentSearchOptions={},
+ cursor?:ContentSearchCursor):Promise<ResumableContentPage>{
+ const query=parseHistorySearchQuery(input),terms=query.clauses.filter(c=>c.field==='text').map(c=>c.value),clauses=query.clauses;
+ if(!terms.length||clauses.some(c=>c.field==='checkpoint'))throw new Error('Invalid historical content query');
+ const prefixes=(options.multiRootPrefixes??[]).filter(v=>/^[0-9a-f]{12}$/i.test(v)).map(v=>v.toLowerCase());
+ const patterns=options.excludePatterns??[],visible=createHistoricalPathVisibility(patterns,prefixes);
+ const fingerprint=createHash('sha256').update(JSON.stringify([input,patterns,prefixes])).digest('hex');
+ const previous=cursor?contentCursors.get(cursor):undefined;
+ if(cursor&&(!previous||previous.store!==store||previous.fingerprint!==fingerprint))throw new Error('Content search continuation is no longer valid');
+ const state:ContentTraversal=previous?{...previous,queue:[...previous.queue],active:previous.active?{...previous.active,
+  safePaths:new Set(previous.active.safePaths),baseline:previous.active.baseline?{...previous.active.baseline}:undefined}:undefined}:
+  {store,fingerprint,catalogDone:false,incomplete:false,queue:[]};
+ const slots=bounded(options.maxSequenceSlots,HISTORICAL_CONTENT_SEQUENCE_LIMIT,1,HISTORICAL_CONTENT_SEQUENCE_LIMIT);
+ const blobLimit=bounded(options.maxBlobs,HISTORICAL_CONTENT_BLOB_LIMIT,1,HISTORICAL_CONTENT_BLOB_LIMIT);
+ const perBlob=bounded(options.maxBlobBytes,HISTORICAL_CONTENT_PER_BLOB_BYTES,1,HISTORICAL_CONTENT_PER_BLOB_BYTES);
+ const totalLimit=bounded(options.maxTotalBytes,HISTORICAL_CONTENT_TOTAL_BYTES,1,HISTORICAL_CONTENT_TOTAL_BYTES);
+ const resultLimit=bounded(options.maxResults,HISTORICAL_CONTENT_RESULT_LIMIT,1,HISTORICAL_CONTENT_RESULT_LIMIT);
+ const batch=bounded(options.batchSize,BATCH_SIZE,1,1000),strict=!!(patterns.length||prefixes.length);
+ const results:HistoricalContentSearchResult[]=[],cache=new Map<string,BlobMatch>(),limits=new Set<HistoricalContentLimit>();
+ let scannedSequenceSlots=0,scannedEvents=0,blobsRead=0,bytesRead=0,chargedBytes=0,skippedBlobs=0,manifestBytes=0,catalogRows=0,paused=false;
+ const progress=()=>options.onProgress?.({scannedSequenceSlots,scannedEvents,blobsRead,bytesRead});
+ const inspect=async(event:HistoryEvent,session:Session):Promise<boolean>=>{
+  if(!event.path||!event.contentHash||!visible(event.path)||!validCandidate(event,session,clauses,prefixes))return true;
+  let blob=cache.get(event.contentHash);
+  if(!blob){
+   if(cache.size>=blobLimit){limits.add('unique-blobs');return false;}
+   if(chargedBytes>=totalLimit){limits.add('total-bytes');return false;}
+   const allowance=Math.min(perBlob,totalLimit-chargedBytes);
+   let read:Awaited<ReturnType<HistoryStore['getContentBounded']>>|undefined;
+   try{read=await store.getContentBounded(event.contentHash,allowance);}catch{
+    // A failed integrity check may have consumed the entire read allowance.
+    chargedBytes+=allowance;read=undefined;
+   }
+   checkCancelled(options);
+   if(read&&'tooLarge'in read&&allowance<Math.min(perBlob,totalLimit)){limits.add('total-bytes');return false;}
+   blob={matches:false};
+   if(!read||'tooLarge'in read){
+    skippedBlobs++;state.incomplete=true;
+    if(read&&'tooLarge'in read)limits.add('blob-bytes');
+   }else{
+    blobsRead++;bytesRead+=read.byteLength;chargedBytes+=read.byteLength;
+    const snippet=matchContent(read.text,terms);if(snippet!==undefined)blob={matches:true,snippet};
+   }
+   cache.set(event.contentHash,blob);
+  }
+  if(blob.matches)results.push({sessionId:event.sessionId,sequence:event.sequence,timestamp:event.timestamp,
+   path:event.path,contentHash:event.contentHash,snippet:blob.snippet!});
+  return true;
+ };
+ const addPath=(paths:Set<string>,name:string)=>{
+  if(paths.has(name))return;
+  if(paths.size>=BASELINE_FILE_LIMIT){state.incomplete=true;limits.add('provenance');return;}
+  paths.add(name);
+ };
+ while(results.length<resultLimit&&scannedSequenceSlots<slots&&catalogRows<100&&!paused){
+  checkCancelled(options);
+  const active=state.active;
+  if(!active){
+   if(!state.queue.length&&!state.catalogDone){
+    const page=await store.sessionsPage(100,state.catalog,options.isCancelled);checkCancelled(options);
+    if(!page.complete){state.incomplete=true;limits.add('catalog');}
+    if(page.hasMore&&!nextCatalogCursor(state.catalog,page.nextCursor)){
+     state.incomplete=true;limits.add('catalog');state.catalogDone=true;continue;
+    }else{state.catalog=page.nextCursor;state.catalogDone=!page.hasMore;}
+    state.queue.push(...page.items);
+    if(!state.queue.length){if(!state.catalogDone){state.incomplete=true;limits.add('catalog');state.catalogDone=true;}continue;}
+   }
+   const session=state.queue.shift();if(!session)break;
+   catalogRows++;
+   if(!validSession(session,store.workspaceId)||!clauses.every(c=>c.field!=='session'||session.id.toLowerCase().includes(c.value)))continue;
+   const first=await store.firstEvent(session.id);checkCancelled(options);
+   const last=first?(await store.eventPage(session.id,Number.MAX_SAFE_INTEGER,1))[0]:undefined;checkCancelled(options);
+   if(!first&&!last)continue;
+   if(!first||!last||first.sessionId!==session.id||last.sessionId!==session.id||first.workspaceId!==store.workspaceId||
+    last.workspaceId!==store.workspaceId||first.sequence<0||last.sequence<first.sequence){
+    state.incomplete=true;limits.add('provenance');continue;
+   }
+   if(first.sequence>1){state.incomplete=true;limits.add('baseline');}
+   state.active={session,next:first.sequence,last:last.sequence,previous:first.sequence-1,started:false,safePaths:new Set()};
+   continue;
+  }
+  if(active.baseline){
+   const b=active.baseline;
+   if(b.index>=b.entries.length){active.baseline=undefined;continue;}
+   const [name,hash]=b.entries[b.index]!;
+   if(!await inspect({...b.event,path:name,contentHash:hash},active.session)){paused=true;continue;}
+   b.index++;continue;
+  }
+  if(active.next>active.last){state.active=undefined;continue;}
+  const upper=Math.min(active.last,active.next+Math.min(batch,slots-scannedSequenceSlots)-1);
+  const events=await store.eventsBetween(active.session.id,Math.max(0,active.next-1),upper,Math.max(1,upper-active.next+1));
+  checkCancelled(options);
+  if(active.next===0){const zero=(await store.eventPage(active.session.id,1,1))[0];checkCancelled(options);if(zero?.sequence===0)events.unshift(zero);}
+  const bySequence=new Map(events.map(event=>[event.sequence,event]));
+  while(active.next<=upper&&results.length<resultLimit&&!paused){
+   const event=bySequence.get(active.next);
+   if(!event||event.workspaceId!==store.workspaceId||event.sessionId!==active.session.id){
+    active.safePaths.clear();state.incomplete=true;limits.add('provenance');
+   }else{
+    if(event.sequence===1&&event.kind==='session-start')active.started=true;
+    if(event.sequence===2&&event.kind==='workspace-baseline'&&active.started){
+     if(BASELINE_TOTAL_BYTES-manifestBytes<BASELINE_MANIFEST_BYTES){paused=true;limits.add('baseline');break;}
+     try{
+      const read=await store.getSnapshotAt(active.session.id,2,BASELINE_MANIFEST_BYTES,BASELINE_FILE_LIMIT);checkCancelled(options);
+      if(!read){manifestBytes+=BASELINE_MANIFEST_BYTES;state.incomplete=true;limits.add('baseline');}
+      else{
+       manifestBytes+=read.byteLength;
+       const entries=Object.entries(read.snapshot.files).filter(([name])=>visible(name));
+       for(const [name] of entries)addPath(active.safePaths,name);
+       active.baseline={event,entries,index:0};
+      }
+     }catch{checkCancelled(options);manifestBytes+=BASELINE_MANIFEST_BYTES;state.incomplete=true;limits.add('baseline');}
+    }else if(event.kind==='rename'){
+     const from=event.oldPath,to=event.path,allowed=!!from&&!!to&&visible(from)&&visible(to)&&(!strict||active.safePaths.has(from));
+     if(from)active.safePaths.delete(from);if(to)active.safePaths.delete(to);
+     if(allowed&&to)addPath(active.safePaths,to);
+    }else{
+     const name=event.path;
+     if(name&&event.kind==='delete')active.safePaths.delete(name);
+     if(name&&event.kind==='create'&&visible(name))addPath(active.safePaths,name);
+     if(name&&event.contentHash&&visible(name)&&strict&&!active.safePaths.has(name)){
+      if(validCandidate(event,active.session,clauses,prefixes)){state.incomplete=true;limits.add('provenance');}
+     }else if(!await inspect(event,active.session)){paused=true;break;}
+    }
+    scannedEvents++;
+   }
+   active.previous=active.next;active.next++;scannedSequenceSlots++;
+   if(active.baseline)break;
+  }
+  progress();
+ }
+ checkCancelled(options);
+ const more=!!state.active||state.queue.length>0||!state.catalogDone;
+ if(state.incomplete&&!limits.size)limits.add('provenance');
+ return{results:results.sort(compare),scannedSequenceSlots,scannedEvents,blobsRead,bytesRead,skippedBlobs,
+  truncated:more||state.incomplete||limits.size>0,limitReached:[...limits],...(more?{nextCursor:contentCursor(state)}:{})};
 }

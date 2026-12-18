@@ -18,6 +18,10 @@ import { runWithCleanup } from './runWithCleanup';
 import { inspectHistorySidecarArchive } from './historySidecarArchive';
 import { isDeletionVerificationFile, planDeletionVerification } from './historyDeletionVerification';
 import { DELETION_DIAGNOSTIC_FILE, planDeletionDiagnostics } from './historyDeletionDiagnostics';
+import { activityMemoryKey, isDeletionActivityFile, planDeletionActivity } from './historyDeletionActivity';
+import { validateNote } from './developmentMemory';
+import { deletionCausalReport, isDeletionCausalFile, validateDeletionCausal } from './historyDeletionCausal';
+import type { StoredCausalResult } from './causalResults';
 
 const PENDING='.parallax-history-deletion-pending';
 const HASH=/^[a-f0-9]{64}$/, ID=/^[\w-]{1,128}$/;
@@ -96,7 +100,7 @@ async function clearPublication(directory:string,identity:Identity,name:string,e
 /** Never reopen a store while a prior guarded unlink may have retained evidence. */
 async function assertNoRemovalStages(root:string):Promise<void>{
  const directories=[root,path.join(root,'content'),path.join(root,'catalog-v1')];
- for(const name of ['memory-v1','verification','black-box']){
+ for(const name of ['memory-v1','verification','black-box','causal-results-v1']){
   const directory=path.join(root,name);
   try{await directoryIdentity(directory);directories.push(directory);}catch(error){if(!missing(error))throw error;}
  }
@@ -113,17 +117,22 @@ async function assertNoRemovalStages(root:string):Promise<void>{
   else {await scan(directory);if(!sameId(await directoryIdentity(directory),identity))throw new Error('History directory changed');}
  }
 }
-/** Memory notes are individually stored. Only exact event links are eligible for deletion. */
-function memoryFile(entry:FileEntry,bytes:Buffer,ids:Set<string>):unknown{
+/** Individually stored notes must reference selected, validated history or activity. */
+function memoryFile(entry:FileEntry,bytes:Buffer,ids:Set<string>,workspaceId:string,activityLinks:ReadonlySet<string>,causalIds:ReadonlySet<string>):unknown{
  const match=MEMORY_FILE.exec(entry.name);
  if(!match||bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Invalid backed-up memory note');
  const text=new TextDecoder('utf-8',{fatal:true}).decode(bytes),note:unknown=JSON.parse(text);
- if(!obj(note)||note.id!==match[1]||JSON.stringify(note)!==text||!obj(note.evidence)||
-  note.evidence.kind!=='event'||typeof note.evidence.sessionId!=='string'||!ids.has(note.evidence.sessionId))
+ if(!obj(note)||note.id!==match[1]||JSON.stringify(note)!==text)
+  throw new Error('Invalid backed-up memory note');
+ const evidence=validateNote(note,workspaceId,match[1]!).evidence;
+ if(evidence.kind==='causal'? !causalIds.has(evidence.reportId):evidence.kind==='event'? !ids.has(evidence.sessionId):
+  evidence.kind==='task'||evidence.kind==='terminal'||evidence.kind==='debug'
+   ? !ids.has(evidence.sessionId)||!activityLinks.has(activityMemoryKey(evidence)):true)
   throw new Error('Memory note is not linked to the selected history');
  return note;
 }
 function validateSelectedMemory(notes:unknown[],archiveBytes:Buffer,config:InspectionConfig):void{
+ notes=notes.filter(note=>obj(note)&&obj(note.evidence)&&note.evidence.kind==='event');
  if(!notes.length)return;
  // Reuse the portable sidecar validator to check fields, privacy, event identity and checkpoint links.
  const envelope=Buffer.from(JSON.stringify({schemaVersion:2,kind:'parallax-history-sidecars',
@@ -298,9 +307,9 @@ function requiredFiles(archive:Archive,files:FileEntry[]):void{
 async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],check:()=>Promise<void>,
  store:import('./store').HistoryStore,cancelled:()=>boolean){
  await assertNoRemovalStages(config.directory);
- const inventory=await inspectClosedStorage(config,backup,false,check,cancelled,store,true);
+ const inventory=await inspectClosedStorage(config,backup,false,check,cancelled,store,true,true);
  if(inventory.entries.some(entry=>!coreEntry(entry.name)&&!MEMORY_FILE.test(entry.name)&&
-  !isDeletionVerificationFile(entry.name)&&entry.name!==DELETION_DIAGNOSTIC_FILE))
+  !isDeletionVerificationFile(entry.name)&&entry.name!==DELETION_DIAGNOSTIC_FILE&&!isDeletionActivityFile(entry.name)&&!isDeletionCausalFile(entry.name)))
   throw new Error('History deletion cannot safely associate these sidecar records');
  const prepared=await prepareHistoryArchive(config,cancelled,store,false,ids);
  const archive=inspectHistoryArchive(prepared.bytes,config,config.workspaceId).archive;
@@ -314,14 +323,34 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
  }
  const verification=planDeletionVerification(verificationBytes,prepared.bytes,config);
  if(verification.runIds.length)files.push(...verificationEntries);
+ // The closed-storage inventory has already checked every report against its full history.
+ const causalSessions=new Map<string,string>(),causalReports:StoredCausalResult[]=[];
+ for(const entry of inventory.entries.filter(entry=>isDeletionCausalFile(entry.name))){
+  const bytes=await readCompactionFile(config.directory,entry.name,2*1024*1024);
+  if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Causal report changed');
+  const report=deletionCausalReport(entry.name,bytes,config.workspaceId);
+  if(causalSessions.has(report.id))throw new Error('Duplicate causal report');
+  causalSessions.set(report.id,report.sessionId);
+  if(selected.ids.has(report.sessionId)){causalReports.push(report);files.push(entry);}
+ }
+ const causalIds=new Set(causalReports.map(report=>report.id)),causalNotes:unknown[]=[];
  const diagnosticEntry=inventory.entries.find(entry=>entry.name===DELETION_DIAGNOSTIC_FILE);
  const diagnosticBytes=diagnosticEntry?await readCompactionFile(config.directory,diagnosticEntry.name,4*1024*1024):undefined;
  if(diagnosticEntry&&(!diagnosticBytes||diagnosticBytes.length!==diagnosticEntry.size||hash(diagnosticBytes)!==diagnosticEntry.hash))
   throw new Error('Diagnostic sidecar changed');
  const diagnostics=await planDeletionDiagnostics(diagnosticBytes,prepared.bytes,config);
  if(diagnosticEntry&&diagnostics.observationIds.length)files.push(diagnosticEntry);
+ const activityBytes=new Map<string,Buffer>();
+ for(const entry of inventory.entries.filter(entry=>isDeletionActivityFile(entry.name))){
+  const bytes=await readCompactionFile(config.directory,entry.name,4*1024*1024);
+  if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Activity sidecar changed');
+  activityBytes.set(entry.name,bytes);
+ }
+ const activity=await planDeletionActivity(activityBytes,prepared.bytes,config);
+ files.push(...inventory.entries.filter(entry=>activity.after.has(entry.name)));
  const replacements=new Map(verification.after);
  if(diagnostics.after)replacements.set(DELETION_DIAGNOSTIC_FILE,diagnostics.after);
+ for(const [name,bytes] of activity.after)replacements.set(name,bytes);
  const validation=validationFor(config);
  let catalog:FileEntry|undefined;
  for(const entry of inventory.entries){
@@ -330,9 +359,18 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
    const bytes=await readCompactionFile(config.directory,entry.name,16*1024);
    if(bytes.length!==entry.size||hash(bytes)!==entry.hash)throw new Error('Memory note changed');
    const note:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
-   if(!obj(note)||!obj(note.evidence)||note.evidence.kind!=='event'||typeof note.evidence.sessionId!=='string')
+   const validated=validateNote(note,config.workspaceId,MEMORY_FILE.exec(entry.name)![1]!);
+   if(validated.evidence.kind==='causal'){
+    const sessionId=causalSessions.get(validated.evidence.reportId);
+    if(!sessionId)throw new Error('History deletion cannot safely associate causal memory');
+    if(selected.ids.has(sessionId)){
+     causalNotes.push(memoryFile(entry,bytes,selected.ids,config.workspaceId,activity.memoryLinks,causalIds));files.push(entry);
+    }
+    continue;
+   }
+   if(validated.evidence.kind!=='event'&&validated.evidence.kind!=='task'&&validated.evidence.kind!=='terminal'&&validated.evidence.kind!=='debug')
     throw new Error('History deletion cannot safely associate indirect memory notes');
-   if(selected.ids.has(note.evidence.sessionId)){notes.push(memoryFile(entry,bytes,selected.ids));files.push(entry);}
+   if(selected.ids.has(validated.evidence.sessionId)){notes.push(memoryFile(entry,bytes,selected.ids,config.workspaceId,activity.memoryLinks,causalIds));files.push(entry);}
    continue;
   }
   if(selectedName(entry.name,selected.ids,selected.checkpoints)){
@@ -342,10 +380,11 @@ async function selectedPlan(config:InspectionConfig,backup:string,ids:string[],c
   }
  }
  validateSelectedMemory(notes,prepared.bytes,config);
+ validateDeletionCausal(causalReports,causalNotes,verificationBytes,verification.runIds,prepared.bytes,config);
  files.sort((a,b)=>a.name.localeCompare(b.name));requiredFiles(archive,files);
  if(files.reduce((sum,file)=>sum+file.size,0)>64*1024*1024)throw new Error('Deletion metadata exceeds its size limit');
  const token=hash(JSON.stringify(['history-session-delete-v1',inventory.confirmation,ids,files,catalog,hash(prepared.bytes),policyHash(config)]));
- return {files,catalog,archiveBytes:prepared.bytes,token,verification,diagnostics,replacements};
+ return {files,catalog,archiveBytes:prepared.bytes,token,verification,diagnostics,activity,replacements,causalIds};
 }
 
 /** Preview or delete complete closed sessions. Content remains until separately collected. */
@@ -358,8 +397,10 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   const plan=await selectedPlan(config,backup,ids,check,_store,cancelled);
   const result={sessions:ids,files:plan.files.length,memoryNotes:plan.files.flatMap(file=>{
    const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];
-  }),verificationRuns:plan.verification.runIds,backupMayContainOtherVerificationMetadata:plan.verification.runIds.length>0,
+  }),verificationRuns:plan.verification.runIds,causalReports:[...plan.causalIds].sort(),backupMayContainOtherVerificationMetadata:plan.verification.runIds.length>0,
    diagnosticObservations:plan.diagnostics.observationIds,backupMayContainOtherDiagnosticMetadata:plan.diagnostics.observationIds.length>0,
+   taskRuns:plan.activity.taskRunIds,terminalRuns:plan.activity.terminalRunIds,debugObservations:plan.activity.debugObservationIds,
+   backupMayContainOtherActivityMetadata:plan.activity.after.size>0,
    bytes:plan.files.reduce((sum,file)=>sum+file.size,0),
    backup,confirmation:plan.token,contentRetained:true};
   if(confirmation===undefined)return result;
@@ -374,9 +415,9 @@ export async function deleteHistorySessions(config:InspectionConfig,backup:strin
   for(const file of plan.files){
    await check();
    const bytes=await readCompactionFile(config.directory,file.name);
-   if(isDeletionVerificationFile(file.name)||file.name===DELETION_DIAGNOSTIC_FILE){
+   if(isDeletionVerificationFile(file.name)||file.name===DELETION_DIAGNOSTIC_FILE||isDeletionActivityFile(file.name)||isDeletionCausalFile(file.name)){
     if(bytes.length!==file.size||hash(bytes)!==file.hash)throw new Error('History sidecar changed');
-   }else if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids);
+   }else if(MEMORY_FILE.test(file.name))memoryFile(file,bytes,selected.ids,config.workspaceId,plan.activity.memoryLinks,plan.causalIds);
    else validateFile(file,bytes,archive,selected.ids,selected.checkpoints,validation);
    if(!copied.has(file.hash)){await writeNew(objects,objectsIdentity,file.hash,bytes,native);copied.add(file.hash);}
   }
@@ -447,31 +488,48 @@ async function loadBackup(config:InspectionConfig,backup:string,rootIdentity:Ide
  if([...selected.ids].sort().join(',')!==ids.join(','))throw new Error('Deletion archive selection changed');
  requiredFiles(archive,journal.files);
  const objects=path.join(backup,'objects');await directoryIdentity(objects);
- const contents=new Map<string,Buffer>(),objectsByHash=new Map<string,Buffer>(),notes:unknown[]=[];
+ const contents=new Map<string,Buffer>(),objectsByHash=new Map<string,Buffer>(),notes:unknown[]=[],memoryEntries:FileEntry[]=[];
  const verificationBytes=new Map<string,Buffer>();
+ const activityBytes=new Map<string,Buffer>();
+ const causalReports:StoredCausalResult[]=[];
  let diagnosticBytes:Buffer|undefined;
  const validation=validationFor(config);
  for(const file of journal.files){
   let content=objectsByHash.get(file.hash);
   if(!content){content=await readCompactionFile(objects,file.hash,file.size);objectsByHash.set(file.hash,content);}
-  if(file.name===DELETION_DIAGNOSTIC_FILE){
+  if(isDeletionActivityFile(file.name)){
+   if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up activity sidecar');
+   activityBytes.set(file.name,content);
+  }else if(file.name===DELETION_DIAGNOSTIC_FILE){
    if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up diagnostic sidecar');
    diagnosticBytes=content;
   }else if(isDeletionVerificationFile(file.name)){
    if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up verification sidecar');
    verificationBytes.set(file.name,content);
-  }else if(MEMORY_FILE.test(file.name))notes.push(memoryFile(file,content,selected.ids));
+  }else if(isDeletionCausalFile(file.name)){
+   if(content.length!==file.size||hash(content)!==file.hash)throw new Error('Invalid backed-up causal report');
+   const report=deletionCausalReport(file.name,content,config.workspaceId);
+   if(!selected.ids.has(report.sessionId))throw new Error('Unrelated backed-up causal report');
+   causalReports.push(report);
+  }else if(MEMORY_FILE.test(file.name))memoryEntries.push(file);
   else validateFile(file,content,archive,selected.ids,selected.checkpoints,validation);
   contents.set(file.name,content);
  }
- validateSelectedMemory(notes,archiveBytes,config);
  const verification=planDeletionVerification(verificationBytes,archiveBytes,config);
  if(verificationBytes.size&&!verification.runIds.length)throw new Error('Unrelated backed-up verification sidecar');
  const diagnostics=await planDeletionDiagnostics(diagnosticBytes,archiveBytes,config);
  if(diagnosticBytes&&!diagnostics.observationIds.length)throw new Error('Unrelated backed-up diagnostic sidecar');
+ const activity=await planDeletionActivity(activityBytes,archiveBytes,config);
+ if(activityBytes.size!==activity.after.size)throw new Error('Unrelated backed-up activity sidecar');
+ const causalIds=new Set(causalReports.map(report=>report.id));
+ for(const file of memoryEntries)notes.push(memoryFile(file,contents.get(file.name)!,selected.ids,config.workspaceId,activity.memoryLinks,causalIds));
+ validateSelectedMemory(notes,archiveBytes,config);
+ validateDeletionCausal(causalReports,notes.filter(note=>obj(note)&&obj(note.evidence)&&note.evidence.kind==='causal'),
+  verificationBytes,verification.runIds,archiveBytes,config);
  const replacements=new Map(verification.after);
  if(diagnostics.after)replacements.set(DELETION_DIAGNOSTIC_FILE,diagnostics.after);
- return {journal,checksum:wrapper.sha256,archive,contents,verification,diagnostics,replacements};
+ for(const [name,bytes] of activity.after)replacements.set(name,bytes);
+ return {journal,checksum:wrapper.sha256,archive,contents,verification,diagnostics,activity,replacements,causalIds};
 }
 
 /** Restore a retained backup or roll back an interrupted deletion, without overwriting changed files. */
@@ -482,7 +540,7 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
  return locked(config,true,async(check,_store,native,rootIdentity)=>{
   await ensurePolicy();
   await assertNoRemovalStages(config.directory);
-  const {journal,checksum,archive,contents,verification,diagnostics,replacements}=await loadBackup(config,backup,rootIdentity);
+  const {journal,checksum,archive,contents,verification,diagnostics,activity,replacements,causalIds}=await loadBackup(config,backup,rootIdentity);
   const markerBytes=Buffer.from(JSON.stringify({version:1,backup,checksum}));
   const markerState=await inspectPublication(config.directory,rootIdentity,PENDING,hash(markerBytes),markerBytes.length);
   const states=new Map<string,Publication>(),versions=new Map<string,'before'|'after'>();
@@ -511,7 +569,8 @@ export async function restoreDeletedHistory(config:InspectionConfig,backup:strin
   const token=hash(JSON.stringify(['history-session-delete-restore-v1',checksum,rootIdentity,[...states],[...versions],[...blobs],markerState,policyHash(config)]));
   const result={sessions:journal.sessions,files:[...states].filter(([name,state])=>!state.present||versions.get(name)==='after').length,
    memoryNotes:journal.files.flatMap(file=>{const match=MEMORY_FILE.exec(file.name);return match?[match[1]!]:[];}),
-   verificationRuns:verification.runIds,diagnosticObservations:diagnostics.observationIds,
+   verificationRuns:verification.runIds,causalReports:[...causalIds].sort(),diagnosticObservations:diagnostics.observationIds,
+   taskRuns:activity.taskRunIds,terminalRuns:activity.terminalRunIds,debugObservations:activity.debugObservationIds,
    contentFiles:[...blobs.values()].filter(({state})=>!state.present).length,backup,confirmation:token};
   if(confirmation===undefined)return result;
   if(token!==confirmation)throw new Error('History recovery preview changed');

@@ -250,6 +250,10 @@
       {
         "command": "parallax.reviewSessionRiskSignals",
         "title": "Parallax: Review Session Risk Signals"
+      },
+      {
+        "command": "parallax.auditHistoricalPrivacy",
+        "title": "Parallax: Audit Historical Privacy"
       }
     ],
     "configuration": {
@@ -442,6 +446,11 @@
                     "type": "boolean",
                     "default": false,
                     "description": "Count delivered workspace file and document change notifications during verification. Silence does not establish an unchanged workspace."
+                  },
+                  "mutationPaths": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "Also store bounded hashed manifest-path IDs and notification counts. Requires mutations."
                   }
                 }
               }
@@ -605,6 +614,20 @@
           ],
           "default": "warning",
           "description": "Severity for deletion or rename-away of paths matching documented test-like patterns."
+        },
+        "parallax.riskSignals.prohibitedNpmPackages": {
+          "type": "array",
+          "scope": "machine",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Exact npm package names prohibited in new or changed direct dependency declarations. Empty disables this check."
+        },
+        "parallax.riskSignals.dependencyPolicySeverity": {
+          "type": "string",
+          "scope": "machine",
+          "enum": ["off", "info", "warning", "high"],
+          "default": "warning",
+          "description": "Severity for changes to explicitly prohibited direct npm dependencies."
         },
         "parallax.riskSignals.dependencyChangeSeverity": {
           "type": "string",

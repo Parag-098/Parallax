@@ -3,6 +3,8 @@
 - **Status:** Accepted after independent review, with non-blocking performance follow-up.
 - **Date:** 2026-12-14.
 
+The original 32-record batch limit was increased to 512 on 2026-12-19. Metadata reads are limited to 16 concurrently per store, and identical page requests share work. The source records and catalog schema remain unchanged. See [migration measurements](../../benchmarks/catalog-discovery.md).
+
 ## Context and problem
 
 History Search, Historical Content Search, and the timeline previously opened every session/checkpoint JSON file and retained the full catalog before applying their existing search and result caps. Session and checkpoint filenames use random IDs, so directory order cannot preserve the established newest-first ordering.

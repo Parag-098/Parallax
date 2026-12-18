@@ -9,6 +9,8 @@ import * as path from 'path';
 import { TaskActivityStore, TaskActivitySummary } from './taskActivity';
 import { CausalResultStore, StoredCausalResult } from './causalResults';
 import { createHistoricalPathVisibility } from './historicalPathAccess';
+import { TerminalActivityStore, TerminalActivitySummary } from './terminalActivity';
+import { DebugActivityStore, DebugObservation } from './debugActivity';
 
 /** A report needs a visible path plan before it can be linked to a note. */
 export function visibleMemoryCausalReport(report:StoredCausalResult,patterns:string[],prefixes:readonly string[]):boolean{
@@ -57,6 +59,60 @@ export function createMemoryTaskResolver(store:HistoryStore,cache=false){
   const session=cache?(sessions.get(e.sessionId)??store.getSession(e.sessionId).then(Boolean)):store.getSession(e.sessionId).then(Boolean);
   if(cache)sessions.set(e.sessionId,session);
   return session;
+ };
+}
+
+/** Check sidecar location and identity around a bounded, validated activity read. */
+async function readMemoryActivity<T>(store:HistoryStore,name:string,read:(directory:string)=>Promise<T[]>):Promise<T[]>{
+ try{
+  const root=await fs.realpath(store.storageDirectory),dir=path.join(root,'black-box'),file=path.join(dir,name);
+  const same=(a:string,b:string)=>process.platform==='win32'?a.toLowerCase()===b.toLowerCase():a===b;
+  const directory=await fs.lstat(dir,{bigint:true}),before=await fs.lstat(file,{bigint:true});
+  if(!directory.isDirectory()||directory.isSymbolicLink()||!before.isFile()||before.isSymbolicLink()||before.nlink!==1n||
+   before.size>4n*1024n*1024n||!same(await fs.realpath(dir),dir)||!same(await fs.realpath(file),file))return [];
+  const rows=await read(dir),after=await fs.lstat(file,{bigint:true}),afterDir=await fs.lstat(dir,{bigint:true});
+  if(after.dev!==before.dev||after.ino!==before.ino||after.nlink!==1n||after.size!==before.size||
+   after.mtimeNs!==before.mtimeNs||after.ctimeNs!==before.ctimeNs||afterDir.dev!==directory.dev||afterDir.ino!==directory.ino)return [];
+  return rows;
+ }catch{return [];}
+}
+
+export async function workspaceMemoryTerminalRuns(store:HistoryStore):Promise<TerminalActivitySummary[]>{
+ const rows=await readMemoryActivity(store,'terminal-events-v1.jsonl',dir=>new TerminalActivityStore(dir,store.workspaceId).runs());
+ return rows.filter(row=>row.workspaceId===store.workspaceId&&row.endedAt!==undefined&&row.outcome!=='incomplete');
+}
+
+export async function workspaceMemoryDebugObservations(store:HistoryStore):Promise<DebugObservation[]>{
+ const rows=await readMemoryActivity(store,'debug-observations-v1.jsonl',dir=>new DebugActivityStore(dir,store.workspaceId).observations());
+ const starts=new Map<string,DebugObservation>(),ends=new Set<string>();
+ for(const row of rows){
+  if(row.workspaceId!==store.workspaceId)return [];
+  if(row.phase==='started'){if(starts.has(row.runId))return [];starts.set(row.runId,row);}
+  else{const start=starts.get(row.runId);if(!start||ends.has(row.runId)||start.sessionId!==row.sessionId||start.observedAt>row.observedAt)return [];ends.add(row.runId);}
+ }
+ return rows;
+}
+
+/** Resolve activity references to a retained observation in the same history session. */
+export function createMemoryActivityResolver(store:HistoryStore,cache=false){
+ let terminals:Promise<TerminalActivitySummary[]>|undefined,debug:Promise<DebugObservation[]>|undefined;
+ const sessions=new Map<string,ReturnType<HistoryStore['getSession']>>();
+ return async(e:Extract<MemoryEvidence,{kind:'terminal'|'debug'}>):Promise<boolean>=>{
+  let startedAt:number|undefined;
+  if(e.kind==='terminal'){
+   const rows=await (cache?(terminals??=workspaceMemoryTerminalRuns(store)):workspaceMemoryTerminalRuns(store));
+   startedAt=rows.find(row=>row.runId===e.runId&&row.sessionId===e.sessionId)?.startedAt;
+  }else{
+   const rows=await (cache?(debug??=workspaceMemoryDebugObservations(store)):workspaceMemoryDebugObservations(store));
+   if(!rows.some(row=>row.runId===e.runId&&row.sessionId===e.sessionId&&row.observationId===e.observationId))return false;
+   startedAt=rows.find(row=>row.runId===e.runId&&row.sessionId===e.sessionId&&row.phase==='started')?.observedAt;
+  }
+  if(startedAt===undefined||cache&&!sessions.has(e.sessionId)&&sessions.size>=20)return false;
+  const pending=cache?(sessions.get(e.sessionId)??store.getSession(e.sessionId)):store.getSession(e.sessionId);
+  if(cache)sessions.set(e.sessionId,pending);
+  const session=await pending;
+  return !!session&&session.workspaceId===store.workspaceId&&startedAt>=session.startedAt&&
+   (session.endedAt===undefined||startedAt<=session.endedAt);
  };
 }
 

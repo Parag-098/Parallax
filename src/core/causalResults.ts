@@ -5,6 +5,8 @@ import { randomUUID } from 'crypto';
 import type { CausalExperimentResult } from './causalExperiment';
 import type { RegressionInvestigation } from './regressionInvestigation';
 import { assertCausalPlanInvestigation, CausalChangePlan, validateCausalChangePlan } from './causalChangePlan';
+import { assertHistoryActivityWritable } from './historyLinkedActivityWriter';
+import { DevelopmentMemoryStore } from './developmentMemory';
 
 const HASH=/^[a-f0-9]{64}$/,UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/,SESSION=/^[\w-]{1,128}$/;
 const MAX_REPORTS=32;
@@ -104,6 +106,7 @@ export class CausalResultStore {
     return {reports:reports.sort((a,b)=>b.createdAt-a.createdAt||b.id.localeCompare(a.id)),unavailable,unreadableIds};
   }
   private async locked<T>(action:()=>Promise<T>):Promise<T>{
+    await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId);
     await this.ensure(true);
     const lock=path.join(this.directory,'.write-lock');let acquired=false;
     for(let i=0;i<20;i++){
@@ -112,6 +115,8 @@ export class CausalResultStore {
     }
     if(!acquired)throw new Error('Causal result storage is busy or has an abandoned lock');
     try{
+      // Pending history operations fence cleanup as well as report publication.
+      await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId);
       const dir=await fs.opendir(this.directory);let count=0;
       for await(const entry of dir){
         if(++count>MAX_REPORTS+32)throw new Error('Causal result directory exceeds its limit');
@@ -126,6 +131,7 @@ export class CausalResultStore {
   }
   async add(investigation:RegressionInvestigation,result:CausalExperimentResult,unitPlan?:CausalChangePlan):Promise<void>{
     await this.locked(async()=>{
+      await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId);
       const {reports,unavailable}=await this.list();
       if(unavailable||reports.length>=MAX_REPORTS)throw new Error('Causal result storage is full or contains unreadable reports');
       const id=randomUUID();
@@ -139,22 +145,28 @@ export class CausalResultStore {
         fingerprint:investigation.fingerprint,passingRunId:investigation.passingRunId,failingRunId:investigation.failingRunId,
         createdAt:Date.now(),result:safeResult},this.workspaceId,id);
       const bytes=Buffer.from(JSON.stringify(report),'utf8');
+      await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId,investigation.sessionId);
       if(bytes.length>MAX_CAUSAL_REPORT_BYTES)throw new Error('Causal result exceeds its storage limit');
       const temp=path.join(this.directory,id+'.tmp'),file=path.join(this.directory,id+'.json');
       const handle=await fs.open(temp,'wx',0o600);
-      try{await handle.writeFile(bytes);await handle.sync();await handle.close();await fs.rename(temp,file);}
+      try{await handle.writeFile(bytes);await handle.sync();await handle.close();
+        await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId,investigation.sessionId);
+        await fs.rename(temp,file);}
       finally{await handle.close().catch(()=>undefined);await fs.unlink(temp).catch(()=>undefined);}
     });
   }
   async remove(id:string):Promise<void>{
-    await this.locked(async()=>{
+    if(!UUID.test(id))throw new Error('Invalid causal result ID');
+    await new DevelopmentMemoryStore(path.dirname(this.directory),this.workspaceId).withUnreferencedCausalReport(id,()=>this.locked(async()=>{
       await this.read(id);
+      await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId);
       await fs.unlink(path.join(this.directory,id+'.json'));
-    });
+    }));
   }
   async removeUnreadable(id:string):Promise<void>{
     if(!UUID.test(id))throw new Error('Invalid causal result ID');
-    await this.locked(async()=>{
+    await new DevelopmentMemoryStore(path.dirname(this.directory),this.workspaceId).withUnreferencedCausalReport(id,()=>this.locked(async()=>{
+      await assertHistoryActivityWritable(path.dirname(this.directory),this.workspaceId);
       const file=path.join(this.directory,id+'.json'),before=await fs.lstat(file);
       if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1)throw new Error('Invalid causal result file');
       let invalid=false;
@@ -165,6 +177,6 @@ export class CausalResultStore {
         stat.size!==before.size||stat.mtimeMs!==before.mtimeMs||stat.ctimeMs!==before.ctimeMs)
         throw new Error('Causal result changed');
       await fs.unlink(file);
-    });
+    }));
   }
 }

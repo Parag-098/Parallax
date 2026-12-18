@@ -71,6 +71,31 @@ The read-only `memory` operation pages user authored notes and resolves each eve
 
 Event cursors and visible event sequence numbers can reveal gaps or the position of excluded events. They do not reveal excluded paths or contents. The preview limits the initial baseline snapshot to 8 MiB and 5,000 files, replays at most 5,000 events from sequence 1, and reads at most 2 MiB of file content. It refuses content carried across an excluded rename. Later snapshots cannot establish rename provenance, so retained histories without the original event prefix may be unavailable. It fails if the required history exceeds these bounds. Event files are limited to 32 MiB. The inspection CLI and MCP tools do not write files or execute commands. Bundle staging uses a separate CLI.
 
+## Independent Python SDK acceptance
+
+The official Python MCP SDK 1.26.0 was tested on Windows with Python 3.11.9
+and Node.js 24.16.0. The client negotiated the 2025-06-18 protocol, checked all
+18 read-only tool annotations, read visible fixture content, checked excluded
+paths and invalid arguments, and verified that the history directory remained
+byte-for-byte unchanged. This is a local interoperability test. The SDK is
+installed only in a temporary environment and is not a production dependency.
+
+From the repository root, build the extension and run the harness in an
+isolated environment. The following PowerShell commands use a unique temporary
+directory.
+
+```powershell
+npm run build:extension
+$venv = Join-Path ([IO.Path]::GetTempPath()) ("parallax-mcp-" + [guid]::NewGuid().ToString('N'))
+py -3.11 -m venv $venv
+& (Join-Path $venv 'Scripts\python.exe') -m pip install mcp==1.26.0
+& (Join-Path $venv 'Scripts\python.exe') scripts/mcp-python-sdk-acceptance.py
+```
+
+The harness creates and removes a synthetic history fixture. Remove the
+temporary virtual environment after use. The SDK source is available at
+[modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk).
+
 ## Portable reproduction bundle design
 
 The bundle contains only explicitly selected historical file versions. A canonical UTF-8 JSON document records the format version, source workspace ID, session, sequence, path, SHA-256 and base64 encoded original UTF-8 bytes. It contains no commands, environment values, arbitrary event metadata, or unselected files. A selection is limited to 100 versions, 2 MiB per version and 16 MiB of decoded content in total; the serialized bundle is limited to 32 MiB.

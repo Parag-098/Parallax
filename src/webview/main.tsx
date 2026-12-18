@@ -262,7 +262,10 @@ function App(): React.JSX.Element {
     setSelected(Math.max(0, rows.length - 1)); setCheckpointSequence(undefined); setCheckpointFiles([]); setCheckpointPage(undefined);
     setCheckpointPath(''); setComparison(undefined); setBaseSequence('');
     setContent(rows.length ? 'Select a historical event to inspect its recorded contents.' : 'No recorded events in this session.');
-    } else if(message.type==='checkpoint-catalog-page'){
+   } else if(message.type==='browse-checkpoint-selected'&&message.sessionId===viewedSessionRef.current&&
+    typeof message.checkpointId==='string'&&/^[\w-]{1,128}$/.test(message.checkpointId)){
+    openCheckpoint(message.checkpointId);
+   } else if(message.type==='checkpoint-catalog-page'){
      const catalog=checkpointCatalogRef.current;
      if(!catalog||message.sessionId!==catalog.sessionId||message.requestId!==checkpointPageRequest.current)return;
      checkpointPageRequest.current++;
@@ -471,6 +474,7 @@ function App(): React.JSX.Element {
      <div className="field checkpoint-field"><label htmlFor="parallax-checkpoint">Checkpoint</label><select id="parallax-checkpoint" aria-label="Checkpoint" value="" onChange={event => { if (event.target.value) openCheckpoint(event.target.value); }}><option value="">Jump to…</option>{orderedCheckpoints.map(item => <option key={item.id} value={item.id}>{item.name} · {dateTime(item.timestamp)}</option>)}</select>
       {checkpointPaging.hasMore&&<button className="text-button session-load-more" disabled={checkpointPaging.loading} onClick={loadOlderCheckpoints}>{checkpointPaging.loading?'Loading checkpoints…':'Load older checkpoints'}</button>}
       {checkpointPaging.limited&&<span role="status">Checkpoint list reached 5,000 entries.</span>}
+      {sessionId&&<button className="text-button session-load-more" onClick={()=>vscode.postMessage({type:'browse-checkpoints',sessionId})}>Browse all checkpoints</button>}
      </div>
     </div>
     {checkpointSequence !== undefined && <div className="checkpoint-jump"><span>Checkpoint files</span><select aria-label="Checkpoint file" value={checkpointPath} onChange={event => { setCheckpointPath(event.target.value); if (event.target.value) requestFileContent(sessionId, checkpointSequence, event.target.value); }}><option value="">Choose a file…</option>{checkpointFiles.map(item => <option key={item} value={item}>{item}</option>)}</select>{checkpointPage&&checkpointPage.offset>0&&<button className="secondary-button" disabled={checkpointLoading} onClick={()=>loadCheckpointPage(Math.max(0,checkpointPage.offset-250))}>Previous files</button>}{checkpointPage?.nextOffset&&<button className="secondary-button" disabled={checkpointLoading} onClick={()=>loadCheckpointPage(checkpointPage.nextOffset!)}>Next files</button>}{!!checkpointPage?.omittedPaths&&<span>{checkpointPage.omittedPaths} path(s) exceed the display limit.</span>}</div>}

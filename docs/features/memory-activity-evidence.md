@@ -1,0 +1,20 @@
+# Terminal and debug evidence in development memory
+
+The Add Development Note command offers completed terminal runs and individual
+debug boundaries from the selected history session. Schema v7 stores only
+workspace-local identifiers. Earlier note schemas remain readable. Terminal
+commands, output, debugger configuration and source text are not copied into
+notes. A boundary is an observation and does not establish authorship.
+
+The extension, confirmed CLI management and read-only inspection resolve the
+reference against the local validated sidecar and matching session. The start
+must fall within the session. Missing, foreign, malformed or ambiguous records
+make the reference unavailable. Debug termination can follow the session end.
+The note view rechecks the reference before displaying evidence.
+
+Portable sidecar archives currently omit these notes and count them in the
+omission summary because terminal and debug records are not included in that
+archive format. Closed-session deletion includes task, terminal and debug notes
+only when their exact references resolve to validated activity in the selected
+sessions. Their original notes and sidecars are retained in the private backup
+for recovery. Other indirect links remain unsupported for deletion.

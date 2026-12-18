@@ -1,0 +1,95 @@
+{
+  "measuredAt": "2026-12-18T18:44:23.757Z",
+  "node": "v24.16.0",
+  "platform": "win32",
+  "arch": "x64",
+  "cpu": "13th Gen Intel(R) Core(TM) i7-13620H",
+  "totalMemoryBytes": 16857817088,
+  "gcAvailable": true,
+  "cache": "OS cache uncontrolled; fixtures were just written",
+  "content": {
+    "distinctBlobs": 128,
+    "bytesPerBlob": 262144,
+    "firstRead": {
+      "ms": 208.68,
+      "peakRss": 109150208,
+      "peakRssIncrease": 54661120,
+      "blobsRead": 128,
+      "bytesRead": 33554432
+    },
+    "repeatReads": [
+      {
+        "ms": 181.36,
+        "peakRss": 170102784,
+        "peakRssIncrease": 73920512,
+        "blobsRead": 128,
+        "bytesRead": 33554432
+      },
+      {
+        "ms": 177.71,
+        "peakRss": 192446464,
+        "peakRssIncrease": 95297536,
+        "blobsRead": 128,
+        "bytesRead": 33554432
+      },
+      {
+        "ms": 179.52,
+        "peakRss": 237187072,
+        "peakRssIncrease": 135569408,
+        "blobsRead": 128,
+        "bytesRead": 33554432
+      }
+    ]
+  },
+  "catalog": {
+    "sessions": 5000,
+    "pageSize": 100,
+    "firstLegacyPage": {
+      "ms": 1856.46,
+      "peakRss": 172072960,
+      "peakRssIncrease": 43241472,
+      "complete": true,
+      "hasMore": true
+    },
+    "repeatedLegacyPages": [
+      {
+        "ms": 1826.9,
+        "peakRss": 172986368,
+        "peakRssIncrease": 5918720,
+        "complete": true,
+        "hasMore": true
+      },
+      {
+        "ms": 1764.73,
+        "peakRss": 172556288,
+        "peakRssIncrease": 6062080,
+        "complete": true,
+        "hasMore": true
+      },
+      {
+        "ms": 1939.6,
+        "peakRss": 172761088,
+        "peakRssIncrease": 4411392,
+        "complete": true,
+        "hasMore": true
+      }
+    ],
+    "seededIndexedPages": [
+      {
+        "ms": 108.08,
+        "peakRss": 172720128,
+        "peakRssIncrease": 5554176
+      },
+      {
+        "ms": 101.3,
+        "peakRss": 172212224,
+        "peakRssIncrease": 4407296
+      },
+      {
+        "ms": 106.04,
+        "peakRss": 172691456,
+        "peakRssIncrease": 4870144
+      }
+    ]
+  }
+}

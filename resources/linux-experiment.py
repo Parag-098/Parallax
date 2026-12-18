@@ -335,10 +335,15 @@ def validate(req):
         if not isinstance(target, str) or len(target) > 256 or framework not in ('unittest', 'pytest', 'doctest'):
             raise ValueError('test id')
         patterns = {'unittest': r'[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){1,20}',
-                    'pytest': r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}',
+                    'pytest': r'(?:[A-Za-z_][A-Za-z0-9_-]*/)*[A-Za-z_][A-Za-z0-9_]*\.py(?:::[A-Za-z_][A-Za-z0-9_]*){1,3}(?:\[[A-Za-z0-9_.-]{1,32}\])?',
                     'doctest': r'[A-Za-z_][A-Za-z0-9_]*\.py'}
         pattern = patterns[framework]
         if not re.fullmatch(pattern, target):
+            raise ValueError('test id')
+        if framework == 'pytest' and re.search(
+            r'\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{20,}'
+            r'|xox[baprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[A-Z0-9]{16}'
+            r'|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b', target):
             raise ValueError('test id')
         if req.get('category') not in ('assertion', 'error'):
             raise ValueError('category')
