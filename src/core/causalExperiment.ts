@@ -218,6 +218,7 @@ export async function runRegressionExperiment(history:HistoryStore,verification:
       sources.set(change.id,texts);
     }
     const units=plan?plan.units:investigation.changes.map(change=>({id:change.id,changeId:change.id}));
+    const dependencyGroups=await causalDependencyGroups(investigation.changes,units,sources,()=>cancelled()||performance.now()>=deadline);
     let targetSignature:string|undefined;
     const result=await minimizeCausalChanges(units.map(unit=>unit.id),async(units,shouldStop)=>{
       if(shouldStop()||cleanup!=='complete')return 'inconclusive';
@@ -240,7 +241,7 @@ export async function runRegressionExperiment(history:HistoryStore,verification:
       }finally{
         try{await candidate.dispose();}catch{cleanup='incomplete';cleanupPath=candidate.root;}
       }
-    },{dependencyGroups:causalDependencyGroups(investigation.changes,units,sources),maxCalls:options.maxCalls,
+    },{dependencyGroups,maxCalls:options.maxCalls,
       maxDurationMs:Math.max(1,Math.floor(deadline-performance.now())),isCancelled:()=>cancelled()||cleanup!=='complete'});
     return {...result,cleanup,...(cleanupPath?{cleanupPath}:{})};
   }finally{

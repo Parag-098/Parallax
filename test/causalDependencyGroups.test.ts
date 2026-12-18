@@ -7,9 +7,24 @@ describe('causal dependency hints',()=>{
  const changes=['pkg/a.py','pkg/b.py','pkg/c.py','other.txt'].map((path,i)=>
    ({id:String(i),path,kind:'modified'} as RegressionChange));
  const units=changes.map(change=>({id:change.id,changeId:change.id}));
- it('groups relative and absolute imports across endpoint versions',()=>{
+ it('groups relative and absolute imports across endpoint versions',async()=>{
    const sources=new Map([['0',['from . import b']],['1',['import pkg.c']],['2',['']]]);
-   assert.deepEqual(causalDependencyGroups(changes,units,sources),[['0','1','2']]);
+   assert.deepEqual(await causalDependencyGroups(changes,units,sources),[['0','1','2']]);
+ });
+ it('recognizes multiline imports and ignores import-like strings and comments',async()=>{
+   const sources=new Map([['0',["# import pkg.c\ntext = '''\nimport pkg.c\n'''\nfrom . import (\n b as alias,\n)\n"]],['1',['']],['2',['']]]);
+   assert.deepEqual(await causalDependencyGroups(changes,units,sources),[['0','1']]);
+ });
+ it('skips ambiguous modules and invalid source',async()=>{
+   const ambiguous=[...changes,{id:'4',path:'pkg/b/__init__.py',kind:'modified'} as RegressionChange];
+   const all=ambiguous.map(change=>({id:change.id,changeId:change.id}));
+   assert.deepEqual(await causalDependencyGroups(ambiguous,all,new Map([['0',['from . import b']],['2',['def (']]])),[]);
+ });
+ it('yields to cancellation between source parses',async()=>{
+   let cancelled=false;
+   setImmediate(()=>{cancelled=true;});
+   assert.deepEqual(await causalDependencyGroups(changes,units,new Map([['0',['from . import b']],['1',['import pkg.c']]]),()=>cancelled),[]);
+   assert.equal(cancelled,true);
  });
  it('does not make dependency groups indivisible',async()=>{
    const result=await minimizeCausalChanges(['0','1','2','3'],async ids=>
